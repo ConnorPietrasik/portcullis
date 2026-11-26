@@ -27,7 +27,7 @@ troubleshooting. ARCHITECTURE = *why* each trust boundary exists.
 |---|---|
 | `setup/` | idempotent bash, numeric run order; `11-autoupdate.sh` installs the auto-update timer (disabled by default)
 | `compose/` | edge stack → `/opt/panel`: `docker-compose.yml` (traefik, authelia, panel-web, portfolio, `gpu-*` fleet via the `x-gpu-base` anchor), `gpu-configs/` (per-instance radiance 2.x settings YAML — the server runs on `--config` only, no flags), `traefik/dynamic/*.yml` (routes — file provider, hot-reloaded), `authelia/configuration.yml` (+ `users_database.yml.example`), `panel-frontend/` (React+TS+Vite UI, multi-stage Dockerfile), `portfolio/` |
-| `panel-api/` | FastAPI host service → `/opt/panel-api`, user `panel`, binds `172.17.0.1:8010` (docker0 gateway): `main.py` (metrics, containers, actions, LLM fallback router, gen job engine + `/api/gen/*`), `gpu_pool.py` (GPU pool: ledger/override/allocation + card reservations — the dedicated-card fence, e.g. the x8 card), `gen_jobs.py` (gen queue/settings logic: the gen-phase cap (per slot) + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target — default `gpu-writer`'s `Writer` entry — artifact GC), `gpu_autostart.py` (boot oneshot), `panel-api.service` + `gpu-autostart.service` |
+| `panel-api/` | FastAPI host service → `/opt/panel-api`, user `panel`, binds `172.17.0.1:8010` (docker0 gateway): `main.py` (metrics, containers, actions, LLM fallback router, gen job engine + `/api/gen/*` + the `/machine/gen/*` machine surface), `gpu_pool.py` (GPU pool: ledger/override/allocation + card reservations — the dedicated-card fence, e.g. the x8 card), `gen_jobs.py` (gen queue/settings logic: the gen-phase cap (per slot) + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target — default `gpu-writer`'s `Writer` entry — artifact GC), `gpu_autostart.py` (boot oneshot), `panel-api.service` + `gpu-autostart.service` |
 | `panel-do/` | Go whitelist dispatcher → `/usr/local/libexec/panel-do` — the ONLY privileged path (`sudo -n panel-do`) |
 | `ddns/` | stdlib-only Python + systemd timer/service → NameSilo apex A record |
 | `tools/panel-hosts.sh` | client-side /etc/hosts pin of routed names (no-hairpin workaround) |
@@ -47,13 +47,16 @@ change, not a refactor. The "why" for each is in `docs/ARCHITECTURE.md`.
 3. **API auth is double-gated and re-checked**: Traefik injects
    `X-Panel-Token` (overwriting anything a client sends) + Authelia
    forward-auth replaces `Remote-*` headers. `panel-api` re-verifies both
-   (`secrets.compare_digest`, `admins` group). The LLM `/v1/*` router is
-   gated by the bearer `LLM_API_KEY`. The gen endpoints (`/api/gen/*`) ride
-   the same admin double gate — no new route/host/DNS/firewall line — and
-   gen artifacts are served only from the panel host (`/gen/*`, ro bind into
-   panel-web, nginx allowlisted to the `job-*` names); the V2 machine
-   surface (`/machine/gen/*`, bearer-gated) is the sanctioned public shape
-   for machine consumers — V2.
+   (`secrets.compare_digest`, `admins` group). The LLM `/v1/*` router and
+   the machine gen surface (`/machine/gen/*`) are gated by the bearer
+   `LLM_API_KEY` — `compare_digest`, never dev-bypassed; `/machine/*` has
+   no public route (edge-segment bind only — `make doctor` tripwires any
+   router that would claim it). The gen endpoints (`/api/gen/*`) ride the
+   same admin double gate — no new route/host/DNS/firewall line — and gen
+   artifacts are served only from the panel host (`/gen/*`, ro bind into
+   panel-web, nginx allowlisted to the `job-*` names); the machine surface
+   serves only the key's own job namespace (cross-namespace reads 404) —
+   the sanctioned public shape for machine consumers.
 4. **Secrets**: one `.env` is the source of truth, feeding compose and
    the derived reduced env files (`/opt/panel/.panel-api.env`,
    `.panel-ddns.env` — root-owned 0600, regenerated every deploy, never

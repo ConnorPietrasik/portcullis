@@ -122,9 +122,31 @@ the LLM router's settings), no new privileged path — slot AND enhance-target s
 existing panel-do `gpu-apply`/`gpu-stop`, because both are `gpu-*` fleet instances. Artifacts are written by
 panel-api to `/models/gen-output` (panel-owned) and served read-only from panel-web at `/gen/*` —
 nginx allowlists the URI to the `job-*` artifact names — so artifact delivery rides the panel host's
-existing Authelia gate; the `GET /api/gen/jobs/{id}/content` twin exists so the V2 machine surface
+existing Authelia gate; the `GET /api/gen/jobs/{id}/content` twin exists so the machine surface
 (`/machine/gen/*`, the fleet key as bearer — no Authelia, the servitor is an agent, not a browser)
 needs no second artifact path.
+
+**Machine surface: edge-segment-only, the fleet key as door, one namespace per key.** The
+machine surface is the sanctioned public shape for machine consumers, but it carries NO public
+route: it exists only on panel-api's direct bind (`172.17.0.1:8010`), whose only segment entrance
+is the existing UFW 8010 edge rule — the servitor is a KVM domain on the edge bridge, and the
+host-local destination matches that rule on INPUT exactly as it does for an edge container — so
+the feature adds no firewall line, no Traefik route, no host, no DNS record, and no Authelia rule
+(a machine consumer is not a browser; its door is the fleet key, `compare_digest`, never
+dev-bypassed). The key is the identity: ONE machine namespace per `LLM_API_KEY` — machine-created
+jobs record `user: "machine"`, and the machine door serves only that namespace (list/get/content/
+cancel); a cross-namespace read answers 404, never 403 (ids are guessable sequence numbers, so a
+not-yours answer must not confirm existence), while the admin surface sees everything — the
+operator sees the agent's jobs in the gallery and cancels or archives them there. The trust class
+is the key's own: the same key already opens the public `/v1` router and the search gate, so the
+machine surface is strictly NARROWER than an existing public surface (edge-only + key vs internet
++ key), and the new capability it grants a key holder — driving the gen slots — sits in the same
+owner-decision class as "a leaked key grants search too". The surface is curated: the settings and
+batch endpoints stay admin-only (a shared fleet key must not rewrite operator state), and the
+machine's overview carries the same scope (no settings keys on the machine door). `make doctor`
+is the tripwire: no router rule may match the `/machine` tree (rule-based, comment-proof), and
+every router serving panel-api must be path-scoped — making `/machine` publicly routable is a
+security change that requires editing the doctor on purpose.
 
 **Image EDITING: the same slots, the same dir, the same gate — no new surface.** The tp1 gen slots host a
 **parking pair** rather than one model each: Krea 2 (text→picture) and NoctQ-V4 (a Qwen-Image 2.1 finetune,

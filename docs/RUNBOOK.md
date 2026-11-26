@@ -94,6 +94,11 @@ set EDGE_SUBNET (sudo docker network inspect edge -f '{{(index .IPAM.Config 0).S
 sudo ufw allow from "$EDGE_SUBNET" to 172.17.0.1 port 8010 proto tcp comment 'panel-api from edge network'
 ```
 
+The same line is what the **servitor VM** rides to reach the API (including the machine gen surface,
+RUNBOOK → Gen, machine surface): the VM's IP is in the edge subnet, and `172.17.0.1` is host-local
+for it, so the rule matches on INPUT exactly as it does for the edge containers — **no second line
+for the VM exists or may be added**.
+
 **4 — confirm both rules are present, and your SSH rules unchanged** (this step only ever ADDS — it never deletes or rewrites anything else)
 
 ```bash
@@ -909,8 +914,8 @@ mkdir -p /models/llm /models/image /models/video
   is awaited before the write; a slot that dies mid-transfer fails the job before anything is
   written). Served at
   `https://panel.pietrasik.top/gen/<file>` (ro bind into panel-web, nginx allowlisted to the
-  `job-*` names) and via `GET /api/gen/jobs/{id}/content` (the API shape the servitor agent will use
-  in V2). No size cap; an age GC (settings, default 14 days) sweeps the dir
+  `job-*` names) and via `GET /api/gen/jobs/{id}/content` (the API shape the servitor agent
+  uses over the machine surface). No size cap; an age GC (settings, default 14 days) sweeps the dir
   every 6 hours — it skips the artifacts of jobs still in the store (a record
   the tab still shows keeps its file even past gc_days). Deleting a terminal
   job removes its files with the record; a record trimmed past the 500-job
@@ -925,8 +930,32 @@ the *prompts* tab of the settings dialog lists it under **stale entries** (its t
 into a current model, the entry deleted — one by one or all) — the PUT, and with it the tab's
 save, is rejected while any stale entry is in the draft, so that section is where a model
 change gets cleaned up, not a hand-edit of the file.
-- **V2 (servitor):** the same endpoints re-exposed under `/machine/gen/*` with the bearer
-`LLM_API_KEY` (no Authelia) — one handler set, two gates. Not in this release.
+- **Machine surface (servitor):** the same gen handlers re-exposed under
+`/machine/gen/*`, gated by the bearer `LLM_API_KEY` (no Authelia — the servitor is an agent, not a
+browser). One handler set, two doors (`gen_gate`: the `/api/gen/*` admin double gate, the machine
+door `require_machine` — `compare_digest`, NEVER dev-bypassed). **Edge-segment-only**: it lives on
+panel-api's existing direct bind — from the VM, `http://172.17.0.1:8010/machine/gen` — under the
+EXISTING UFW 8010 edge rule (the VM is on the edge bridge; no new firewall line, no Traefik route,
+no host, no DNS). The surface is curated: `GET /machine/gen` (slots, models,
+`row_model`, plus the machine's own `active`/`counts`),
+`POST /machine/gen/jobs` (create — the edit path included: source pictures as `data:` URLs + an
+optional first-picture mask, all the same door checks as the admin API), `GET /machine/gen/jobs`
+(list, `filter=active` etc.), `GET /machine/gen/jobs/{id}` (record: state/progress/error/artifact),
+`GET /machine/gen/jobs/{id}/content` (the bytes — the machine's ONLY artifact path; the record's
+`/gen/...` URL is the browser twin behind Authelia and an agent must never take it), and
+`DELETE /machine/gen/jobs/{id}` (cancel). Deliberately ABSENT: `GET/PUT /api/gen/settings` (operator
+state — a shared fleet key must not rewrite the enhance prompts or the GC age) and the batch
+remove/archive endpoints (gallery conveniences; DELETE covers cancel) — and the machine's
+overview carries the same scope (no operator state on the machine door: no settings keys,
+no enhance-target pick, no fleet-instance view). **Machine namespace:**
+machine-created jobs record `user: "machine"`, and the machine door sees ONLY its own jobs
+(list/get/content/delete — a cross-namespace read answers 404, never 403: ids are guessable
+sequence numbers, so a not-yours answer must not confirm existence). The admin surface sees
+everything — machine jobs show in the Gen gallery with a *machine* badge, and the operator cancels
+or archives them there. `make doctor` tripwires the shape: no router rule may match the `/machine`
+tree (rule-based — a comment mentioning `PathPrefix(/machine)` does not trip it), every router
+serving panel-api must carry a path predicate, and the bind is probed (unkeyed → 401, or 503 when
+the fleet key was never set; with the fleet key read from `.panel-api.env` → 200).
 
 **Troubleshooting:** `make doctor` checks the gen state-file modes, the `/models/gen-output`
 ownership (panel:panel — a docker-created root-owned dir turns the check red), and that each private
@@ -938,7 +967,12 @@ starting/enhancing/loading) re-queues it — it resumes on the next tick — and
 radiance side within one poll. A slot that never becomes healthy within 10 min fails its jobs with the
 reason — check `docker logs panel-gpu-gentp*` first (model file missing, OOM on the tp2 pair without
 the vision-tower-ram placement, or a `.rad` radiance refuses — 2.x's int8/bf16 container rule,
-see **Radiance config** above).
+see **Radiance config** above). Machine surface: an unkeyed `GET /machine/gen` from the VM must 401
+(503 if the fleet key was never set); 401 WITH the key = the guest's `OMNISSIAH_API_KEY` no longer
+matches the fleet's `LLM_API_KEY` — a half-rotation, fix both sides (RUNBOOK → Servitor, rotate
+keys); the VM can't reach `172.17.0.1:8010` at all = compare the 8010 ufw rule's From with the live
+edge subnet (RUNBOOK → UFW) — the SAME line that serves the edge containers serves the VM too
+(host-local destination → INPUT), so there is no second line to look for.
 
 **Fallback router (`llm.pietrasik.top`):** one base URL for clients that just want the best model
 currently serving — agents, defaults, anything that shouldn't pin an instance. Set the priority
@@ -1428,6 +1462,7 @@ make update                          # gated: sync + recreate + doctor gate
 | VM state / app liveness | panel → `servitor-status` (virsh state + /healthz probe) |
 | planned reboot | panel → `servitor-vm-restart` (ACPI reboot; the app's boot reconciliation handles the unclean path — restart, never destroy) |
 | edit prompts/skills/lib | edit `agent-config/` / `lib/` in `/opt/servitor-repo`, panel → `servitor-sync` (never blocks a run — an active run gets the update-waiting flag and exit 0; the app's tick applies at the next idle moment) |
+| gen image/video/edit from the agent | the guest CLI `gen-image` / `gen-video` + a skill doc (servitor repo, deployed via `servitor-sync` like other agent-config changes) — calls the machine gen surface at `http://172.17.0.1:8010/machine/gen` with `OMNISSIAH_API_KEY`; the surface, the namespace and the doctor tripwire are specified in RUNBOOK → Gen, machine surface |
 | deploy gate | panel → `servitor-doctor` (guest certification + firewall probes + one live prompt + one live search) |
 | update pi / extension / guest userland | it runs itself as the best-effort tail of portcullis's own `make update` (host gates pass first; its failure never rolls back the host stack — `SERVITOR_UPDATE=0` skips it), or `sudo make update` in the host checkout (SSH — long, network-bound; floats each selection to the newest release in the same major, reports out-of-major releases instead of applying them, rebuilds + swaps the image when the userland outgrows the 7-day freshness floor so the guest kernel updates with it, its own conformance gates + auto-rollback; deliberately NOT a panel action). First run on a fresh server: the gate is host-side, so the checkout needs `sudo make venv` + the `slot1` user (servitor INSTALL.md §10) |
 | rotate keys | host `.env` → servitor `deploy/sync.sh` (re-injects the key slice into the guest's 0600 env file) + restart; the portcullis stack's copy of the key floats with its own `make update` as usual. The edge key (`SERVITOR_EDGE_KEY`) rotates on BOTH sides: this repo's .env (the middleware's source) + `/opt/servitor-repo/.env` (the guest's copy), then `make update` here + a servitor-sync — the doctor's key probe catches a half-rotation |

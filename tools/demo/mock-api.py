@@ -892,6 +892,12 @@ def gen_seed() -> None:
     mkjob(EDIT, "swap the teapot for a copper one", state="failed", ago=3600 * 2,
           error="image edit failed: HTTP 500: vae decode on gpu-gentp2 died mid-pass (the slot restarted) — queue it again",
           params={"size": "1536x1024", "seed": 88}, edit=(1, False), slot="gpu-gentp2")
+    # the machine-namespace job: the servitor queued it through /machine/gen —
+    # the card carries the machine badge (the machine door sees only this job;
+    # the operator's view sees everything, including it)
+    mkjob(EDIT, "desaturate the sea and warm the sky, keep everything else", state="completed",
+          ago=3600 * 2 + 300, user="machine",
+          params={"size": "1344x768", "seed": -1}, edit=(1, False))
     mkjob(IMAGE, "a robot barista mid-pour, cinematic", state="completed", ago=3600 * 3,
           enhanced="a robot barista mid-pour in a small café, steam curling over the cup, 85 mm macro, rim light, shallow depth of field, cinematic teal grade, cosy",
           params={"size": "1024x1024", "seed": 2024})

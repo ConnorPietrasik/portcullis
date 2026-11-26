@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
@@ -1479,6 +1479,7 @@ def root() -> dict[str, str]:
         "service": "panel-api",
         "llm": "https://llm.pietrasik.top/v1",
         "panel": "https://panel.pietrasik.top/api (Authelia admins)",
+        "machine": "/machine/gen (edge segment + fleet key — no public route; make doctor)",
     }
 
 
@@ -2009,8 +2010,10 @@ def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(requi
 # "Writer" entry), which the engine starts via the same panel-do gpu-apply when
 # needed.
 #
-# Every endpoint here rides the admin gate; V2 exposes the SAME job API to
-# the servitor on /machine/gen/* behind the LLM bearer key — no second queue.
+# Every /api/gen endpoint rides the admin double gate; the SAME handler set
+# is re-exposed on /machine/gen/* behind the LLM bearer key (gen_gate
+# dispatches by path — the machine door is never dev-bypassed) — no second
+# queue.
 #
 # The engine is one background task (~2 s tick, the single scheduler) + one
 # task per in-flight job. Every state transition goes through gen_jobs
@@ -2048,6 +2051,46 @@ def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(requi
 # pass reads `capabilities.image_edit` off each running slot's /v1/models into
 # gen-capabilities.json (the UI offers the EDIT path on true, "text only" on
 # false, unverified on null).
+
+
+def require_machine(
+    authorization: Optional[str] = Header(default=None),
+) -> str:
+    """The machine door: Bearer LLM_API_KEY, compare_digest — the
+    servitor is an agent, not a browser, so no Authelia. NEVER dev-bypassed
+    (PANEL_DEV opens the admin door only; the /v1 router sets the precedent):
+    a dev env without a fleet key gets 503 here until it sets one. 503 = the
+    fleet was never stood up; 401 = wrong or absent key. Returns "machine"
+    for the audit line."""
+    if not LLM_API_KEY:
+        raise HTTPException(503, "LLM_API_KEY not configured (fleet not set up)")
+    scheme, _, token = (authorization or "").partition(" ")
+    if not (
+        scheme.lower() == "bearer"
+        and secrets.compare_digest(token.strip().encode(), LLM_API_KEY.encode())
+    ):
+        raise HTTPException(401, "invalid api key")
+    return "machine"
+
+
+def gen_gate(
+    request: Request,
+    x_panel_token: Optional[str] = Header(default=None),
+    remote_user: Optional[str] = Header(default=None),
+    remote_groups: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> Optional[str]:
+    """Two doors over the one gen handler set. /api/gen/* = the admin double
+    gate (username for the audit line; dev-bypassed like every admin door).
+    /machine/gen/* = the machine door (Bearer LLM_API_KEY, "machine" — never
+    dev-bypassed). The machine surface is edge-segment-only — the 172.17.0.1:8010
+    bind under the existing UFW edge line; NO router may ever route /machine
+    (make doctor, rule-based). Returns the audit identity: username,
+    "machine", or None (dev admin)."""
+    if request.url.path.startswith("/machine/gen"):
+        return require_machine(authorization)
+    return require_admin(x_panel_token, remote_user, remote_groups)
+
 
 GEN_ARTIFACT_DIR = Path(
     os.environ.get("GEN_ARTIFACT_DIR")
@@ -3282,7 +3325,7 @@ def _gen_conditional(request: Request, payload: dict[str, Any]) -> Response:
 
 
 @app.get("/api/gen")
-def gen_overview(request: Request, _admin: Optional[str] = Depends(require_admin)) -> Response:
+def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Response:
     """The tab's small half: slots, settings, counts and the in-flight set.
     Never the whole store — the history is a windowed /api/gen/jobs (the tab
     polls from phones on metered lines, so the page, not the store, is the
@@ -3299,50 +3342,65 @@ def gen_overview(request: Request, _admin: Optional[str] = Depends(require_admin
     w = _gen_world()
     settings = gen_jobs.load_settings()
     jobs = [w["jobs"][i] for i in w["store"]["order"] if i in w["jobs"]]
+    # The machine namespace: the machine door sees only its own jobs (counts
+    # + active follow the scope); the admin door sees everything.
+    jobs = [j for j in jobs if gen_jobs.job_visible(j, who)]
     active = [j for j in jobs if j["state"] not in gen_jobs.TERMINAL_STATES]
+    payload = {
+        # `paths` stays server-side (the capability probe reads the world
+        # in-process; the tab uses none of it).
+        "slots": [
+            {k: v for k, v in row.items() if k != "paths"} | {"status": w["status"][row["name"]]}
+            for row in sorted(w["slots"].values(), key=lambda r: r["name"])
+        ],
+        # the whole fleet (the settings' enhance-target picks an instance +
+        # one of its llm models from here)
+        "instances": [
+            {k: v for k, v in row.items() if k != "paths"} for row in w["instances"].values() if row["llms"]
+        ],
+        "enhance_target": w["enhance_target"],
+        "active": active,
+        # whole-store counts (the gallery's filter tabs) — counting is cheap,
+        # the records are not what the wire needs
+        "counts": {
+            "all": len(jobs),
+            "active": len(active),
+            "image": sum(1 for j in jobs if j["kind"] == "image"),
+            "video": sum(1 for j in jobs if j["kind"] == "video"),
+            "edit": sum(1 for j in jobs if j.get("edit")),
+            "failed": sum(1 for j in jobs if j["state"] in (gen_jobs.FAILED, gen_jobs.CANCELED)),
+        },
+        "models": gen_jobs.known_models(w["slots"]),
+        # the row model both sides price a pass with — one home, so the
+        # chips and the routing can never disagree
+        "row_model": {
+            "row_px": gen_jobs.LATENT_ROW_PX,
+            "ref_rows": gen_jobs.EDIT_REF_ROWS,
+            "prompt_rows": gen_jobs.PROMPT_ROWS,
+        },
+        "purposes": settings["purposes"],
+        "enhance": settings["enhance"],
+        "gc_days": settings["gc_days"],
+    }
+    if who == "machine":
+        # The curated surface, end to end: operator STATE and the fleet's
+        # llm-instance view stay admin-only — the machine neither reads nor
+        # rewrites the enhance prompts, the enhance-target pick, the GC age,
+        # or the purpose map (create resolves all of it server-side; the
+        # machine prices a pass with row_model, not the prompts).
+        payload = {
+            k: v
+            for k, v in payload.items()
+            if k not in ("purposes", "enhance", "gc_days", "instances", "enhance_target")
+        }
     return _gen_conditional(
         request,
-        {
-            # `paths` stays server-side (the capability probe reads the world
-            # in-process; the tab uses none of it).
-            "slots": [
-                {k: v for k, v in row.items() if k != "paths"} | {"status": w["status"][row["name"]]}
-                for row in sorted(w["slots"].values(), key=lambda r: r["name"])
-            ],
-            # the whole fleet (the settings' enhance-target picks an instance +
-            # one of its llm models from here)
-            "instances": [
-                {k: v for k, v in row.items() if k != "paths"} for row in w["instances"].values() if row["llms"]
-            ],
-            "enhance_target": w["enhance_target"],
-            "active": active,
-            # whole-store counts (the gallery's filter tabs) — counting is cheap,
-            # the records are not what the wire needs
-            "counts": {
-                "all": len(jobs),
-                "active": len(active),
-                "image": sum(1 for j in jobs if j["kind"] == "image"),
-                "video": sum(1 for j in jobs if j["kind"] == "video"),
-                "edit": sum(1 for j in jobs if j.get("edit")),
-                "failed": sum(1 for j in jobs if j["state"] in (gen_jobs.FAILED, gen_jobs.CANCELED)),
-            },
-            "models": gen_jobs.known_models(w["slots"]),
-            # the row model both sides price a pass with — one home, so the
-            # chips and the routing can never disagree
-            "row_model": {
-                "row_px": gen_jobs.LATENT_ROW_PX,
-                "ref_rows": gen_jobs.EDIT_REF_ROWS,
-                "prompt_rows": gen_jobs.PROMPT_ROWS,
-            },
-            "purposes": settings["purposes"],
-            "enhance": settings["enhance"],
-            "gc_days": settings["gc_days"],
-        },
+        payload,
     )
 
 
 @app.post("/api/gen/jobs", status_code=201)
-def gen_job_create(body: GenJobBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> dict[str, Any]:
     prompt = (body.prompt or "").strip()
     if not prompt:
         raise HTTPException(400, "prompt is required")
@@ -3432,7 +3490,7 @@ def gen_job_create(body: GenJobBody, _admin: Optional[str] = Depends(require_adm
                 "a smaller frame or one fewer picture fits",
             )
     with gen_jobs.gen_lock():
-        job = gen_jobs.create_job(model, kind, prompt, enhance, params, _admin)
+        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who)
         if images or mask:
             try:
                 edit = _gen_write_inputs(job["id"], images, mask)
@@ -3447,7 +3505,7 @@ def gen_job_create(body: GenJobBody, _admin: Optional[str] = Depends(require_adm
             state["jobs"][job["id"]]["edit"] = edit
             job["edit"] = edit
             gen_jobs.save_jobs(state)
-    _audit(_admin, "gen-job-create", [job["id"], model, kind] + ([f"edit:{len(images)}p"] if images else []), 0)
+    _audit(who, "gen-job-create", [job["id"], model, kind] + ([f"edit:{len(images)}p"] if images else []), 0)
     return job
 
 
@@ -3473,7 +3531,7 @@ def gen_jobs_list(
     cursor: int = 0,
     q: str = "",
     filter: str = "all",  # noqa: A002 — query param named after the UI's filter tabs
-    _admin: Optional[str] = Depends(require_admin),
+    who: Optional[str] = Depends(gen_gate),
 ) -> Response:
     """One window of the job history, newest first — the gallery's page.
     `cursor` resumes BEFORE the record with that seq (the previous page's
@@ -3526,6 +3584,8 @@ def gen_jobs_list(
         j = store["jobs"].get(jid)
         if not j:
             continue
+        if not gen_jobs.job_visible(j, who):
+            continue  # the machine namespace: the machine door lists its own jobs only
         s = _gen_job_seq(jid)
         if s is None:
             continue
@@ -3549,21 +3609,23 @@ def gen_jobs_list(
 
 
 @app.get("/api/gen/jobs/{jid}")
-def gen_job_get(jid: str, _admin: Optional[str] = Depends(require_admin)) -> Response:
+def gen_job_get(jid: str, who: Optional[str] = Depends(gen_gate)) -> Response:
     """The FULL record — the page's card projection's other half: the modal
     and the remix fetch it per id for a terminal job (a clipped prompt is
     exactly what they must never show). Not _gen_conditional: nothing
     revalidates it (no ETag), but no-cache — an aggressive cache must not
-    serve a stale copy of a record the store has since deleted."""
+    serve a stale copy of a record the store has since deleted. 404 also
+    answers a job OUTSIDE the caller's namespace (the machine door sees its
+    own jobs only) — never 403: ids are guessable, so no existence leak."""
     job = gen_jobs.get_job(jid)
-    if not job:
+    if not job or not gen_jobs.job_visible(job, who):
         raise HTTPException(404, "no such job")
     return JSONResponse(job, headers={"Cache-Control": "no-cache"})
 
 
 @app.delete("/api/gen/jobs/{jid}")
-def gen_job_delete(jid: str, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
-    return {"ok": True, "action": _gen_remove(jid, _admin)}
+def gen_job_delete(jid: str, who: Optional[str] = Depends(gen_gate)) -> dict[str, Any]:
+    return {"ok": True, "action": _gen_remove(jid, who)}
 
 
 def _gen_remove(jid: str, user: Optional[str]) -> str:
@@ -3571,9 +3633,11 @@ def _gen_remove(jid: str, user: Optional[str]) -> str:
     one share it): cancellable → marked canceled (the record stays as
     history), terminal → record + artifact files gone. Returns "canceled",
     "deleted" or "done" (it finished while the cancel was in flight); 404
-    when the job is unknown."""
+    when the job is unknown — or OUTSIDE the caller's namespace (the machine
+    door can't cancel or delete the operator's jobs; never 403: no
+    existence leak)."""
     job = gen_jobs.get_job(jid)
-    if not job:
+    if not job or not gen_jobs.job_visible(job, user):
         raise HTTPException(404, "no such job")
     if job["state"] in gen_jobs.CANCELLABLE_STATES:
         # Queued or in flight: mark canceled — the task (when one exists)
@@ -3712,13 +3776,16 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
 
 
 @app.get("/api/gen/jobs/{jid}/content")
-def gen_job_content(jid: str, _admin: Optional[str] = Depends(require_admin)):
-    """The artifact bytes (image or video — one endpoint, as settled). V2
-    re-exposes this under /machine/gen/* behind the bearer key. Served inline
-    (no Content-Disposition): the UI displays via the /gen/ static twin, and
-    a machine consumer takes the bytes regardless of the header."""
+def gen_job_content(jid: str, who: Optional[str] = Depends(gen_gate)):
+    """The artifact bytes (image or video — one endpoint, as settled). The
+    machine surface re-exposes this under /machine/gen/* behind the bearer
+    key — the machine consumer's ONLY byte path (the record's /gen/... URL is
+    the browser twin, behind Authelia). Served inline (no Content-
+    Disposition): the UI displays via the /gen/ static twin, and a machine
+    consumer takes the bytes regardless of the header. 404 also answers a job
+    outside the caller's namespace (never 403 — no existence leak)."""
     job = gen_jobs.get_job(jid)
-    if not job or not job.get("artifact"):
+    if not job or not gen_jobs.job_visible(job, who) or not job.get("artifact"):
         raise HTTPException(404, "no artifact for this job")
     name = job["artifact"]["url"].rsplit("/", 1)[-1]
     path = GEN_ARTIFACT_DIR / name
@@ -3773,3 +3840,22 @@ def gen_settings_put(body: GenSettingsBody, _admin: Optional[str] = Depends(requ
         gen_jobs.save_settings(clean)
     _audit(_admin, "gen-settings-put", [json.dumps(clean, sort_keys=True)[:200]], 0)
     return {"settings": clean}
+
+
+# ────────────────────────── machine surface (/machine/gen/*) ──────────────────
+# The SAME handlers over the machine door (gen_gate → require_machine: Bearer
+# LLM_API_KEY, never dev-bypassed). Edge-segment-only: the 172.17.0.1:8010
+# bind under the existing UFW edge line (the servitor VM is a KVM domain on
+# the edge bridge) — NO router may route /machine (make doctor, rule-based).
+# Curated set: discover + create + track + cancel + bytes. Deliberately NOT
+# on this surface: GET/PUT settings (operator state — a shared fleet key must
+# not rewrite enhance prompts or the GC age) and the batch remove/archive
+# endpoints (gallery conveniences; DELETE covers cancel).
+machine_gen = APIRouter(prefix="/machine/gen")
+machine_gen.add_api_route("", gen_overview, methods=["GET"])
+machine_gen.add_api_route("/jobs", gen_job_create, methods=["POST"], status_code=201)
+machine_gen.add_api_route("/jobs", gen_jobs_list, methods=["GET"])
+machine_gen.add_api_route("/jobs/{jid}", gen_job_get, methods=["GET"])
+machine_gen.add_api_route("/jobs/{jid}", gen_job_delete, methods=["DELETE"])
+machine_gen.add_api_route("/jobs/{jid}/content", gen_job_content, methods=["GET"])
+app.include_router(machine_gen)

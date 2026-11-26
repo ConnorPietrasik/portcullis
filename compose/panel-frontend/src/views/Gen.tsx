@@ -984,6 +984,11 @@ function JobCard({
       <div className="jbody" onClick={onOpen}>
         <div className="jline">
           <span className="jid">{shortId(job.id)}</span>
+          {job.user === 'machine' && (
+            <span className="badge dim" title="queued via the machine surface (servitor)">
+              machine
+            </span>
+          )}
           <span className={st.cls}>{st.label}</span>
         </div>
         {/* the human prompt only — the rewrite (when there is one) is the

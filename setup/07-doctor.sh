@@ -308,6 +308,85 @@ else
   skip "deployed fleet routes (no /opt/panel — make deploy, RUNBOOK Phase 2)"
 fi
 
+# ── machine surface ────────────────────────────────────────────────────────────
+# /machine/gen/* (the servitor's gen API) lives ONLY on the 172.17.0.1:8010
+# bind, gated by the fleet key — the edge segment is its only door (the
+# existing UFW 8010 line; the VM is on the edge bridge). No public router may
+# claim the /machine tree: a route would hand the key-gated API to the
+# internet, and an UNscoped panel-api router would do it the same way (its
+# host-only rule would also route /api, where the admin gate's headers are
+# client-supplied on the direct bind). Rule-based, NOT a word grep: only
+# `rule:` lines are read (a comment mentioning PathPrefix(/machine) must not
+# trip the check), and the predicates are evaluated as prefix/exact-match
+# sets against /machine. Exposing /machine publicly is a security change —
+# it needs this check edited on purpose.
+machine_routes() { # <dynamic-dir> <label>
+  local dir="$1" label="$2" rules pp p hit unscoped u
+  if [[ ! -d $dir ]]; then
+    skip "$label: machine surface routes (no $dir — make deploy, RUNBOOK Phase 2)"
+    return
+  fi
+  rules="$(grep -hE '^[[:space:]]*rule:' "$dir"/*.yml 2>/dev/null || true)"
+  if [[ -z $rules ]]; then
+    skip "$label: machine surface routes (no router rules in $dir)"
+    return
+  fi
+  hit=""
+  # The /machine tree is RESERVED. PathPrefix(X) claims it iff X is a
+  # string-prefix of /machine (Traefik's PathPrefix is a plain string prefix
+  # — X=/ or /m already matches every /machine/... path) or X lives UNDER
+  # the namespace (X == /machine/*). Not the string prefix /machine*:
+  # /machinery matches no path under /machine, so it must not trip this.
+  while IFS= read -r pp; do
+    [[ -z $pp ]] && continue
+    if [[ "/machine" == "$pp"* || "$pp" == /machine/* ]]; then
+      hit+=" PathPrefix($pp)"
+    fi
+  done < <(grep -oE 'PathPrefix\(`[^`]*`\)' <<<"$rules" | sed -E 's/^PathPrefix\(`([^`]*)`\)$/\1/' | sort -u)
+  # Path(X) matches exactly one path: it claims the tree iff X IS the root
+  # or lives under the namespace (again /machine/*, not /machine* —
+  # /machineless-stuff is a different path). (A bare `Path\(` can't match
+  # inside `PathPrefix(` — the P breaks the Path-( adjacency.)
+  while IFS= read -r p; do
+    [[ $p == /machine || $p == /machine/* ]] && hit+=" Path($p)"
+  done < <(grep -oE 'Path\(`[^`]*`\)' <<<"$rules" | sed -E 's/^Path\(`([^`]*)`\)$/\1/' | sort -u)
+  if [[ -n $hit ]]; then
+    bad "$label: a router rule claims the /machine tree:$hit"
+    hint "/machine/gen is edge-segment-only (the 8010 bind + the fleet key) — remove the path predicate; a public /machine route is a security change"
+    return
+  fi
+  # The invariant behind the tripwire: every router SERVING panel-api must be
+  # path-scoped. awk walks the router blocks (4-space keys under `routers:`)
+  # in every dynamic file; the check is per (router, service) pair, so a
+  # host-only rule that names the API service fails wherever it lives.
+  # Pending routers flush at every file boundary (FNR), at every new
+  # `routers:` header, and at every sibling 2-space KEY line (a 2-space
+  # comment inside a block is not a key and must not end it) — a file that
+  # ends mid-block can never hide its last router.
+  unscoped="$(awk '
+    function finish() {
+      if (name != "" && (svc == "panel-api" || svc == "panel-api@file") && rule !~ /PathPrefix\(/ && rule !~ /(^|[^a-zA-Z])Path\(/)
+        printf "%s — rule: %s\n", name, rule
+    }
+    FNR == 1 { finish(); inr = 0; name = "" }
+    /^  routers:[[:space:]]*$/ { finish(); inr = 1; name = ""; next }
+    inr && /^  [a-z0-9_]+:[[:space:]]*$/ { finish(); inr = 0; name = "" }
+    inr && /^    [a-z0-9][a-z0-9-]*:[[:space:]]*$/ { finish(); name = $0; rule = ""; svc = ""; next }
+    inr && /^      rule:/ { rule = $0; sub(/^      rule:[[:space:]]*/, "", rule) }
+    inr && /^      service:/ { svc = $0; sub(/^      service:[[:space:]]*/, "", svc) }
+    END { finish() }' "$dir"/*.yml 2>/dev/null || true)"
+  if [[ -n $unscoped ]]; then
+    bad "$label: router(s) serving panel-api WITHOUT a path predicate:"
+    while IFS= read -r u; do hint "$u"; done <<<"$unscoped"
+    hint "a host-only rule on the API bind would route /machine (and /api) on that host — scope the rule with PathPrefix(...)"
+    return
+  fi
+  ok "$label: no router rule matches the /machine tree; every panel-api router is path-scoped"
+}
+section "machine surface"
+machine_routes "$REPO_ROOT/compose/traefik/dynamic" "repo"
+machine_routes /opt/panel/traefik/dynamic "deployed"
+
 # ── edge stack ───────────────────────────────────────────────────────────────
 section "edge stack (docker)"
 if [[ -d /opt/panel ]]; then
@@ -934,6 +1013,37 @@ if [[ "$code" == 401 ]]; then
   ok "GET /v1/models unauthenticated → 401 (LLM router key enforced)"
 else
   bad "GET /v1/models unauthenticated → ${code:-000} (expected 401)"
+fi
+# Machine surface: the fleet-key-gated /machine/gen on the SAME bind —
+# the servitor's door (edge segment only; the route tripwire above keeps it
+# off the public side). 401 = the key is set and the gate held; 503 = the
+# fleet key is unset (the fleet never stood up) — the gate still refuses.
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://172.17.0.1:8010/machine/gen 2>/dev/null)"
+if [[ "$code" == 401 || "$code" == 503 ]]; then
+  ok "GET /machine/gen unauthenticated → $code (machine key enforced)"
+else
+  bad "GET /machine/gen unauthenticated → ${code:-000} (expected 401 or 503)"
+fi
+# Positive: the fleet key from the reduced env (root 0600 — doctor sudo's,
+# like the other env-file checks) must OPEN the door. Read-only: the overview
+# costs no slot, and it proves the reduced-env wiring end-to-end.
+mkey="$(sudo grep -E '^[[:space:]]*LLM_API_KEY[[:space:]]*=' /opt/panel/.panel-api.env 2>/dev/null | head -1 | sed -E 's/^[[:space:]]*LLM_API_KEY[[:space:]]*=[[:space:]]*//' || true)"
+# .env values may be quoted (envload.sh allows it; systemd strips the
+# quotes) — drop a matching pair so the probe sees what the process sees.
+case $mkey in
+  \"*\") mkey=${mkey#\"}; mkey=${mkey%\"} ;;
+  \'*\') mkey=${mkey#\'}; mkey=${mkey%\'} ;;
+esac
+if [[ -n $mkey ]]; then
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Authorization: Bearer $mkey" http://172.17.0.1:8010/machine/gen 2>/dev/null)"
+  if [[ "$code" == 200 ]]; then
+    ok "GET /machine/gen with the fleet key → 200 (machine door open)"
+  else
+    bad "GET /machine/gen with the fleet key → ${code:-000} (expected 200)"
+    hint "key mismatch between .panel-api.env and the RUNNING panel-api? sudo systemctl restart panel-api — or make api (re-derives the env)"
+  fi
+else
+  skip "machine door positive probe (no LLM_API_KEY in .panel-api.env — fleet not stood up)"
 fi
 # The REAL data path: edge container → host API. The host curls above pass
 # even when traefik's route 502s (wrong bind IP or missing UFW rule).

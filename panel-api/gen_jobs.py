@@ -487,6 +487,19 @@ def get_job(jid: str) -> Optional[dict[str, Any]]:
     return load_jobs()["jobs"].get(jid)
 
 
+def job_visible(job: dict[str, Any], who: Optional[str]) -> bool:
+    """The machine namespace: the machine door (``who == "machine"``)
+    sees only jobs IT created (``user == "machine"``); the admin door sees
+    everything (the operator sees the agent's jobs too — cancel/archive them
+    there). ``who`` None = the dev admin door = everything. Cross-namespace
+    reads answer 404, never 403 — job ids are guessable sequence numbers, so
+    a not-yours answer must not confirm existence. One home for the rule: the
+    machine routes filter on it, the UI can't drift from it."""
+    if who != "machine":
+        return True
+    return job.get("user") == "machine"
+
+
 def has_work(jobs: dict[str, Any]) -> bool:
     """Any job needing the engine's attention — a QUEUED one (claimable) or an
     in-flight one (its task may need the tick's re-attach pass after a
