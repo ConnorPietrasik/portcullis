@@ -465,7 +465,7 @@ mkdir -p /models/llm /models/image /models/video
 One FIFO for all three slots.
 
 * Job = model + prompt + (video only) seconds + (image/video) size, seed. `model` is either one of the purpose keys `image`, `video` or `edit` (mapped to specific model names in the tab's settings; editable by the admin) or the exact name of a model in one of the slots
-* Enhancement (rewrites the prompt first, runs on the instance + model pair the settings designate) is per-job, default from a global toggle
+* Enhancement (rewrites the prompt first, runs on the instance + model pair the settings designate — an edit job sends its source pictures along too) is per-job, default from a global toggle
 * Cancel = mark the record as canceled immediately + drop the connection of the in-flight request within 2s (radiance treats an abnormally-closed response as a cancel)
 * Gallery (the data budget): the tab polls two small endpoints, never the whole job store: `GET /api/gen` (counts + in-flight jobs (the queue, capped by the admission rules below)) and `GET /api/gen/jobs?limit&cursor&q&filter` (one page of history (newest first); `filter` = all/active/image/video/edit/failed, `q` = substring of job ID, model name, prompt or enhanced prompt — searched server-side, the page is the unit of transfer)
 * Wire budget: the two polls are etag'd (etag = hash of the body): an unchanged store answers 304 (headers only) and the browser re-serves its cache to the app (`Cache-Control: no-cache` forces the 304 negotiation every poll). The `/api` route is additionally gzipped by traefik's `compress` middleware (panel-api router only)

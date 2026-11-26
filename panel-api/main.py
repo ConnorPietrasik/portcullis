@@ -2488,13 +2488,26 @@ def _gen_video_prompt(job: dict[str, Any], prompt: str) -> str:
     return f"[{s:g}s video] {prompt}"
 
 
-async def _gen_enhance_call(base: str, model: str, user_prompt: str, instruction: str) -> str:
+async def _gen_enhance_call(
+    base: str,
+    model: str,
+    user_prompt: str,
+    instruction: str,
+    images: Optional[list[str]] = None,
+) -> str:
     """One non-streaming chat completion against the enhance target (the
     settings' instance + model). The per-gen-model ``instruction`` is the
     admin's enhancement prompt; the result replaces the user prompt for the
-    gen request."""
+    gen request. ``images`` (an edit job's source pictures, data: URLs) ride
+    along as vision parts beside the prompt text — the target's LLMs always
+    read pictures."""
     if not model:
         raise _GenError("no enhance model configured (Gen settings)")
+    if images:
+        user: Any = [{"type": "image_url", "image_url": {"url": url}} for url in images]
+        user.append({"type": "text", "text": user_prompt})
+    else:
+        user = user_prompt
     r = await _gen_http.post(
         f"{base}/v1/chat/completions",
         headers=_gen_auth(),
@@ -2502,7 +2515,7 @@ async def _gen_enhance_call(base: str, model: str, user_prompt: str, instruction
             "model": model,
             "messages": [
                 {"role": "system", "content": instruction},
-                {"role": "user", "content": user_prompt},
+                {"role": "user", "content": user},
             ],
         },
         timeout=GEN_ENHANCE_TIMEOUT_S,
@@ -2878,10 +2891,15 @@ async def _gen_enhance_phase(jid: str) -> None:
         if not et_ip:
             return
         # video jobs carry their length in the prompt ("[5s video] …") — the
-        # rewriter plans scene timing against it (images: the helper is a no-op)
+        # rewriter plans scene timing against it (images: the helper is a
+        # no-op); an edit job's source pictures ride along as vision parts —
+        # the rewriter sees what it is editing (the gen phase re-sends them
+        # to the slot)
         user_prompt = _gen_video_prompt(job, job["prompt"])
+        images = await asyncio.to_thread(_gen_input_urls, job) if job.get("edit") else None
         final_prompt = await _gen_await_request(
-            _gen_enhance_call(f"http://{et_ip}:8000", et["model"], user_prompt, instruction), jid
+            _gen_enhance_call(f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images),
+            jid,
         )
 
         def _m(job2: dict[str, Any]) -> None:
