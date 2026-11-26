@@ -1230,6 +1230,14 @@ def gen_create(body: dict) -> dict:
                     f"{which}: {dims[0]}x{dims[1]} is {dims[0] * dims[1]:,} pixels — radiance decodes a "
                     f"source picture at most {EDIT_MAX_SOURCE_PIXELS:,} (64 MP)"
                 )
+    # a size-less edit defaults to the FIRST picture's own size (the real
+    # endpoint's): header-only, an explicit size always wins, and a size the
+    # shape gate would refuse typed stays radiance's auto
+    if parsed and "size" not in params:
+        dims = image_size(imgs_parsed[0][0])
+        size = f"{dims[0]}x{dims[1]}" if dims else None
+        if size is not None and SIZE_RE.match(size):
+            params = {**params, "size": size}
     # THE ROUTING CHECK (the real endpoint's): refuse the shape no seat can
     # take, before a slot start is spent on it.
     rows = pass_rows(kind, params, len(imgs_in))

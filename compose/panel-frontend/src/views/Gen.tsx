@@ -496,6 +496,16 @@ function Composer({
   const over = rows != null && need != null && noSeat(need)
   const overLabel = `${draft.size}${refs.length ? ` + ${refs.length} picture${refs.length > 1 ? 's' : ''}` : ''} = ${need} rows > ${big} — no slot gives ${resolved} that pass`
   const note = noteFor(rm, resolved, info, editing, editing ? nrefs : 0, need, seats)
+  // The FIRST picture's own size as a frame — the img chip: the edit comes
+  // back at the source's resolution (create defaults a size-less edit to the
+  // same thing; here it is one tap). Absent until a picture decodes with a
+  // size, and priced like a ladder chip (the same over/far marks).
+  const firstRef = refs[0]
+  const imgSize = editing && firstRef?.w && firstRef?.h ? `${firstRef.w}x${firstRef.h}` : null
+  const imgRows = imgSize ? latentRows(rm, imgSize) ?? 0 : null
+  const imgNeed = imgRows == null ? null : passRows(rm, imgRows, nrefs)
+  const imgBad = imgNeed != null && noSeat(imgNeed)
+  const imgFar = !imgBad && imgNeed != null && cheap > 0 && imgNeed > cheap
   const configured = !!(resolved && o.enhance.prompts[resolved])
   const enhanceOn = draft.enhance ?? o.enhance.enabled
 
@@ -674,6 +684,20 @@ function Composer({
             line and a custom size simply leaves every chip off */}
         <Field label="aspect" className="w-aspect">
           <span className="ratios">
+            {imgSize && imgNeed != null && (
+              <button
+                type="button"
+                className={`mini${draft.size === imgSize ? ' on' : ''}${imgBad ? ' over' : imgFar ? ' far' : ''}`}
+                title={
+                  big
+                    ? `${imgSize} — the attached picture's own size (the edit comes back at the source's resolution) · ${imgNeed} rows${imgBad ? ` — no slot gives ${resolved} more than ${big}` : imgFar ? ` — only ${seatsFor(o, resolved, imgNeed).join('/')} takes this; it parks what is on those cards` : ` · fits ${seatsFor(o, resolved, imgNeed).join('/') || 'any slot'}`}`
+                    : `${imgSize} — the attached picture's own size`
+                }
+                onClick={() => patch({ size: imgSize })}
+              >
+                img
+              </button>
+            )}
             {frames.map(p => {
               const r = latentRows(rm, p.size) ?? 0
               const pneed = passRows(rm, r, editing ? nrefs : 0)

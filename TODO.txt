@@ -1,3 +1,5 @@
+Add a way to make a mask for image edit from the UI
+Add a "resize" thing so images for edit can be resized down to what a model can handle
 Add a MP thing or something for the gen aspect ratios to easily do fast gens
 Add video edit stuff
 Add servitor image/video integration

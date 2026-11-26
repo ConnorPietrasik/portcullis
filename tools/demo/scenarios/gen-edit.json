@@ -25,6 +25,21 @@
     "wait": 1200
   },
   {
+    "name": "gen-edit-imgchip",
+    "then": "(() => { const c=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim()==='img'); const s=document.querySelector('.w-size input'); return JSON.stringify({chip: c?{on:c.classList.contains('on'), title:c.title.slice(0,90)}:null, size:s.value}) })()",
+    "wait": 400
+  },
+  {
+    "name": "gen-edit-imgchip-on",
+    "then": "(() => { const c=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim()==='img'); if (!c) return 'no chip'; c.click(); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "gen-edit-imgchip-on-read",
+    "then": "(() => { const c=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim()==='img'); if (!c) return 'no chip'; const s=document.querySelector('.w-size input'); return 'size=' + s.value + ' on=' + c.classList.contains('on') })()",
+    "wait": 400
+  },
+  {
     "name": "gen-edit-tp2",
     "then": "(() => { const s=document.querySelector('.w-size input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(s,'1536x1536'); s.dispatchEvent(new Event('input',{bubbles:true})); return 'size=' + s.value })()",
     "wait": 900

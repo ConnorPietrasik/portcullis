@@ -3237,7 +3237,7 @@ class GenJobBody(BaseModel):
     model: str  # a purpose key ("image"/"video"/"edit") or an exact model name
     prompt: str
     enhance: Optional[bool] = None  # None → the settings' global toggle
-    params: dict[str, Any] = {}  # image: size, seed · video: seconds, size, seed
+    params: dict[str, Any] = {}  # image: size, seed · video: seconds, size, seed (a size-less edit defaults to the first picture's size — THE EDIT PATH)
     # An EDIT's source pictures: `data:` URLs as the images API takes them.
     # Non-empty ⇒ this job is an edit (so is the "edit" purpose key, which then
     # REQUIRES at least one). `mask` is the first picture's mask.
@@ -3486,6 +3486,23 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
                 f"{which}: {dims[0]}x{dims[1]} is {dims[0] * dims[1]:,} pixels — radiance decodes a "
                 f"source picture at most {gen_jobs.EDIT_MAX_SOURCE_PIXELS:,} (64 MP)",
             )
+    # A size-less edit defaults to the FIRST picture's own size: "edit this
+    # picture" means "give me THIS picture back, edited", and radiance's auto
+    # would answer the model's DEFAULT AREA at the picture's aspect (bigger —
+    # a pass that fits fewer seats). Header-only, like the doors above: an
+    # unreadable header leaves the size unset (radiance's auto answers, as it
+    # does for any unparsable size), and so does a size the shape gate would
+    # refuse typed (SIZE_RE is 2-4 digits — a 10000-px side is under the 64
+    # MP door, so the gate, not the door, says no). With a mask the default
+    # is also the only size that maps the picture 1:1 onto the canvas — a
+    # masked edit resizes the first picture to the output size, so any other
+    # size would stretch it rather than extend it. An explicit params.size
+    # always wins.
+    if images and "size" not in params:
+        dims = gen_jobs.image_size(images[0][0])
+        size = f"{dims[0]}x{dims[1]}" if dims else None
+        if size is not None and gen_jobs.SIZE_RE.match(size):
+            params = {**params, "size": size}
     # THE ROUTING CHECK. The same model can be bound differently per slot, and
     # job_candidates hands the job to a slot whose pass covers it. If NO slot
     # covers it, saying so here costs nothing (queueing it would spend a slot
