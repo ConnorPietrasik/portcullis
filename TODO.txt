@@ -1,3 +1,4 @@
+Add a MP thing or something for the gen aspect ratios to easily do fast gens
 Add video edit stuff
 Add servitor image/video integration
 - Servitor script (`gen-image`/`gen-video`, `--out`, `--list`, exit codes;
