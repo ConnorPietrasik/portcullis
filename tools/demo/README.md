@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit)
 └── screens/      # the captured PNGs
 ```
 
@@ -46,6 +46,11 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen.json
 #             tp2 pair can take — nothing in this fleet is over budget), the edit filter,
 #             a job's before/after strip, remix (its stored sources pulled back into the composer)
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-edit.json
+#    gen-fit — the edit AUTO-FIT: a 12 MP phone photo attached whose own size fits no seat
+#             (the size defaults to the fit — the largest frame the longest seat takes at the
+#             photo's aspect), the `fit <seat>` chips (the deliberate downscale to the one-card
+#             seats), and the img chip's over mark when the source's own size is picked back
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-fit.json
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import re
 import struct
@@ -227,6 +228,10 @@ CANCELLABLE_STATES = IN_FLIGHT_STATES | frozenset({QUEUED})
 # Param SHAPE guards only — never "too big": the model's own length/size
 # caps are radiance's, and its submit-time 400 is the failure the job records.
 SIZE_RE = re.compile(r"^\d{2,4}x\d{2,4}$")
+# SIZE_RE's largest side. A fitted size is a TYPED size (the tab sends it
+# typed; the machine door resolves "fit" to one), so it must pass the gate —
+# radiance takes sides to 16384, the panel's guard is stricter by design.
+SIZE_SIDE_MAX = 9999
 
 
 # ──────────────────────────── state files ────────────────────────────
@@ -514,14 +519,18 @@ def has_work(jobs: dict[str, Any]) -> bool:
 
 def parse_slot_config(text: str) -> dict[str, dict[str, Any]]:
     """The ``models:`` section of a radiance config → name → {path, kind, tp,
-    mlen}.
+    mlen, max_px}.
 
     Strict line-based (the repo owns this format and doctor checks it — no
     YAML dependency in the host service); unknown shapes are skipped, not
     fatal: a config the engine can't read simply exposes no models.
 
     ``mlen`` is the entry's ``max-model-len``: the row budget of one pass
-    (None = the model's own length).
+    (None = the model's own length). ``max_px`` is the entry's
+    ``image-gen-max-pixels``: the model's own largest image in pixels (None =
+    not declared — the fit then stands down and radiance's submit 400 is the
+    mark; radiance's key is an OVERRIDE of the model's own default, so an
+    entry without it is not an entry with a known cap).
     """
     out: dict[str, dict[str, Any]] = {}
     in_models = False
@@ -542,7 +551,7 @@ def parse_slot_config(text: str) -> dict[str, dict[str, Any]]:
             continue
         if indent == 2 and code.endswith(":"):
             current = code.strip()[:-1]
-            out[current] = {"path": None, "kind": None, "tp": None, "mlen": None}
+            out[current] = {"path": None, "kind": None, "tp": None, "mlen": None, "max_px": None}
             continue
         if indent >= 4 and current and ":" in code:
             key, _, val = code.strip().partition(":")
@@ -553,6 +562,8 @@ def parse_slot_config(text: str) -> dict[str, dict[str, Any]]:
                 out[current]["tp"] = int(val)
             elif key == "max-model-len" and val.isdigit():
                 out[current]["mlen"] = int(val)
+            elif key == "image-gen-max-pixels" and val.isdigit():
+                out[current]["max_px"] = int(val)
     # kind from the /models layout (the 2nd path component)
     for m in out.values():
         p = m["path"]
@@ -613,6 +624,7 @@ def build_instances(
             "ip": (ips.get(container, "") if container else ""),
             "models": {n: m["kind"] for n, m in models.items()},
             "mlens": {n: int(m["mlen"] or 0) for n, m in models.items()},  # 0 = no bound set
+            "max_px": {n: int(m["max_px"] or 0) for n, m in models.items()},  # 0 = not declared
             "paths": {n: (m["path"] or "") for n, m in models.items()},  # the capability cache's identity
             "llms": [n for n, m in models.items() if m["kind"] == "llm"],
         }
@@ -637,6 +649,7 @@ def build_slots(instances: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
             "ip": row["ip"],
             "models": dict(row["models"]),
             "mlens": dict(row["mlens"]),
+            "max_px": dict(row["max_px"]),
             "paths": dict(row["paths"]),
             "llm": row["llms"][0] if row["llms"] else None,
         }
@@ -651,14 +664,20 @@ def _article(word: str) -> str:
 
 
 def known_models(slots: dict[str, dict[str, Any]], caps: Optional[dict[str, Any]] = None) -> dict[str, dict[str, Any]]:
-    """model name → {kind, slots, edits, mlen, mlen_min} across the gen slots
-    (the UI's model list and the settings validation's address space).
+    """model name → {kind, slots, edits, mlen, mlen_min, max_px} across the
+    gen slots (the UI's model list and the settings validation's address
+    space).
 
     ``edits`` is radiance's answer from the capability cache (None = never
     probed = unverified, never "cannot"); ``mlen``/``mlen_min`` are the
     longest/shortest BOUNDED pass any slot gives the model (0 = no slot
     bounds it) — the line the tab prices frames against and job_candidates
-    routes on.
+    routes on. ``max_px`` is the model's own largest image in pixels — the
+    slot configs' ``image-gen-max-pixels``, and only the MIN of the entries
+    that ALL declare it (an entry without the key still runs the model's own
+    default, which the panel does not know: the fit would clamp against a
+    number that entry may not take): 0 = not fully declared, the fit stands
+    down and radiance's submit 400 is the mark.
     """
     caps = caps if caps is not None else load_caps()
     out: dict[str, dict[str, Any]] = {}
@@ -670,16 +689,29 @@ def known_models(slots: dict[str, dict[str, Any]], caps: Optional[dict[str, Any]
             bound = int((slot.get("mlens") or {}).get(name) or 0)
             e = out.setdefault(
                 name,
-                {"kind": kind, "slots": [], "edits": None, "mlen": 0, "mlen_min": 0, "_edits": [], "_bounds": []},
+                {
+                    "kind": kind,
+                    "slots": [],
+                    "edits": None,
+                    "mlen": 0,
+                    "mlen_min": 0,
+                    "max_px": 0,
+                    "_edits": [],
+                    "_bounds": [],
+                    "_px": [],
+                },
             )
             if slot["name"] not in e["slots"]:
                 e["slots"].append(slot["name"])
             e["mlen"] = max(e["mlen"], bound)
             e["_bounds"].append(bound)
+            e["_px"].append(int((slot.get("max_px") or {}).get(name) or 0))
             e["_edits"].append(caps_of(caps, name, path))
     for e in out.values():
         bounded = [b for b in e.pop("_bounds") if b > 0]
         e["mlen_min"] = min(bounded) if bounded else 0
+        px = e.pop("_px")
+        e["max_px"] = min(px) if px and all(v > 0 for v in px) else 0
         seen = [v for v in e.pop("_edits") if v is not None]
         # True on any slot beats False on another
         e["edits"] = True if True in seen else (False if seen else None)
@@ -950,11 +982,126 @@ def job_rows(job: dict[str, Any]) -> Optional[int]:
     return pass_rows(job.get("kind") or "", job.get("params") or {}, refs)
 
 
+# The grid a fitted frame's sides land on: size_multiple is per-MODEL
+# (qwenimage21: 32, krea2/flux3: 16) and not in the config — the 32 grid is a
+# multiple of every current one, so a fitted side is legal on all of them (a
+# 16-grid model loses at most 16 px of side: the largest multiple of 16 under
+# x sits 0 or 16 px above the largest multiple of 32 under it). Radiance
+# truncates sides to the model's own multiple at submit anyway (images.cpp).
+FIT_MULT = 32
+
+
+def fit_size(
+    dims: Optional[tuple[int, int]],
+    bound: int,
+    refs: int,
+    max_px: int = 0,
+    mult: int = FIT_MULT,
+) -> Optional[tuple[int, int]]:
+    """The LARGEST frame a ``bound``-row pass of this model takes, at the
+    aspect of ``dims`` (the first source picture) with ``refs`` reference
+    pictures: sides on the FIT_MULT grid and inside the shape gate (both ≤
+    SIZE_SIDE_MAX — a fit is a typed size), area clamped to min(the pass's
+    frame budget, the model's own largest image when ``max_px`` is known).
+    "Keep the phone photo at its max size" — create's auto-fit and the tab's
+    ``fit <seat>`` chips both call this (the tab mirrors it; the numbers must
+    stay equal).
+
+    None when there is nothing to fit against (``bound <= 0``: no seat bounds
+    the model — radiance answers), the picture's size is unreadable, or no
+    gate-legal grid frame fits (the references + prompt leave the budget no
+    frame, or the aspect is so extreme that every gate-legal frame is too
+    wide or too tall)."""
+    if not dims:
+        return None
+    w, h = dims
+    if bound <= 0 or w <= 0 or h <= 0 or mult < 2:
+        return None
+    cap_rows = bound - max(0, refs) * EDIT_REF_ROWS - PROMPT_ROWS
+    if cap_rows <= 0:
+        return None
+    cap = cap_rows * LATENT_ROW_PX * LATENT_ROW_PX
+    if max_px:
+        cap = min(cap, max_px)
+    # LARGEST, not just a fit: area(hh) = floor(hh·w/h/mult)·mult·hh is
+    # monotone in hh, so scan DOWN from a safe upper bound — the width floor
+    # loses < mult, so a fit forces w·hh² − mult·h·hh − cap·h <= 0 (the isqrt
+    # root below; +2·mult covers the floor, and the JS mirror's float root
+    # the same way).
+    gate = (SIZE_SIDE_MAX // mult) * mult  # the largest grid side the gate takes
+    top = (
+        (mult * h + math.isqrt(mult * mult * h * h + 4 * w * cap * h)) // (2 * w) + 2 * mult
+    )
+    top = (min(top, gate) // mult) * mult
+    # the smallest height with a width of at least one grid (below it the
+    # width floors to nothing); its frame is the minimum legal one, so if its
+    # area outruns the budget, none fits
+    hh_min = mult * ((h + w - 1) // w)  # ceil(h/w)
+    if hh_min > gate or ((hh_min * w // h) // mult * mult) * hh_min > cap:
+        return None
+    while top >= hh_min:
+        ww = (top * w // h) // mult * mult
+        if ww <= SIZE_SIDE_MAX and ww * top <= cap:
+            return (ww, top)
+        top -= mult
+    return None
+
+
 def longest_pass(slots: dict[str, dict[str, Any]], model: str) -> tuple[int, list[str]]:
     """(the longest pass any slot gives ``model``, the slots that host it) —
     0 means some slot runs it unbounded."""
     host = [s for s in slots.values() if model in s["models"]]
     return max((slot_pass(s, model) for s in host), default=0), [s["name"] for s in host]
+
+
+def edit_default_size(
+    dims: Optional[tuple[int, int]],
+    refs: int,
+    model: str,
+    slots: dict[str, dict[str, Any]],
+    max_px: int = 0,
+) -> tuple[Optional[str], str]:
+    """(size, origin) — the frame a size-less MASKLESS edit defaults to. The
+    source's own size when its pass fits a seat — or is uncostable (an
+    unreadable header, a size the shape gate would refuse typed: radiance's
+    auto answers, as it does for any unparsable size); otherwise the FIT —
+    the largest frame the LONGEST pass takes at the source's aspect, clamped
+    to the model's own largest image (the phone photo comes back at its max
+    size, not a create-time 400 that spends a slot start to learn the rows —
+    and not a smaller frame: an over-max source is the case the fit exists
+    for). Same rule when the source fits the seats but outruns the MODEL's
+    largest image (radiance would 400 it at submit naming the pixels). When
+    NO grid frame at the source's aspect fits the LONGEST pass (the reference
+    pictures' cost leaves the budget no frame, or the aspect is so extreme
+    the remainder holds none at its ratio), the source's own size stands
+    anyway: create's routing check 400s it at the door when no seat takes it
+    — exactly as the same size typed would be refused. The size is never
+    DROPPED here: a size-less job would slip past that check and spend a slot
+    start to be told the same by radiance.
+
+    ``origin`` is "fit" only for the fit (the record marks it, the modal's
+    "fitted to" note names the fitted size); everything else is "source".
+    (With a mask the caller keeps the old source-size rule: any other size
+    STRETCHES the first picture, so there is no fit to offer.) ``max_px`` is
+    the caller's known_models figure (the capability cache is its, not ours).
+    """
+    if not dims:
+        return None, "source"
+    size = f"{dims[0]}x{dims[1]}"
+    if not SIZE_RE.match(size):
+        return None, "source"
+    rows = pass_rows("image", {"size": size}, refs)
+    if rows is None:
+        return None, "source"
+    longest, _ = longest_pass(slots, model)
+    if longest <= 0:
+        return size, "source"  # no seat bounds the model — radiance answers
+    if rows <= longest and (not max_px or dims[0] * dims[1] <= max_px):
+        return size, "source"
+    fit = fit_size(dims, longest, refs, max_px)
+    if fit:
+        return f"{fit[0]}x{fit[1]}", "fit"
+    return size, "source"  # no gate-legal grid frame fits: the routing check decides (above)
 
 
 def job_candidates(

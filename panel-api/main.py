@@ -3243,6 +3243,11 @@ class GenJobBody(BaseModel):
     # REQUIRES at least one). `mask` is the first picture's mask.
     images: list[str] = []
     mask: Optional[str] = None
+    # The tab's auto-fit's mark: `params.size` was chosen by the client's fit
+    # (the picture's own size fitted to the longest seat). A CLAIM, not truth —
+    # create honors it only when the size IS the fit it would compute itself
+    # (then the record's size_origin is "fit"), so it carries no trust.
+    fit: Optional[bool] = None
 
 
 def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -3258,7 +3263,15 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
                 400, f"params.{k}: not a field for a {kind} job (allowed: {', '.join(sorted(allowed))})"
             )
         if k == "size":
-            if not isinstance(v, str) or not gen_jobs.SIZE_RE.match(v):
+            if v == "fit":
+                # the edit's auto-frame (the machine door's spelling of the
+                # auto-fit): resolved to a literal against the seats at create
+                if kind != "image":
+                    raise HTTPException(
+                        400,
+                        'params.size "fit" belongs to an image edit (it fits a frame to a source picture)',
+                    )
+            elif not isinstance(v, str) or not gen_jobs.SIZE_RE.match(v):
                 raise HTTPException(400, 'params.size: want "WIDTHxHEIGHT" like 1344x768')
             out["size"] = v
         elif k == "seed":
@@ -3453,7 +3466,8 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
         raise HTTPException(400, f"purpose 'edit' needs at least one source picture (model {model!r})")
     if body.images and kind != "image":
         raise HTTPException(400, f"{model!r} is a {kind} model — an edit's pictures go to an image model")
-    if body.images and gen_jobs.known_models(slots).get(model, {}).get("edits") is False:
+    km = gen_jobs.known_models(slots)
+    if body.images and km.get(model, {}).get("edits") is False:
         raise HTTPException(
             400, f"{model!r} reads no pictures — radiance answers 501 on /v1/images/edits for it"
         )
@@ -3486,6 +3500,42 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
                 f"{which}: {dims[0]}x{dims[1]} is {dims[0] * dims[1]:,} pixels — radiance decodes a "
                 f"source picture at most {gen_jobs.EDIT_MAX_SOURCE_PIXELS:,} (64 MP)",
             )
+    # params.size "fit": the machine door's spelling of the auto-fit — the
+    # LARGEST frame the longest pass takes at the FIRST picture's aspect
+    # (clamped to the model's own largest image). Resolved to a literal HERE
+    # so the routing check and the record price it like any typed size; the
+    # refusals are the doors' job, not radiance's submit.
+    size_origin = "explicit" if "size" in params else "source"
+    if params.get("size") == "fit":
+        if not images:
+            raise HTTPException(400, 'params.size "fit" needs a source picture (an edit)')
+        if mask is not None:
+            raise HTTPException(
+                400,
+                "params.size \"fit\" and a mask don't mix: a masked edit resizes the picture to the "
+                "output size, so another size stretches it — downscale the picture and the mask together",
+            )
+        first_dims = gen_jobs.image_size(images[0][0])
+        if not first_dims:
+            raise HTTPException(
+                400,
+                "params.size \"fit\": the first picture's size cannot be read from its header — send a size",
+            )
+        longest, _ = gen_jobs.longest_pass(slots, model)
+        if longest <= 0:
+            raise HTTPException(
+                400,
+                'params.size "fit": no slot bounds this model (max-model-len) — send a size',
+            )
+        fit = gen_jobs.fit_size(first_dims, longest, len(images), km.get(model, {}).get("max_px", 0))
+        if not fit:
+            raise HTTPException(
+                400,
+                f'params.size "fit": {len(images)} reference picture(s) + the prompt leave no frame for a '
+                f"{longest}-row pass — fewer pictures or a typed size",
+            )
+        params = {**params, "size": f"{fit[0]}x{fit[1]}"}
+        size_origin = "fit"
     # A size-less edit defaults to the FIRST picture's own size: "edit this
     # picture" means "give me THIS picture back, edited", and radiance's auto
     # would answer the model's DEFAULT AREA at the picture's aspect (bigger —
@@ -3493,15 +3543,44 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
     # unreadable header leaves the size unset (radiance's auto answers, as it
     # does for any unparsable size), and so does a size the shape gate would
     # refuse typed (SIZE_RE is 2-4 digits — a 10000-px side is under the 64
-    # MP door, so the gate, not the door, says no). With a mask the default
-    # is also the only size that maps the picture 1:1 onto the canvas — a
-    # masked edit resizes the first picture to the output size, so any other
-    # size would stretch it rather than extend it. An explicit params.size
-    # always wins.
+    # MP door, so the gate, not the door, says no). When the source's own
+    # pass fits NO seat — or the source outruns the model's own largest image
+    # (the config's image-gen-max-pixels) — the default is the FIT instead
+    # (edit_default_size): the LARGEST frame the longest pass takes at the
+    # source's aspect — the phone photo comes back at its max size, not a 400
+    # that spent a slot start to learn the rows. With a mask the fit stands
+    # down: the source size is the only one that maps the picture 1:1 onto
+    # the canvas (a masked edit resizes the first picture to the output size,
+    # so any other size would stretch it rather than extend it), and an
+    # over-max masked edit gets the routing 400 naming the rows. An explicit
+    # params.size always wins.
+    first_dims = gen_jobs.image_size(images[0][0]) if images else None
+    # The tab's auto-fit sends its size with fit=true (the machine door spells
+    # the same thing params.size "fit", resolved above): honor the claim only
+    # when the size IS the fit this server would compute for the same source —
+    # the record's "fitted to" note stays true on the client side as well.
+    if (
+        body.fit
+        and size_origin == "explicit"
+        and kind == "image"
+        and images
+        and mask is None
+        and first_dims is not None
+    ):
+        longest, _ = gen_jobs.longest_pass(slots, model)
+        fit = gen_jobs.fit_size(first_dims, longest, len(images), km.get(model, {}).get("max_px", 0))
+        if fit and params.get("size") == f"{fit[0]}x{fit[1]}":
+            size_origin = "fit"
     if images and "size" not in params:
-        dims = gen_jobs.image_size(images[0][0])
-        size = f"{dims[0]}x{dims[1]}" if dims else None
-        if size is not None and gen_jobs.SIZE_RE.match(size):
+        if mask is None:
+            size, size_origin = gen_jobs.edit_default_size(
+                first_dims, len(images), model, slots, km.get(model, {}).get("max_px", 0)
+            )
+        else:
+            size = f"{first_dims[0]}x{first_dims[1]}" if first_dims else None
+            if size is not None and not gen_jobs.SIZE_RE.match(size):
+                size = None
+        if size is not None:
             params = {**params, "size": size}
     # THE ROUTING CHECK. The same model can be bound differently per slot, and
     # job_candidates hands the job to a slot whose pass covers it. If NO slot
@@ -3518,17 +3597,33 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
                 for s in sorted(slots.values(), key=lambda x: x["name"])
                 if model in s["models"] and gen_jobs.slot_pass(s, model) == longest
             )
+            if mask is not None:
+                fix = (
+                    " (a masked edit can't be re-sized — the picture would stretch; "
+                    "downscale the picture and the mask together)"
+                )
+            else:
+                fit = (
+                    gen_jobs.fit_size(first_dims, longest, len(images), km.get(model, {}).get("max_px", 0))
+                    if images
+                    else None
+                )
+                fix = f" — {fit[0]}x{fit[1]} fits {where}" if fit else ""
             raise HTTPException(
                 400,
                 f"{params.get('size') or 'this size'} + {len(images)} reference picture(s) is a "
                 f"{rows}-row pass; the longest {model} gets anywhere is {longest} ({where}) — "
-                "a smaller frame or one fewer picture fits",
+                f"a smaller frame or one fewer picture fits{fix}",
             )
     with gen_jobs.gen_lock():
         job = gen_jobs.create_job(model, kind, prompt, enhance, params, who)
         if images or mask:
             try:
                 edit = _gen_write_inputs(job["id"], images, mask)
+                if first_dims is not None:
+                    edit["source_size"] = [first_dims[0], first_dims[1]]
+                if size_origin == "fit":
+                    edit["size_origin"] = "fit"
             except Exception:
                 # the record must not outlive its pictures: a queued edit whose
                 # files never landed would fail at the slot, not here

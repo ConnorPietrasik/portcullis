@@ -24,4 +24,8 @@ models:
     # to the cards, not a preference. Re-try the bound after a radiance
     # update (tools/gpu-mlen-test.sh).
     max-model-len: 30000
+    # qwenimage21's own largest image (16800 latent tokens x 256 px): the
+    # panel's edit fit clamps to it (absent: the fit stands down and
+    # radiance's submit 400 is the mark). See RUNBOOK → Editing pictures.
+    image-gen-max-pixels: 4300800
     park: {ram: never}

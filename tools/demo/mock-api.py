@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import struct
 import hashlib
 import random
@@ -395,6 +396,9 @@ KNOWN_MODELS = {IMAGE: "image", EDIT: "image", VIDEO: "video"}
 # answer the real panel would probe).
 PURPOSE_KEYS = ("image", "video", "edit")
 EDITS = {IMAGE: False, EDIT: True, VIDEO: None}
+# the slot configs' image-gen-max-pixels (the real gen_jobs.known_models'
+# max_px): each model file's own largest image, in pixels
+MAX_PX = {IMAGE: 4194304, EDIT: 4300800, VIDEO: 0}
 # THE ROW MODEL — gen_jobs' constants, mirrored.
 ROW_PX = 16
 REF_ROWS = 4600
@@ -435,6 +439,43 @@ def slot_bound(slot: str, model: str) -> int:
     return int(SLOT_MLEN.get(slot, {}).get(model) or 0)
 
 
+# the grid a fitted frame's sides land on (gen_jobs.FIT_MULT) — 32 is a
+# multiple of every current arch's size_multiple
+FIT_MULT = 32
+
+
+def fit_size(dims, bound: int, refs: int, max_px: int = 0):
+    """gen_jobs.fit_size, mirrored: the LARGEST frame a `bound`-row pass takes
+    at the source's aspect, sides on the FIT_MULT grid and inside the shape
+    gate (≤ SIZE_SIDE_MAX — a fit is a typed size), area clamped to min(the
+    pass's frame budget, the model's own largest image)."""
+    if not dims:
+        return None
+    w, h = dims
+    if bound <= 0 or w <= 0 or h <= 0:
+        return None
+    cap_rows = bound - max(0, refs) * REF_ROWS - PROMPT_ROWS
+    if cap_rows <= 0:
+        return None
+    cap = cap_rows * ROW_PX * ROW_PX
+    if max_px:
+        cap = min(cap, max_px)
+    # gen_jobs.fit_size, mirrored (see there): scan DOWN from the safe upper
+    # bound (the quadratic root, +2·FIT_MULT margin)
+    gate = (SIZE_SIDE_MAX // FIT_MULT) * FIT_MULT
+    top = (FIT_MULT * h + math.isqrt(FIT_MULT * FIT_MULT * h * h + 4 * w * cap * h)) // (2 * w) + 2 * FIT_MULT
+    top = (min(top, gate) // FIT_MULT) * FIT_MULT
+    hh_min = FIT_MULT * ((h + w - 1) // w)  # the smallest height with a legal width
+    if hh_min > gate or ((hh_min * w // h) // FIT_MULT * FIT_MULT) * hh_min > cap:
+        return None
+    while top >= hh_min:
+        ww = (top * w // h) // FIT_MULT * FIT_MULT
+        if ww <= SIZE_SIDE_MAX and ww * top <= cap:
+            return (ww, top)
+        top -= FIT_MULT
+    return None
+
+
 def candidate_slots(model: str, kind: str, params: dict, refs: int = 0) -> list[str]:
     """The slots that host the model and whose pass covers the job, cheapest
     seat first — gen_jobs.job_candidates minus the running/load terms."""
@@ -450,6 +491,8 @@ def candidate_slots(model: str, kind: str, params: dict, refs: int = 0) -> list[
     return sorted(out, key=lambda s: slot_bound(s, model) or 1 << 40)
 # the real gen_jobs' shape regexes — submission is shape-checked the same way
 SIZE_RE = re.compile(r"^\d{2,4}x\d{2,4}$")
+# gen_jobs.SIZE_SIDE_MAX: a fitted size is a TYPED size — it must pass the gate
+SIZE_SIDE_MAX = 9999
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")
 # an edit's inputs — the real EDIT_INPUT_MIMES / EDIT_MAX_IMAGES / size caps
 EDIT_MIME_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
@@ -707,9 +750,11 @@ PINE = "a red fox trotting through a snowy pine forest, snow crunching underfoot
 
 
 def gen_models() -> dict:
-    """model → {kind, slots, edits, mlen, mlen_min} — the real known_models for
-    the mock's fleet, capabilities included. mlen/mlen_min: the longest and
-    shortest BOUNDED pass any slot gives the model."""
+    """model → {kind, slots, edits, mlen, mlen_min, max_px} — the real
+    known_models for the mock's fleet, capabilities included. mlen/mlen_min:
+    the longest and shortest BOUNDED pass any slot gives the model. max_px:
+    the model's own largest image (the fit's area clamp; 0 = not declared,
+    the fit then clamps to the row budget only)."""
     out = {}
     for name in KNOWN_MODELS:
         host = [sl for sl, ms in SLOT_MODELS.items() if name in ms]
@@ -721,6 +766,7 @@ def gen_models() -> dict:
             "edits": EDITS[name],
             "mlen": max(bounds) if bounds else 0,
             "mlen_min": min(bounded) if bounded else 0,
+            "max_px": MAX_PX.get(name, 0),
         }
     return out
 
@@ -754,7 +800,13 @@ def mock_validate_params(kind: str, params: dict) -> dict:
         if k not in allowed:
             raise ValueError(f"params.{k}: not a field for a {kind} job (allowed: {', '.join(sorted(allowed))})")
         if k == "size":
-            if not isinstance(v, str) or not SIZE_RE.match(v):
+            if v == "fit":
+                # the edit's auto-frame — resolved to a literal at create
+                if kind != "image":
+                    raise ValueError(
+                        'params.size "fit" belongs to an image edit (it fits a frame to a source picture)'
+                    )
+            elif not isinstance(v, str) or not SIZE_RE.match(v):
                 raise ValueError('params.size: want "WIDTHxHEIGHT" like 1344x768')
             out["size"] = v
         elif k == "seed":
@@ -1230,14 +1282,80 @@ def gen_create(body: dict) -> dict:
                     f"{which}: {dims[0]}x{dims[1]} is {dims[0] * dims[1]:,} pixels — radiance decodes a "
                     f"source picture at most {EDIT_MAX_SOURCE_PIXELS:,} (64 MP)"
                 )
+    # params.size "fit" — the real endpoint's resolution to a literal
+    # (the routing check and the record price it like a typed size)
+    first_dims = image_size(imgs_parsed[0][0]) if parsed else None
+    size_origin = "explicit" if "size" in params else "source"
+    if params.get("size") == "fit":
+        if not parsed:
+            raise ValueError('params.size "fit" needs a source picture (an edit)')
+        if mask_in is not None:
+            raise ValueError(
+                "params.size \"fit\" and a mask don't mix: a masked edit resizes the picture to the "
+                "output size, so another size stretches it — downscale the picture and the mask together"
+            )
+        if not first_dims:
+            raise ValueError("params.size \"fit\": the first picture's size cannot be read from its header — send a size")
+        bounds = [slot_bound(sl, model) for sl, ms in SLOT_MODELS.items() if model in ms]
+        longest = max(bounds)
+        if longest <= 0:
+            raise ValueError('params.size "fit": no slot bounds this model (max-model-len) — send a size')
+        fit = fit_size(first_dims, longest, len(imgs_in), MAX_PX.get(model, 0))
+        if not fit:
+            raise ValueError(
+                f'params.size "fit": {len(imgs_in)} reference picture(s) + the prompt leave no frame for a '
+                f"{longest}-row pass — fewer pictures or a typed size"
+            )
+        params = {**params, "size": f"{fit[0]}x{fit[1]}"}
+        size_origin = "fit"
     # a size-less edit defaults to the FIRST picture's own size (the real
-    # endpoint's): header-only, an explicit size always wins, and a size the
-    # shape gate would refuse typed stays radiance's auto
+    # endpoint's edit_default_size, mirrored line for line): header-only, an
+    # explicit size always wins, and a size the shape gate would refuse typed
+    # stays radiance's auto. When the source's own pass fits NO seat — or the
+    # source outruns the model's own largest image — the default is the FIT
+    # instead; when NO grid frame at the source's aspect fits the longest
+    # pass, the source's own size stands anyway (the routing check 400s it
+    # at the door when no seat takes it — never DROPPED: a size-less job
+    # would slip past that check and spend a slot start on a radiance 400).
+    # With a mask the fit stands down (any other size stretches the picture).
     if parsed and "size" not in params:
-        dims = image_size(imgs_parsed[0][0])
-        size = f"{dims[0]}x{dims[1]}" if dims else None
-        if size is not None and SIZE_RE.match(size):
+        size, origin = None, "source"
+        if first_dims:
+            cand = f"{first_dims[0]}x{first_dims[1]}"
+            if SIZE_RE.match(cand):
+                if mask_in is not None:
+                    size = cand  # the only size that maps the picture 1:1
+                else:
+                    rows = pass_rows("image", {"size": cand}, len(imgs_in))
+                    if rows is not None:
+                        bounds = [slot_bound(sl, model) for sl, ms in SLOT_MODELS.items() if model in ms]
+                        longest = max(bounds, default=0)
+                        max_px = MAX_PX.get(model, 0)
+                        if longest > 0 and (rows > longest or (max_px and first_dims[0] * first_dims[1] > max_px)):
+                            fit = fit_size(first_dims, longest, len(imgs_in), max_px)
+                            if fit:
+                                size, origin = f"{fit[0]}x{fit[1]}", "fit"
+                        if size is None:
+                            size = cand  # fits a seat, or no frame fits: the routing check decides
+        if size is not None:
             params = {**params, "size": size}
+            if origin == "fit":
+                size_origin = "fit"
+    # the tab's auto-fit's claim (the real endpoint's, mirrored): honored only
+    # when the size IS the fit this server would compute for the same source
+    if (
+        body.get("fit")
+        and size_origin == "explicit"
+        and kind == "image"
+        and parsed
+        and mask_in is None
+        and first_dims is not None
+    ):
+        bounds = [slot_bound(sl, model) for sl, ms in SLOT_MODELS.items() if model in ms]
+        longest = max(bounds, default=0)
+        fit = fit_size(first_dims, longest, len(imgs_in), MAX_PX.get(model, 0))
+        if fit and params.get("size") == f"{fit[0]}x{fit[1]}":
+            size_origin = "fit"
     # THE ROUTING CHECK (the real endpoint's): refuse the shape no seat can
     # take, before a slot start is spent on it.
     rows = pass_rows(kind, params, len(imgs_in))
@@ -1246,10 +1364,22 @@ def gen_create(body: dict) -> dict:
         if seats and all(b > 0 and rows > b for b in seats):
             longest = max(seats)
             where = "/".join(SLOT_DISPLAY[sl] for sl in sorted(SLOT_MODELS) if model in SLOT_MODELS[sl] and slot_bound(sl, model) == longest)
+            if mask_in is not None:
+                fix = (
+                    " (a masked edit can't be re-sized — the picture would stretch; "
+                    "downscale the picture and the mask together)"
+                )
+            else:
+                fit = (
+                    fit_size(image_size(imgs_parsed[0][0]) if parsed else None, longest, len(imgs_in), MAX_PX.get(model, 0))
+                    if parsed
+                    else None
+                )
+                fix = f" — {fit[0]}x{fit[1]} fits {where}" if fit else ""
             raise ValueError(
                 f"{params.get('size') or 'this size'} + {len(imgs_in)} reference picture(s) is a "
                 f"{rows}-row pass; the longest {model} gets anywhere is {longest} ({where}) — "
-                "a smaller frame or one fewer picture fits"
+                f"a smaller frame or one fewer picture fits{fix}"
             )
     with GEN_LOCK:
         # the bytes land with the record (mkjob is asked for a plain generation,
@@ -1265,6 +1395,10 @@ def gen_create(body: dict) -> dict:
         )
         if parsed:
             j["edit"] = mock_edit_store(f"job-{seq:06d}", parsed)
+            if first_dims is not None:
+                j["edit"]["source_size"] = [first_dims[0], first_dims[1]]
+            if size_origin == "fit":
+                j["edit"]["size_origin"] = "fit"
         j["created_at"] = time.time()
         STAGE[j["id"]] = time.time()
         return j

@@ -18,9 +18,17 @@ models:
   Krea2:
     model: /models/image/krea-2-raw-iq8r.rad
     tp: 1
+    # krea2's own largest image (16384 latent tokens x 256 px = 2048 x 2048):
+    # the panel's edit fit clamps to it (absent: the fit stands down and
+    # radiance's submit 400 is the mark). See RUNBOOK → Editing pictures.
+    image-gen-max-pixels: 4194304
     park: {ram: never}
   NoctQ-V4:
     model: /models/image/noctq-v4-uncensored-iq8r.rad
     tp: 1
     max-model-len: 9500
+    # qwenimage21's own largest image (16800 latent tokens x 256 px): the
+    # panel's edit fit clamps to it (absent: the fit stands down and
+    # radiance's submit 400 is the mark). See RUNBOOK → Editing pictures.
+    image-gen-max-pixels: 4300800
     park: {ram: never}

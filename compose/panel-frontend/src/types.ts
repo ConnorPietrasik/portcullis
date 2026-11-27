@@ -270,6 +270,12 @@ export interface GenEditInput {
 export interface GenEdit {
   images: GenEditInput[]
   mask: GenEditInput | null
+  /** the first picture's own size (its header was readable) — the "fitted
+   *  to WxH" note in the modal */
+  source_size?: [number, number]
+  /** "fit" = the panel auto-fitted the frame: the source's own size fit no
+   *  seat (or outran the model's largest image) */
+  size_origin?: 'fit'
 }
 
 export type GenState =
@@ -367,6 +373,10 @@ export interface GenModelInfo {
   mlen: number
   /** the SHORTEST bounded pass any slot gives it (0 = nothing bounds it). */
   mlen_min: number
+  /** the model's own largest image, in pixels (the slot configs'
+   *  image-gen-max-pixels, every hosting entry declaring it; 0 = not fully
+   *  declared — the fit stands down, radiance answers at submit). */
+  max_px: number
 }
 
 /** The row model both sides price a pass with — the server's, so the chips

@@ -164,6 +164,49 @@ function editFrames(rm: GenRowModel, bound: number, refs = 1, cheap = 0): { rati
   })
 }
 
+// The grid a fitted frame's sides land on: size_multiple is per-MODEL
+// (qwenimage21: 32, krea2/flux3: 16) and not in the config — the 32 grid is a
+// multiple of every current one, so a fitted side is legal on all of them.
+// MIRROR of gen_jobs.fit_size (the server's create does the same fit) — the
+// numbers must stay equal.
+const FIT_MULT = 32
+// gen_jobs.SIZE_SIDE_MAX: a fitted size is a TYPED size — the shape gate's
+// largest side (2-4 digits)
+const SIZE_SIDE_MAX = 9999
+
+/** The LARGEST frame a `bound`-row pass takes at the source's aspect with
+ *  `refs` pictures: sides on the FIT_MULT grid and inside the shape gate,
+ *  area clamped to min(the pass's frame budget, the model's own largest image
+ *  when known). Null when there is nothing to fit against (an unbounded seat
+ *  — radiance answers) or no gate-legal grid frame fits. */
+function fitSize(
+  rm: GenRowModel,
+  sw: number,
+  sh: number,
+  bound: number,
+  refs: number,
+  maxPx = 0,
+): { w: number; h: number } | null {
+  if (!sw || !sh || bound <= 0) return null
+  const rowPx = rm.row_px || ROW_PX
+  const capRows = bound - refs * rm.ref_rows - rm.prompt_rows
+  if (capRows <= 0) return null
+  const cap = maxPx > 0 ? Math.min(capRows * rowPx * rowPx, maxPx) : capRows * rowPx * rowPx
+  // gen_jobs.fit_size mirrored (see there): scan DOWN from the safe upper
+  // bound (the quadratic root; +2·FIT_MULT covers float rounding)
+  const gate = Math.floor(SIZE_SIDE_MAX / FIT_MULT) * FIT_MULT
+  let top = Math.floor((FIT_MULT * sh + Math.sqrt(FIT_MULT * FIT_MULT * sh * sh + 4 * sw * cap * sh)) / (2 * sw)) + 2 * FIT_MULT
+  top = Math.min(top, gate)
+  top = Math.floor(top / FIT_MULT) * FIT_MULT
+  const hhMin = FIT_MULT * Math.ceil(sh / sw) // the smallest height with a legal width
+  if (hhMin > gate || Math.floor((hhMin * sw) / sh / FIT_MULT) * FIT_MULT * hhMin > cap) return null
+  for (; top >= hhMin; top -= FIT_MULT) {
+    const w = Math.floor((top * sw) / sh / FIT_MULT) * FIT_MULT
+    if (w <= SIZE_SIDE_MAX && w * top <= cap) return { w, h: top }
+  }
+  return null
+}
+
 // One-click frames per class, square → landscape → portrait. Every entry
 // satisfies the model's own grid: H3 wants sides ×32 within 1344×768 of area
 // (1152×864 is the largest 4:3 that fits — smaller ones like 1024×768 would
@@ -271,9 +314,10 @@ interface Draft {
   seed: string
   seconds: string
   enhance: boolean | null // null → the settings' default
+  autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null }
+const BLANK: Draft = { model: '', prompt: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, autoFit: false }
 
 function loadDraft(): Draft {
   try {
@@ -495,6 +539,34 @@ function Composer({
   /** no slot's pass covers it: create refuses this, and says it up front here */
   const over = rows != null && need != null && noSeat(need)
   const overLabel = `${draft.size}${refs.length ? ` + ${refs.length} picture${refs.length > 1 ? 's' : ''}` : ''} = ${need} rows > ${big} — no slot gives ${resolved} that pass`
+  // The model's own largest image in pixels (its slot config's
+  // image-gen-max-pixels; 0 = not fully declared) — the second "400 at
+  // submit" door, the seats' row budgets being the first.
+  const maxPx = info?.max_px ?? 0
+  const maxPxMP = Math.round((maxPx / 1048576) * 10) / 10
+  // The frame fits the seats' row budgets but outruns the MODEL's own
+  // largest image: create takes it (radiance is the pixel authority) — the
+  // mark is "it 400s at submit", not "the door refuses it".
+  const sizeM = /^\s*(\d+)\s*[x*]\s*(\d+)\s*$/i.exec(draft.size)
+  const sizeArea = sizeM ? Number(sizeM[1]) * Number(sizeM[2]) : null
+  // The shape gate's mark on the TYPED size (gen_jobs.SIZE_RE: 2-4 digit
+  // sides) — a size outside it is a create refusal: the gate, not
+  // radiance's submit, says no
+  const sizeTyped =
+    sizeM != null &&
+    sizeM[1].length >= 2 && sizeM[1].length <= 4 &&
+    sizeM[2].length >= 2 && sizeM[2].length <= 4
+  const overMaxNote =
+    kind === 'image' && maxPx > 0 && sizeArea != null && sizeArea > maxPx
+      ? {
+          text: sizeTyped
+            ? `${draft.size} is larger than ${resolved} makes (${maxPxMP} MP max) — radiance 400s it at submit`
+            : `${draft.size} is larger than ${resolved} makes (${maxPxMP} MP max) — create refuses the size (2-4 digit sides)`,
+          title: sizeTyped
+            ? `${draft.size} is ${sizeArea.toLocaleString()} pixels — ${resolved} makes at most ${maxPx.toLocaleString()} (its slot config's image-gen-max-pixels) — create takes it; radiance 400s it at submit naming the pixels`
+            : `${draft.size} is ${sizeArea.toLocaleString()} pixels — ${resolved} makes at most ${maxPx.toLocaleString()} (its slot config's image-gen-max-pixels) — and the size gate wants 2-4 digit sides, so create refuses it first`,
+        }
+      : null
   const note = noteFor(rm, resolved, info, editing, editing ? nrefs : 0, need, seats)
   // The FIRST picture's own size as a frame — the img chip: the edit comes
   // back at the source's resolution (create defaults a size-less edit to the
@@ -506,6 +578,33 @@ function Composer({
   const imgNeed = imgRows == null ? null : passRows(rm, imgRows, nrefs)
   const imgBad = imgNeed != null && noSeat(imgNeed)
   const imgFar = !imgBad && imgNeed != null && cheap > 0 && imgNeed > cheap
+  // The source's OWN size outruns the model's largest image: the seats' ROW
+  // budgets take it, radiance 400s it at submit — the same dead end as
+  // `over`, one door later (the same mark; the tooltip says which door).
+  const imgMax = !imgBad && maxPx > 0 && !!firstRef?.w && !!firstRef?.h && firstRef.w * firstRef.h > maxPx
+  // The shape gate's mark on the source's own size: a 5-digit side (or a
+  // one-digit one) is a create refusal when typed — the gate, not
+  // radiance's submit, says no
+  const imgTyped =
+    !!firstRef?.w && !!firstRef?.h && firstRef.w >= 10 && firstRef.w <= 9999 && firstRef.h >= 10 && firstRef.h <= 9999
+  // THE FIT CHIPS (edit, no mask, first picture decoded): the LARGEST frame
+  // at the attached picture's aspect the longest / the cheap seat serves —
+  // the auto-fit (create does the same server-side) and the deliberate
+  // downscale. Hidden with a mask: any other size STRETCHES the picture.
+  const fitLong =
+    editing && !mask && firstRef?.w && firstRef?.h ? fitSize(rm, firstRef.w, firstRef.h, big, nrefs, info?.max_px ?? 0) : null
+  const fitCheap =
+    editing && !mask && firstRef?.w && firstRef?.h ? fitSize(rm, firstRef.w, firstRef.h, cheap, nrefs, info?.max_px ?? 0) : null
+  const fitNeed = (f: { w: number; h: number }) => passRows(rm, latentRows(rm, `${f.w}x${f.h}`) ?? 0, nrefs)
+  // the chip's label is the seat the size is FITTED TO (that bound's hosts),
+  // not every seat the pass would fit (the long seat takes the cheap pass too)
+  const seatsAtBound = (bound: number) =>
+    o.slots
+      .filter(s => resolved && resolved in s.models && (s.mlens[resolved] ?? 0) === bound)
+      .sort((a, b) => a.display.localeCompare(b.display))
+      .map(s => s.display.replace(/^Gen /, ''))
+  const fitLongSeats = fitLong ? seatsAtBound(big) : []
+  const fitCheapSeats = fitCheap ? seatsAtBound(cheap) : []
   const configured = !!(resolved && o.enhance.prompts[resolved])
   const enhanceOn = draft.enhance ?? o.enhance.enabled
 
@@ -537,8 +636,29 @@ function Composer({
       const got = await Promise.all(take.map(f => readSource(f, false)))
       setSrcs([...srcs, ...got])
       if (first) {
-        const size = refit(draft.size, framesFor(rm, kind, true, big, refs.length + take.length, cheap))
-        if (size) patch({ size })
+        const nr = refs.length + take.length
+        // THE AUTO-FIT (create does the same server-side): the first
+        // picture's own size is the default — when its pass fits NO seat, or
+        // it outruns the model's own largest image, the default is the fit:
+        // the largest frame the longest seat takes at the picture's aspect.
+        // Never with a mask (another size stretches the picture).
+        const f = got[0]
+        let size: string | null = null
+        let autoFit = false
+        if (f.w && f.h && !mask && kind === 'image') {
+          const srcRows = latentRows(rm, `${f.w}x${f.h}`)
+          const srcNeed = srcRows == null ? null : passRows(rm, srcRows, nr)
+          const overMax = srcNeed != null && (noSeat(srcNeed) || (maxPx > 0 && f.w * f.h > maxPx))
+          if (overMax) {
+            const fit = fitSize(rm, f.w, f.h, big, nr, maxPx)
+            if (fit) {
+              size = `${fit.w}x${fit.h}`
+              autoFit = true
+            }
+          }
+        }
+        if (!size) size = refit(draft.size, framesFor(rm, kind, true, big, nr, cheap))
+        if (size) patch({ size, autoFit })
       }
       if (take.length < files.length) setErr(`${files.length - take.length} picture(s) skipped (${SRC_MAX} a request, or already attached)`)
     } catch (e) {
@@ -587,7 +707,7 @@ function Composer({
     if (src.mask) return
     if (next.some(s => !s.mask)) return
     const size = refit(draft.size, framesFor(rm, kind, false, big))
-    if (size) patch({ size })
+    if (size) patch({ size, autoFit: false })
   }
 
   async function submit() {
@@ -677,7 +797,7 @@ function Composer({
         </Field>
 
         <Field label="size" className="w-size" title="WxH — the chips are the frames this model and mode accept">
-          <input value={draft.size} onChange={e => patch({ size: e.target.value })} placeholder="1344x768" disabled={running} />
+          <input value={draft.size} onChange={e => patch({ size: e.target.value, autoFit: false })} placeholder="1344x768" disabled={running} />
         </Field>
 
         {/* its own field, not satellites of the input: the label row stays one
@@ -687,15 +807,35 @@ function Composer({
             {imgSize && imgNeed != null && (
               <button
                 type="button"
-                className={`mini${draft.size === imgSize ? ' on' : ''}${imgBad ? ' over' : imgFar ? ' far' : ''}`}
+                className={`mini${draft.size === imgSize ? ' on' : ''}${imgBad || imgMax ? ' over' : imgFar ? ' far' : ''}`}
                 title={
-                  big
-                    ? `${imgSize} — the attached picture's own size (the edit comes back at the source's resolution) · ${imgNeed} rows${imgBad ? ` — no slot gives ${resolved} more than ${big}` : imgFar ? ` — only ${seatsFor(o, resolved, imgNeed).join('/')} takes this; it parks what is on those cards` : ` · fits ${seatsFor(o, resolved, imgNeed).join('/') || 'any slot'}`}`
-                    : `${imgSize} — the attached picture's own size`
+                  `${imgSize} — the attached picture's own size (the edit comes back at the source's resolution)${big ? ` · ${imgNeed} rows` : ''}${imgBad ? ` — no slot gives ${resolved} more than ${big}` : imgMax ? ` — larger than ${resolved} makes (at most ${maxPxMP} MP) — ${imgTyped ? 'it queues, then radiance 400s it at submit' : 'create refuses this size (the gate wants 2-4 digit sides)'}` : imgFar ? ` — only ${seatsFor(o, resolved, imgNeed).join('/')} takes this; it parks what is on those cards` : big ? ` · fits ${seatsFor(o, resolved, imgNeed).join('/') || 'any slot'}` : ''}`
                 }
-                onClick={() => patch({ size: imgSize })}
+                onClick={() => patch({ size: imgSize, autoFit: false })}
               >
                 img
+              </button>
+            )}
+            {fitLong && (
+              <button
+                type="button"
+                className={`mini${draft.size === `${fitLong.w}x${fitLong.h}` ? ' on' : ''}${cheap > 0 && fitNeed(fitLong) > cheap ? ' far' : ''}`}
+                title={`${fitLong.w}x${fitLong.h} — the largest ${resolved} frame at the attached picture's aspect the longest seat takes · ${fitNeed(fitLong)} rows → ${fitLongSeats.join('/') || 'any slot'}${maxPx > 0 ? ` · the model itself makes at most ${maxPxMP} MP` : ''}${cheap > 0 && fitNeed(fitLong) > cheap ? ` — only the long-pass seat takes this; it parks what is on those cards` : ''}`}
+                onClick={() => patch({ size: `${fitLong.w}x${fitLong.h}`, autoFit: true })}
+              >
+                fit {fitLongSeats.join('/')}
+              </button>
+            )}
+            {fitCheap && (fitCheap.w !== fitLong?.w || fitCheap.h !== fitLong?.h) && (
+              <button
+                type="button"
+                className={`mini${draft.size === `${fitCheap.w}x${fitCheap.h}` ? ' on' : ''}`}
+                title={`${fitCheap.w}x${fitCheap.h} — the largest frame at the attached picture's aspect that ${fitCheapSeats.join('/')} takes · ${fitNeed(fitCheap)} rows — a deliberate downscale to the one-card seat(s)`}
+                // not the auto-fit's claim: create honors fit:true only for
+                // the LONGEST pass's fit — this chip is the cheap one
+                onClick={() => patch({ size: `${fitCheap.w}x${fitCheap.h}`, autoFit: false })}
+              >
+                fit {fitCheapSeats.join('/')}
               </button>
             )}
             {frames.map(p => {
@@ -717,7 +857,7 @@ function Composer({
                       ? `${p.size} · ${pneed} rows${bad ? ` — no slot gives ${resolved} more than ${big}` : far ? ` — only ${seatsFor(o, resolved, pneed).join('/')} takes this; it parks what is on those cards` : ` · fits ${seatsFor(o, resolved, pneed).join('/') || 'any slot'}`}`
                       : p.size
                   }
-                  onClick={() => patch({ size: p.size })}
+                  onClick={() => patch({ size: p.size, autoFit: false })}
                 >
                   {p.ratio}
                 </button>
@@ -861,6 +1001,10 @@ function Composer({
         {over ? (
           <span className="note warn" title={`${overLabel} (the frame is ${rows} rows, a reference picture ${rm.ref_rows}, the prompt allowance ${rm.prompt_rows}) — create refuses it instead of queueing a job that spends a slot start to fail`}>
             {overLabel}
+          </span>
+        ) : overMaxNote ? (
+          <span className="note warn" title={overMaxNote.title}>
+            {overMaxNote.text}
           </span>
         ) : (
           note && (
@@ -1141,6 +1285,12 @@ function JobModal({
   ]
   const [show, setShow] = useState<string | null>(null)
   const shown = inputs.find(s => s.key === show)
+  // the auto-fit's mark: the frame was NOT the source's own size, because
+  // that size fit no seat (or outran the model's largest image)
+  const fittedNote =
+    j.edit?.size_origin === 'fit' && j.edit.source_size
+      ? ` — fitted to ${params.size}: the source's own ${j.edit.source_size[0]}x${j.edit.source_size[1]} fit no seat (or outran the model's largest image)`
+      : ''
 
   return (
     <Modal
@@ -1201,7 +1351,7 @@ function JobModal({
                   type="button"
                   className={show === s.key ? 'on' : ''}
                   onClick={() => setShow(shown === s ? null : s.key)}
-                  title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : ''}`}
+                  title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : s.key === 'in0' ? fittedNote : ''}`}
                 >
                   <img src={s.url} alt="" />
                   <em>{s.label}</em>
@@ -1755,6 +1905,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       seed: p.seed != null ? String(p.seed) : BLANK.seed,
       seconds: p.seconds != null ? String(p.seconds) : BLANK.seconds,
       enhance: j.enhance,
+      autoFit: false,
     })
     // an edit remixes its PICTURES too — stored under /gen/*, so pull them
     // back into the composer. A file that is gone is said, not silently
@@ -2032,6 +2183,9 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // a mask belongs to the first picture; without one the server refuses it
   if (refs.length && mask) body.mask = mask.dataUrl
   if (draft.enhance !== null) body.enhance = enhance
+  // the auto-fit's mark — the claim carries no trust: create records
+  // size_origin "fit" only when the size IS the fit it computes itself
+  if (draft.autoFit && typeof params.size === 'string') body.fit = true
   return body
 }
 

@@ -88,7 +88,7 @@ The machine surface is a curated subset of the admin gen endpoints (batch operat
 
 **Image editing**
 
-The gen slots host a mix of models — some text-to-picture only, some also serving edits (`/v1/images/edits`); which entries can edit is radiance's answer (a capability pass over each running slot's `/v1/models`), not a panel-side list. An edit has the same request shape as a render but also carries source pictures, which panel-api decodes and writes under its own generated names into the same artifact directory (the nginx allowlist carries the corresponding name shape). Source pictures are served just like the results.
+The gen slots host a mix of models — some text-to-picture only, some also serving edits (`/v1/images/edits`); which entries can edit is radiance's answer (a capability pass over each running slot's `/v1/models`), not a panel-side list. An edit has the same request shape as a render but also carries source pictures, which panel-api decodes and writes under its own generated names into the same artifact directory (the nginx allowlist carries the corresponding name shape). Source pictures are served just like the results. A size-less edit whose own size fits no seat (or outruns the model's own largest image, the slot configs' `image-gen-max-pixels`) is auto-fitted to the largest frame the longest pass takes at the source's aspect — a frame budget, not a picture resample: the stored source pictures stay exactly as uploaded (radiance resamples them to its reference area at submit), so the panel's fit never decodes image data beyond the size headers.
 
 **Servitor**
 

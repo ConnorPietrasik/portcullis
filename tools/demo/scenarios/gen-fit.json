@@ -1,0 +1,50 @@
+[
+  {
+    "name": "gen-fit-model",
+    "tab": "Gen",
+    "wait": 2600
+  },
+  {
+    "name": "gen-fit-noctq",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'NoctQ-V4'); sel.dispatchEvent(new Event('change',{bubbles:true})); const ta=document.querySelector('.gen-comp textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,'put a red knitted scarf on the fox, leave the snow and the pose alone'); ta.dispatchEvent(new Event('input',{bubbles:true})); return 'prompt set' })()",
+    "wait": 900
+  },
+  {
+    "name": "gen-fit-attach",
+    "then": "(() => { const png=(w,h,fn)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');fn(g,w,h);const b=atob(c.toDataURL('image/png').split(',')[1]);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}; const fox=(g,w,h)=>{const s=g.createLinearGradient(0,0,0,h);s.addColorStop(0,'#1b2b45');s.addColorStop(1,'#8fb3c9');g.fillStyle=s;g.fillRect(0,0,w,h);g.fillStyle='#e8eef4';g.beginPath();g.moveTo(0,h);g.lineTo(w*.35,h*.55);g.lineTo(w*.7,h);g.closePath();g.fill();g.fillStyle='#d1631f';g.beginPath();g.ellipse(w*.55,h*.68,w*.19,h*.13,0,0,7);g.fill();g.beginPath();g.arc(w*.68,h*.52,w*.07,0,7);g.fill()}; const dt=new DataTransfer(); dt.items.add(new File([png(4032,3024,fox)],'phone-fox.png',{type:'image/png'})); const i=document.querySelector('.srcs input[multiple]'); i.files=dt.files; i.dispatchEvent(new Event('change',{bubbles:true})); return 'attached 4032x3024' })()",
+    "wait": 3000
+  },
+  {
+    "name": "gen-fit-read",
+    "then": "(() => { const s=document.querySelector('.w-size input'); const chips=[...document.querySelectorAll('.ratios .mini')].map(b=>({t:b.textContent.trim(), on:b.classList.contains('on'), over:b.classList.contains('over'), far:b.classList.contains('far')})); return JSON.stringify({size:s.value, chips}) })()",
+    "wait": 500
+  },
+  {
+    "name": "gen-fit-chips",
+    "wait": 1800
+  },
+  {
+    "name": "gen-fit-tp1",
+    "then": "(() => { const c=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim().startsWith('fit ') && !b.textContent.includes('TP2')); if (!c) return 'no tp1 fit chip: ' + [...document.querySelectorAll('.ratios .mini')].map(b=>b.textContent.trim()).join('|'); c.click(); return 'clicked ' + c.textContent.trim() })()",
+    "wait": 1200
+  },
+  {
+    "name": "gen-fit-tp1-read",
+    "then": "(() => { const s=document.querySelector('.w-size input'); const note=document.querySelector('.cfoot .note:not(.warn)'); const chips=[...document.querySelectorAll('.ratios .mini')].filter(b=>b.classList.contains('on')).map(b=>b.textContent.trim()); return JSON.stringify({size:s.value, on:chips, note:note?note.textContent:null}) })()",
+    "wait": 500
+  },
+  {
+    "name": "gen-fit-img-click",
+    "then": "(() => { const c=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim()==='img'); if (!c) return 'no img chip'; c.click(); return 'clicked img' })()",
+    "wait": 1200
+  },
+  {
+    "name": "gen-fit-img-over-read",
+    "then": "(() => { const s=document.querySelector('.w-size input'); const w=document.querySelector('.cfoot .note.warn'); return JSON.stringify({size:s.value, warn:w?w.textContent:null}) })()",
+    "wait": 500
+  },
+  {
+    "name": "gen-fit-img-over",
+    "wait": 1500
+  }
+]

@@ -7,6 +7,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
 - `docs/RUNBOOK.md` and `docs/ARCHITECTURE.md` are the reference documentation (deploy and Day-2 commands including UFW, troubleshooting) and the trust boundaries and rationale for this setup
 - This container is a dev environment: You don't have sudo access (the setup scripts assume the server) and the make deploy/update targets will fail
 - The repo is the single source of truth. Everything is deployed to the server one-way
+- Keeps comments / docstrings / etc short and avoid including anything unneeded like restating information that's already said by the code / history / etc.
 
 ## Repo structure
 
