@@ -236,6 +236,21 @@ function aspect(size: string): number | null {
   return m ? Number(m[1]) / Number(m[2]) : null
 }
 
+/** A typed size scaled by a factor (the ÷2 / ×2 satellites): both sides keep
+ *  the aspect and land on the FIT_MULT grid — radiance truncates to the
+ *  model's own multiple at submit, so the 32 grid is honest for every current
+ *  model. Null when the field isn't a WxH yet, or the result would leave the
+ *  typed gate (a side under one grid step, or past 2-4 digits). */
+function scaleSize(size: string, factor: 2 | 0.5): string | null {
+  const m = /^\s*(\d+)\s*[x*]\s*(\d+)\s*$/i.exec(size)
+  if (!m) return null
+  const snap = (n: number) => Math.round((n * factor) / FIT_MULT) * FIT_MULT
+  const w = snap(Number(m[1]))
+  const h = snap(Number(m[2]))
+  if (w < FIT_MULT || h < FIT_MULT || w > SIZE_SIDE_MAX || h > SIZE_SIDE_MAX) return null
+  return `${w}x${h}`
+}
+
 /** The frame chips for one composer state: a video model's list, an edit's
  *  budget-sized ladder, or the generation list. Identity matters — a change
  *  of list is what retunes the size field (see refit). */
@@ -556,6 +571,10 @@ function Composer({
     sizeM != null &&
     sizeM[1].length >= 2 && sizeM[1].length <= 4 &&
     sizeM[2].length >= 2 && sizeM[2].length <= 4
+  // The ÷2 / ×2 satellites: the current size scaled both ways (null = the
+  // field isn't a WxH yet, or the result would leave the typed gate)
+  const half = scaleSize(draft.size, 0.5)
+  const dbl = scaleSize(draft.size, 2)
   const overMaxNote =
     kind === 'image' && maxPx > 0 && sizeArea != null && sizeArea > maxPx
       ? {
@@ -797,7 +816,27 @@ function Composer({
         </Field>
 
         <Field label="size" className="w-size" title="WxH — the chips are the frames this model and mode accept">
-          <input value={draft.size} onChange={e => patch({ size: e.target.value, autoFit: false })} placeholder="1344x768" disabled={running} />
+          <span className="lin">
+            <input value={draft.size} onChange={e => patch({ size: e.target.value, autoFit: false })} placeholder="1344x768" disabled={running} />
+            <button
+              type="button"
+              className="mini"
+              disabled={running || !half}
+              title={half ? `${half} — halve both sides (the aspect is kept)` : 'halve both sides — the field is not a WxH yet'}
+              onClick={() => half && patch({ size: half, autoFit: false })}
+            >
+              ÷2
+            </button>
+            <button
+              type="button"
+              className="mini"
+              disabled={running || !dbl}
+              title={dbl ? `${dbl} — double both sides (the aspect is kept)` : 'double both sides — the field is not a WxH yet'}
+              onClick={() => dbl && patch({ size: dbl, autoFit: false })}
+            >
+              ×2
+            </button>
+          </span>
         </Field>
 
         {/* its own field, not satellites of the input: the label row stays one
