@@ -1,11 +1,7 @@
 Add a way to make a mask for image edit from the UI
 Add a "resize" thing so images for edit can be resized down to what a model can handle
-Add a MP thing or something for the gen aspect ratios to easily do fast gens
+Add an easy way to adjust gen size within a resolution; probably 2x /2 buttons or something
 Add video edit stuff
-Add servitor image/video integration
-- Servitor script (`gen-image`/`gen-video`, `--out`, `--list`, exit codes;
-  key already in the guest env as `OMNISSIAH_API_KEY`) + ~10-line skill doc,
-  in the servitor repo, deployed via `servitor-sync`.
 Add a way to have more specific enhancement prompts; edit vs gen, etc
 Make an actual portfolio site
 MAYBE - An Android app, so I can do everything from my phone without a browser? Would also fix the NAT hairpin thing since it could probably do explicit network stuff for itself.
