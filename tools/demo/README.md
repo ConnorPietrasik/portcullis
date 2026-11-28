@@ -37,7 +37,8 @@ node tools/demo/shot.mjs                  # → tools/demo/screens/*.png
 # script first (click a card, open a modal…), `wait` is the settle in ms, `full`
 # captures the whole page. The shipped ones:
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen.json
-#    gen — the composer → gallery (select all, a job modal, settings + prompts tabs)
+#    gen — the composer → gallery (the variant picker on the two-set model,
+#             select all, a job modal, settings + prompts tabs)
 #    actions — the workbench (a run, the confirm dialog, an arg picker)
 #    aspect — the composer's frame retune across image/video
 #    gen-edit — the EDIT path: the model that reads pictures, attaching a source

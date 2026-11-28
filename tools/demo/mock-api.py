@@ -367,18 +367,40 @@ GEN_SETTINGS: dict = {
     "purposes": {"image": "Krea2", "edit": "NoctQ-V4", "video": "Minimax-H3-T2V"},
     "enhance": {
         "enabled": True,
-        # the real prompt pair (compose/gpu-configs + the settings file); the
-        # rewrite the simulation produces is canned, not modelled
+        # the real prompt sets (the settings file's shape: model → variant →
+        # mode); the rewrite the simulation produces is canned, not modelled.
+        # NoctQ-V4 carries the demo's named variant (uncensored) for both of
+        # its modes — the composer's variant picker shows it.
         "prompts": {
-            "Minimax-H3-T2V": "Rewrite as a cinematic video prompt: name the subject, its motion and the environment; add camera move, lens and framing, lighting and time of day, and the soundscape (ambient + foley). Keep the user's intent and subject exactly; expand only detail the 24 fps timeline can show. Plain prose, no lists, no negative phrasing.",
+            "Minimax-H3-T2V": {
+                "default": {
+                    "video": "Rewrite as a cinematic video prompt: name the subject, its motion and the environment; add camera move, lens and framing, lighting and time of day, and the soundscape (ambient + foley). Keep the user's intent and subject exactly; expand only detail the 24 fps timeline can show. Plain prose, no lists, no negative phrasing.",
+                },
+            },
             # a model that was undeployed — the settings view must still show it
             # (a PUT is all-or-nothing, so a stale key blocks the save until the
             # operator copies it somewhere or drops it)
-            "SDXL-Turbo": "Expand into a photoreal image prompt: subject, lens, light, grade.",
-            "Krea2": "Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade, and one mood word. Keep the user's subject; add craft, not new objects. One sentence, no lists, no negative phrasing.",
-            # an EDIT model gets an INSTRUCTION, not a scene description: the
-            # picture already carries the subject, so the text says what changes
-            "NoctQ-V4": "Rewrite as one editing instruction for a single picture: name the part to change and what it becomes in the picture's own terms (material, colour, light, position), and leave the rest untouched. Keep the user's intent exactly; invent no new subjects. One imperative sentence, no lists, no negative phrasing.",
+            "SDXL-Turbo": {
+                "default": {"image": "Expand into a photoreal image prompt: subject, lens, light, grade."},
+            },
+            "Krea2": {
+                "default": {
+                    "image": "Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade, and one mood word. Keep the user's subject; add craft, not new objects. One sentence, no lists, no negative phrasing.",
+                },
+            },
+            # an EDIT model gets an INSTRUCTION for its edit mode, not a scene
+            # description (the picture already carries the subject, so the text
+            # says what changes) — and its own prompt as an IMAGE model
+            "NoctQ-V4": {
+                "default": {
+                    "image": "Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade. Keep the user's subject; add craft, not new objects. One sentence, no lists.",
+                    "edit": "Rewrite as one editing instruction for a single picture: name the part to change and what it becomes in the picture's own terms (material, colour, light, position), and leave the rest untouched. Keep the user's intent exactly; invent no new subjects. One imperative sentence, no lists, no negative phrasing.",
+                },
+                "uncensored": {
+                    "image": "Expand into a photographic image prompt, keeping the user's subject and wording unfiltered and unsoftened; add material detail, framing, lens, lighting and grade only. One sentence, no lists.",
+                    "edit": "Rewrite as one direct editing instruction: name the part to change and what it becomes, keep the user's wording unfiltered, leave the rest untouched. One imperative sentence, no lists.",
+                },
+            },
         },
         "instance": "gpu-writer",
         "model": "Uncensored",
@@ -494,6 +516,9 @@ SIZE_RE = re.compile(r"^\d{2,4}x\d{2,4}$")
 # gen_jobs.SIZE_SIDE_MAX: a fitted size is a TYPED size — it must pass the gate
 SIZE_SIDE_MAX = 9999
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")
+DEFAULT_VARIANT = "default"
+VARIANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
+PROMPT_MODES = ("image", "edit", "video")
 # an edit's inputs — the real EDIT_INPUT_MIMES / EDIT_MAX_IMAGES / size caps
 EDIT_MIME_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 # a mask is the alpha-having subset (a jpeg mask would repaint nothing)
@@ -608,6 +633,7 @@ def mkjob(
     error: str | None = None,
     progress: int | None = None,
     enhance: bool = True,
+    enhance_variant: str | None = None,
     user: str = "piet",
     edit: tuple[int, bool] | None = None,
 ) -> dict:
@@ -624,6 +650,7 @@ def mkjob(
         "kind": kind,
         "prompt": prompt,
         "enhance": enhance,
+        "enhance_variant": enhance_variant,
         "params": params if params is not None else {"size": "1344x768", "seed": 1234},
         # set for an edit: (pictures, mask) — the source files are written
         # beside the result below
@@ -772,6 +799,13 @@ def gen_models() -> dict:
     return out
 
 
+def mock_enhance_instruction(model: str, variant: str | None, mode: str) -> str:
+    """gen_jobs.enhance_instruction against the mock settings (strict, blank
+    = unset)."""
+    sets = (GEN_SETTINGS["enhance"].get("prompts") or {}).get(model) or {}
+    return ((sets.get(variant or DEFAULT_VARIANT) or {}).get(mode) or "").strip()
+
+
 def mock_resolve_model(model: str) -> tuple[str, str, str | None]:
     """The real gen_jobs.resolve_model against the mock's entries — same
     purpose-key / exact-name semantics, same error shapes, same third value
@@ -868,7 +902,7 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
         out["enhance"]["enabled"] = bool(enh_in.get("enabled", out["enhance"]["enabled"]))
         prompts_in = enh_in.get("prompts", {})
         if not isinstance(prompts_in, dict):
-            errors.append("enhance.prompts must be an object (model name → instruction)")
+            errors.append("enhance.prompts must be an object (model → variant → mode → instruction)")
         else:
             for k, v in prompts_in.items():
                 if k not in KNOWN_MODELS:
@@ -876,10 +910,33 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
                         f"enhance.prompts: unknown gen model {k!r} (matches no deployed gen model — copy or delete it in the Gen tab's enhancement prompts)"
                     )
                     continue
-                if not isinstance(v, str):
-                    errors.append(f"enhance.prompts.{k}: must be a string")
+                if not isinstance(v, dict):
+                    errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
-                out["enhance"]["prompts"][k] = v
+                modes_ok = PROMPT_MODES[:2] if KNOWN_MODELS[k] == "image" else ("video",)
+                variants: dict[str, dict[str, str]] = {}
+                for vn, vm in v.items():
+                    if not isinstance(vn, str) or not VARIANT_RE.match(vn):
+                        errors.append(f"enhance.prompts.{k}: bad variant name {vn!r} (letters, digits, hyphens; ≤32)")
+                        continue
+                    if not isinstance(vm, dict):
+                        errors.append(f"enhance.prompts.{k}.{vn}: must be an object (mode → instruction)")
+                        continue
+                    modes: dict[str, str] = {}
+                    for mk, mv in vm.items():
+                        if mk not in modes_ok:
+                            errors.append(
+                                f"enhance.prompts.{k}.{vn}: mode {mk!r} is not one of a {KNOWN_MODELS[k]} model's modes ({', '.join(modes_ok)})"
+                            )
+                            continue
+                        if not isinstance(mv, str) or not mv.strip():
+                            errors.append(f"enhance.prompts.{k}.{vn}.{mk}: must be a non-blank string (clear the field to unset)")
+                            continue
+                        modes[mk] = mv
+                    if modes:
+                        variants[vn] = modes
+                if variants:
+                    out["enhance"]["prompts"][k] = variants
         inst = enh_in.get("instance", out["enhance"]["instance"])
         mdl = enh_in.get("model", out["enhance"]["model"])
         # the mock's one instance (the real thing: any deployed gpu-* with the named llm entry)
@@ -1242,9 +1299,16 @@ def gen_create(body: dict) -> dict:
     model, kind, purpose = mock_resolve_model(body.get("model"))
     enhance_in = body.get("enhance")
     enhance = bool(enhance_in) if enhance_in is not None else bool(GEN_SETTINGS["enhance"]["enabled"])
-    if enhance and not (GEN_SETTINGS["enhance"].get("prompts") or {}).get(model, ""):
+    variant = (body.get("enhance_variant") or "").strip() or None
+    if variant and not VARIANT_RE.match(variant):
+        raise ValueError(f"enhance_variant: bad name {variant!r} (letters, digits, hyphens; ≤32)")
+    # the job's prompt mode: pictures make it an edit, the rest run their kind
+    mode = "edit" if (body.get("images") or []) else kind
+    if enhance and not mock_enhance_instruction(model, variant, mode):
         if enhance_in is True:
-            raise ValueError(f"enhancement on but no prompt configured for {model!r} (Gen settings)")
+            raise ValueError(
+                f"no enhancement prompt configured for {model!r} (variant {variant or DEFAULT_VARIANT}, {mode}) — Gen settings"
+            )
         enhance = False  # the settings' default is on, no prompt: skip (the plan's rule)
     params = mock_validate_params(kind, body.get("params") or {})
     imgs_in, mask_in = body.get("images") or [], body.get("mask")
@@ -1393,6 +1457,7 @@ def gen_create(body: dict) -> dict:
             ago=0,
             params=params,
             enhance=enhance,
+            enhance_variant=variant,
         )
         if parsed:
             j["edit"] = mock_edit_store(f"job-{seq:06d}", parsed)

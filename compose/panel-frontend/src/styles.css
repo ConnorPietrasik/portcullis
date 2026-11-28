@@ -3080,6 +3080,16 @@ button.go:disabled {
   white-space: nowrap;
 }
 
+/* the partial-coverage mark ("image gen only") — the dot says "has text",
+   the mark says which modes it covers */
+.ped-list button em {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--dim);
+}
+
 .ped-list i {
   width: 7px;
   height: 7px;
@@ -3152,6 +3162,82 @@ button.go:disabled {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.ped-variants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ped-v {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.ped-v.on {
+  border-color: var(--accent);
+}
+
+.ped-vb {
+  background: none;
+  border: none;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  padding: 2px 4px 2px 9px;
+  cursor: pointer;
+}
+
+.ped-v.on .ped-vb {
+  color: var(--fg);
+}
+
+.ped-vx {
+  background: none;
+  border: none;
+  color: var(--dim);
+  font-size: 10px;
+  padding: 2px 7px 2px 2px;
+  cursor: pointer;
+}
+
+.ped-vx:hover {
+  color: var(--fg);
+}
+
+.ped-vn {
+  width: 110px;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 8px;
+}
+
+.ped-mode {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.ped-model {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--dim);
+  padding-top: 6px;
+}
+
+.ped-model em {
+  display: block;
+  margin-top: 4px;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .blocknote {

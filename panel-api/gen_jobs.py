@@ -15,8 +15,9 @@ enhancer.
 Three state files (next to this file; /opt/panel-api/ in production), the
 gpu_pool.py pattern:
 - ``gen-settings.json`` (0600) — admin-editable from the Gen tab: purposes
-  (purpose key → model name), enhance (global toggle + per-gen-model prompt
-  + the enhance target: instance + model), gc_days.
+  (purpose key → model name), enhance (global toggle + the enhancement
+  prompts — model → variant → mode → instruction — + the enhance target:
+  instance + model), gc_days.
 - ``gen-jobs.json`` (0600) — the FIFO: seq, jobs (id → record), order
   (oldest first).
 - ``gen-capabilities.json`` (0600) — per-model capabilities DISCOVERED from
@@ -111,6 +112,14 @@ RESERVED_MODEL_NAMES = frozenset(PURPOSE_KEYS)
 KIND_DIRS = frozenset({"llm", "image", "video"})
 
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")  # entry names may carry case (Krea2, Minimax-H3-T2V)
+
+# The enhancement prompt's axes (the settings' prompts[model][variant][mode]):
+# the MODE is how the job runs (edit jobs take the picture-reading path, the
+# rest run their kind — job_mode), the VARIANT is a named prompt set the job
+# picks at create (None = "default"). The lookup is strict — no fallback.
+PROMPT_MODES = ("image", "edit", "video")
+DEFAULT_VARIANT = "default"
+VARIANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 
 # An EDIT's source pictures ride the create request as ``data:`` URLs (the
 # shape radiance's /v1/images/edits takes) and are stored next to the
@@ -292,8 +301,24 @@ def load_settings() -> dict[str, Any]:
         prompts = enh.get("prompts")
         if isinstance(prompts, dict):
             for k, v in prompts.items():
-                if isinstance(k, str) and isinstance(v, str):
-                    out["enhance"]["prompts"][k] = v
+                if not isinstance(k, str) or not isinstance(v, dict):
+                    continue
+                # a hand-edited file's bad variant name or mode key is dropped,
+                # not carried (carried, it would read "configured" while no job
+                # could ever match it — the PUT path rejects both)
+                variants: dict[str, dict[str, str]] = {}
+                for vn, vm in v.items():
+                    if not isinstance(vn, str) or not VARIANT_RE.match(vn) or not isinstance(vm, dict):
+                        continue
+                    modes = {
+                        mk: mv
+                        for mk, mv in vm.items()
+                        if mk in PROMPT_MODES and isinstance(mv, str)
+                    }
+                    if modes:
+                        variants[vn] = modes
+                if variants:
+                    out["enhance"]["prompts"][k] = variants
         if isinstance(enh.get("instance"), str) and enh["instance"]:
             out["enhance"]["instance"] = enh["instance"]
         if isinstance(enh.get("model"), str) and enh["model"]:
@@ -416,11 +441,13 @@ def create_job(
     enhance: bool,
     params: dict[str, Any],
     user: Optional[str],
+    enhance_variant: Optional[str] = None,
 ) -> dict[str, Any]:
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
-    the artifact class ("image" for an edit too); the edit block is set by the
-    create path in the same critical section (its files are named after the
-    job)."""
+    the artifact class ("image" for an edit too); ``enhance_variant`` the
+    named prompt set the enhance phase rewrites with (None = "default"); the
+    edit block is set by the create path in the same critical section (its
+    files are named after the job)."""
     state = load_jobs()
     job: dict[str, Any] = {
         "id": _next_id(state),
@@ -428,6 +455,7 @@ def create_job(
         "kind": kind,
         "prompt": prompt,
         "enhance": enhance,
+        "enhance_variant": enhance_variant,
         "params": params,
         "user": user,
         "state": QUEUED,
@@ -744,6 +772,25 @@ def resolve_model(
     return model, known[model]["kind"], None
 
 
+def job_mode(job: dict[str, Any]) -> str:
+    """The prompt mode a job renders under: an EDIT takes the picture-reading
+    path (the record's edit block), the rest run their kind."""
+    return "edit" if job.get("edit") else (job.get("kind") or "image")
+
+
+def enhance_instruction(
+    settings: dict[str, Any], model: str, variant: Optional[str], mode: str
+) -> str:
+    """The enhancement prompt for (model, variant, mode) — "" when unset.
+    Strict: the job's own variant (None = "default") and mode are what count;
+    a miss is the caller's "no prompt configured" mark, never a silent swap
+    to another set. Blank text reads as unset (a hand-edited file's
+    whitespace is no prompt)."""
+    v = variant or DEFAULT_VARIANT
+    m = ((settings.get("enhance") or {}).get("prompts") or {}).get(model) or {}
+    return ((m.get(v) or {}).get(mode) or "").strip()
+
+
 def validate_settings(
     s: dict[str, Any],
     slots: dict[str, dict[str, Any]],
@@ -794,7 +841,7 @@ def validate_settings(
                 errors.append(f"purposes.{k}: {v!r} is {_article(kind)} {kind} model, not {_article(k)} {k} model")
                 continue
             out["purposes"][k] = v
-    # enhance: global toggle + per-gen-model prompts + the target
+    # enhance: global toggle + per-model prompts (variant → mode) + the target
     # (instance + llm model the engine runs prompts through)
     enh_in = s.get("enhance", {})
     if not isinstance(enh_in, dict):
@@ -803,16 +850,42 @@ def validate_settings(
         out["enhance"]["enabled"] = bool(enh_in.get("enabled", out["enhance"]["enabled"]))
         prompts_in = enh_in.get("prompts", {})
         if not isinstance(prompts_in, dict):
-            errors.append("enhance.prompts must be an object (model name → instruction)")
+            errors.append("enhance.prompts must be an object (model → variant → mode → instruction)")
         else:
             for k, v in prompts_in.items():
                 if k not in known:
                     errors.append(f"enhance.prompts: unknown gen model {k!r} (matches no deployed gen model — copy or delete it in the Gen tab's enhancement prompts)")
                     continue
-                if not isinstance(v, str):
-                    errors.append(f"enhance.prompts.{k}: must be a string")
+                if not isinstance(v, dict):
+                    errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
-                out["enhance"]["prompts"][k] = v
+                modes_ok = PROMPT_MODES[:2] if known[k]["kind"] == "image" else ("video",)
+                variants: dict[str, dict[str, str]] = {}
+                for vn, vm in v.items():
+                    if not isinstance(vn, str) or not VARIANT_RE.match(vn):
+                        errors.append(f"enhance.prompts.{k}: bad variant name {vn!r} (letters, digits, hyphens; ≤32)")
+                        continue
+                    if not isinstance(vm, dict):
+                        errors.append(f"enhance.prompts.{k}.{vn}: must be an object (mode → instruction)")
+                        continue
+                    modes: dict[str, str] = {}
+                    for mk, mv in vm.items():
+                        if mk not in modes_ok:
+                            errors.append(
+                                f"enhance.prompts.{k}.{vn}: mode {mk!r} is not one of a {known[k]['kind']} "
+                                f"model's modes ({', '.join(modes_ok)})"
+                            )
+                            continue
+                        if not isinstance(mv, str) or not mv.strip():
+                            errors.append(
+                                f"enhance.prompts.{k}.{vn}.{mk}: must be a non-blank string (clear the field to unset)"
+                            )
+                            continue
+                        modes[mk] = mv
+                    if modes:  # no surviving mode is "unset" (a blank one errored above)
+                        variants[vn] = modes
+                if variants:  # a model with no set prompt is "unset"
+                    out["enhance"]["prompts"][k] = variants
         inst = enh_in.get("instance", out["enhance"]["instance"])
         mdl = enh_in.get("model", out["enhance"]["model"])
         if not isinstance(inst, str) or inst not in instances:

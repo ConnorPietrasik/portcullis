@@ -332,10 +332,11 @@ interface Draft {
   seed: string
   seconds: string
   enhance: boolean | null // null → the settings' default
+  variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, autoFit: false }
+const BLANK: Draft = { model: '', prompt: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, variant: '', autoFit: false }
 
 function loadDraft(): Draft {
   try {
@@ -732,7 +733,12 @@ function Composer({
       .map(s => s.display.replace(/^Gen /, ''))
   const fitLongSeats = fitLong ? seatsAtBound(big) : []
   const fitCheapSeats = fitCheap ? seatsAtBound(cheap) : []
-  const configured = !!(resolved && o.enhance.prompts[resolved])
+  const pMode = kind ? (editing ? 'edit' : kind) : null
+  const variants = resolved && pMode ? promptVariants(o, resolved, pMode) : []
+  const effVariant = effVariantOf(variants, draft.variant)
+  // the enhance step's strict lookup: (model, variant, mode) — the mode is the
+  // job's shape (pictures make it an edit), the variant the picked set
+  const configured = !!resolved && !!pMode && promptSet(o, resolved, pMode, effVariant)
   const enhanceOn = draft.enhance ?? o.enhance.enabled
 
   const patch = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
@@ -1061,6 +1067,23 @@ function Composer({
             </button>
           </span>
         </Field>
+
+        {variants.length > 1 && (
+          <Field
+            label="variant"
+            className="w-num"
+            title="which prompt set the enhance step rewrites with — per model + mode in gen settings"
+          >
+            <select value={effVariant} onChange={e => patch({ variant: e.target.value })} disabled={running}>
+              {!variants.includes('default') && <option value="" disabled>pick…</option>}
+              {variants.map(v => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
 
         <span className="railtail">
           <Toggle
@@ -1499,7 +1522,10 @@ function JobModal({
   const params = paramsOf(j)
   const enhanced = enhancedOf(j)
   const st = STATE[j.state]
-  const instruction = o.enhance.prompts[j.model] ?? ''
+  const jVariant = j.enhance_variant || 'default'
+  const jMode = j.edit ? 'edit' : j.kind
+  // the strict (model, variant, mode) the enhance step would have used
+  const instruction = o.enhance.prompts[j.model]?.[jVariant]?.[jMode] ?? ''
   const queueS = j.started_at != null ? j.started_at - j.created_at : null
   const runS = j.started_at != null && j.finished_at != null ? j.finished_at - j.started_at : null
   // the before/after strip: the edit's stored pictures (the mask last — it
@@ -1595,7 +1621,7 @@ function JobModal({
           {instruction && (
             <details className="pblock">
               <summary>
-                enhance instruction <span className="muted">{j.model}</span>
+                enhance instruction <span className="muted">{j.model} · {jVariant} · {jMode}</span>
               </summary>
               <p className="pt muted">{instruction}</p>
               <CopyBtn text={instruction} />
@@ -1620,7 +1646,7 @@ function JobModal({
           <Row k="enhance">
             {j.enhance ? (
               <>
-                on <span className="muted">{o.enhance_target.model}</span>
+                on <span className="muted">{o.enhance_target.model}{jVariant !== 'default' ? ` · ${jVariant}` : ''}</span>
               </>
             ) : (
               'off'
@@ -1662,7 +1688,7 @@ function JobModal({
 interface Form {
   purposes: Record<string, string>
   enhanceEnabled: boolean
-  prompts: Record<string, string>
+  prompts: Record<string, Record<string, Record<string, string>>>
   enhanceInstance: string
   enhanceModel: string
   gcDays: string
@@ -1696,7 +1722,18 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const editModels = imageModels.filter(n => o.models[n].edits !== false)
   const genModels = [...imageModels, ...videoModels]
   const stale = Object.keys(form.prompts).filter(n => !genModels.includes(n))
-  const setCount = genModels.filter(n => (form.prompts[n] ?? '').trim() !== '').length
+  // a model's prompt is "set" when any variant has text for any of its modes
+  const setOf = (p: Record<string, Record<string, string>> | undefined) =>
+    !!p && Object.values(p).some(mm => Object.values(mm).some(t => t.trim() !== ''))
+  const textsOf = (p: Record<string, Record<string, string>> | undefined) =>
+    Object.entries(p ?? {})
+      .flatMap(([v, mm]) =>
+        Object.entries(mm)
+          .filter(([, t]) => t.trim() !== '')
+          .map(([mk, t]) => `[${v} · ${mk}] ${t}`),
+      )
+      .join('\n')
+  const setCount = genModels.filter(n => setOf(form.prompts[n])).length
   const [sel, setSel] = useState(genModels[0] ?? stale[0] ?? '')
   // The editor follows the highlight: the clicked row is what you edit — a
   // live model or a stale entry (you may want to read its text before
@@ -1704,18 +1741,105 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   // matches nothing (the fleet changed under an open dialog).
   const selStale = stale.includes(sel)
   const editing = selStale || genModels.includes(sel) ? sel : (genModels[0] ?? '')
+  // the modes a model's prompts may cover (a stale entry's kind is unknown —
+  // the whole set; the save stays blocked while it exists)
+  const modesOf = (n: string): string[] => {
+    const k = o.models[n]?.kind
+    return k === 'video' ? ['video'] : k === 'image' ? ['image', 'edit'] : PROMPT_MODES
+  }
+  // the modes a model's text actually covers (across its variants) — the row
+  // marks "image gen only" when part of the set is uncovered, so the dot never
+  // implies every job of the model enhances
+  const coveredModes = (n: string): string[] => {
+    const p = form.prompts[n]
+    if (!p) return []
+    return modesOf(n).filter(mk => Object.values(p).some(mm => (mm[mk] ?? '').trim() !== ''))
+  }
+  const [variantSel, setVariantSel] = useState('default')
+  const variantsOf = (n: string) => Object.keys(form.prompts[n] ?? {})
+  // the active set: the picked one, else "default", else the model's first
+  // set (an editor with no set starts the unnamed "default")
+  const editingVariants = variantsOf(editing)
+  const variant = editingVariants.includes(variantSel)
+    ? variantSel
+    : (editingVariants.find(v => v === 'default') ?? editingVariants[0] ?? 'default')
+  const [newVariant, setNewVariant] = useState('')
   const [copyFrom, setCopyFrom] = useState('')
-  const sources = Object.keys(form.prompts).filter(n => n !== editing && (form.prompts[n] ?? '').trim() !== '')
+  // copy sources are (model, variant) pairs with text — the edited pair is
+  // excluded (copying a set into itself is a no-op)
+  const sources: { model: string; variant: string }[] = []
+  for (const [m, entry] of Object.entries(form.prompts)) {
+    for (const [v, mm] of Object.entries(entry)) {
+      if (m === editing && v === variant) continue
+      if (Object.values(mm).some(t => t.trim() !== '')) sources.push({ model: m, variant: v })
+    }
+  }
+  const copySrc = sources.find(s => `${s.model}\u0000${s.variant}` === copyFrom) ?? null
+  // the copy brings the modes the source has that this model can run (the
+  // server refuses a "video" text on an image model) — the target's other
+  // modes stay, and with no intersection there is nothing to copy
+  const copyModes = copySrc
+    ? modesOf(editing).filter(mk => (form.prompts[copySrc.model]?.[copySrc.variant]?.[mk] ?? '').trim() !== '')
+    : []
   const target = o.instances.find((i: GenInstance) => i.name === form.enhanceInstance)
+
+  function setPrompt(m: string, v: string, mode: string, text: string) {
+    const entry = { ...(form.prompts[m] ?? {}) }
+    entry[v] = { ...(entry[v] ?? {}), [mode]: text }
+    setForm({ ...form, prompts: { ...form.prompts, [m]: entry } })
+  }
+
+  function addVariant() {
+    const name = newVariant.trim()
+    if (!name || !VARIANT_RE.test(name) || variantsOf(editing).includes(name)) return
+    setForm({
+      ...form,
+      prompts: { ...form.prompts, [editing]: { ...(form.prompts[editing] ?? {}), [name]: {} } },
+    })
+    setVariantSel(name)
+    setNewVariant('')
+  }
+
+  function dropVariant(v: string) {
+    const entry = { ...(form.prompts[editing] ?? {}) }
+    delete entry[v]
+    const prompts = { ...form.prompts }
+    if (Object.keys(entry).length) prompts[editing] = entry
+    else delete prompts[editing]
+    setForm({ ...form, prompts })
+    if (variantSel === v) setVariantSel('default')
+  }
+
+  function doCopy() {
+    if (!copySrc || !copyModes.length) return
+    const from = form.prompts[copySrc.model]?.[copySrc.variant] ?? {}
+    const entry = { ...(form.prompts[editing] ?? {}) }
+    entry[variant] = {
+      ...(entry[variant] ?? {}),
+      ...Object.fromEntries(copyModes.map(mk => [mk, from[mk] ?? ''])),
+    }
+    setForm({ ...form, prompts: { ...form.prompts, [editing]: entry } })
+    setCopyFrom('')
+  }
 
   async function save() {
     setErr(null)
     setSaving(true)
+    // empties are "unset": drop the mode, then the variant, then the model
+    const clean: Record<string, Record<string, Record<string, string>>> = {}
+    for (const [m, entry] of Object.entries(form.prompts)) {
+      const ve: Record<string, Record<string, string>> = {}
+      for (const [v, mm] of Object.entries(entry)) {
+        const modes = Object.fromEntries(Object.entries(mm).filter(([, t]) => t.trim() !== ''))
+        if (Object.keys(modes).length) ve[v] = modes
+      }
+      if (Object.keys(ve).length) clean[m] = ve
+    }
     const body = {
       purposes: Object.fromEntries(Object.entries(form.purposes).filter(([, v]) => v)),
       enhance: {
         enabled: form.enhanceEnabled,
-        prompts: form.prompts,
+        prompts: clean,
         instance: form.enhanceInstance,
         model: form.enhanceModel,
       },
@@ -1854,12 +1978,17 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
       ) : (
         <div className="ped">
           <div className="ped-list">
-            {genModels.map(n => (
-              <button key={n} type="button" className={n === editing ? 'on' : ''} onClick={() => setSel(n)}>
-                <i className={stale.includes(n) ? 'stale' : (form.prompts[n] ?? '').trim() ? 'set' : ''} />
-                <span>{n}</span>
-              </button>
-            ))}
+            {genModels.map(n => {
+              const covered = coveredModes(n)
+              const partial = covered.length > 0 && covered.length < modesOf(n).length
+              return (
+                <button key={n} type="button" className={n === editing ? 'on' : ''} onClick={() => setSel(n)}>
+                  <i className={stale.includes(n) ? 'stale' : setOf(form.prompts[n]) ? 'set' : ''} />
+                  <span>{n}</span>
+                  {partial && <em>{covered.map(mk => MODE_LABEL[mk]).join(' · ')} only</em>}
+                </button>
+              )
+            })}
             {genModels.length === 0 && <span className="muted">no gen models deployed</span>}
             {stale.length > 0 && (
               <div className="stale">
@@ -1871,7 +2000,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
                 </div>
                 {stale.map(n => (
                   <div key={n} className="stale-r">
-                    <button type="button" className={n === editing ? 'on' : ''} onClick={() => setSel(n)} title={(form.prompts[n] ?? '').trim()}>
+                    <button type="button" className={n === editing ? 'on' : ''} onClick={() => setSel(n)} title={textsOf(form.prompts[n])}>
                       <span>{n}</span>
                     </button>
                     <button
@@ -1897,40 +2026,91 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
                 <div className="ped-h">
                   <code>{editing}</code>
                   {selStale && <span className="muted">stale — no deployed model by this name</span>}
-                  {/* copy INTO a stale key is pointless (the save stays blocked
-                      while it exists) — its text is a source, never a target */}
                   {!selStale && sources.length > 0 && (
                     <span className="ped-copy">
                       <select value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
                         <option value="">copy from…</option>
-                        {sources.map(n => (
-                          <option key={n} value={n}>
-                            {n}
-                            {stale.includes(n) ? ' (stale)' : ''}
+                        {sources.map(s => (
+                          <option key={`${s.model}\u0000${s.variant}`} value={`${s.model}\u0000${s.variant}`}>
+                            {s.model}
+                            {stale.includes(s.model) ? ' (stale)' : ''} · {s.variant}
                           </option>
                         ))}
                       </select>
                       <button
-                        disabled={saving || !copyFrom}
-                        title={`copy ${copyFrom || '…'} into ${editing} (replaces it)`}
-                        onClick={() => {
-                          const text = form.prompts[copyFrom] ?? ''
-                          if (!editing || !copyFrom || !text.trim()) return
-                          setForm({ ...form, prompts: { ...form.prompts, [editing]: text } })
-                          setCopyFrom('')
-                        }}
+                        disabled={saving || !copySrc || !copyModes.length}
+                        title={
+                          copySrc
+                            ? `copy ${copySrc.model} · ${copySrc.variant} into ${editing} · ${variant}${
+                                copyModes.length
+                                  ? ` (its ${copyModes.map(m => MODE_LABEL[m]).join(' + ')} text)`
+                                  : ' — no mode this model runs, nothing to copy'
+                              }`
+                            : ''
+                        }
+                        onClick={doCopy}
                       >
                         copy
                       </button>
                     </span>
                   )}
                 </div>
-                <textarea
-                  rows={14}
-                  value={form.prompts[editing] ?? ''}
-                  placeholder={selStale ? '(stale entry — delete it, or copy its text into a current model)' : '(empty = no enhancement for this model)'}
-                  onChange={e => setForm({ ...form, prompts: { ...form.prompts, [editing]: e.target.value } })}
-                />
+                <div className="ped-variants">
+                  {variantsOf(editing).map(v => (
+                    <span key={v} className={v === variant ? 'ped-v on' : 'ped-v'}>
+                      <button
+                        type="button"
+                        className="ped-vb"
+                        disabled={busy || saving}
+                        onClick={() => setVariantSel(v)}
+                      >
+                        {v}
+                      </button>
+                      <button
+                        type="button"
+                        className="ped-vx"
+                        disabled={busy || saving}
+                        title={`drop the ${v} prompt set`}
+                        onClick={() => dropVariant(v)}
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                  {!selStale && (
+                    <input
+                      className="ped-vn"
+                      placeholder="+ variant"
+                      title={"a named prompt set the job picks in the composer (letters, digits, hyphens, ≤32; 'default' is the unnamed one)"}
+                      value={newVariant}
+                      onChange={e => setNewVariant(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && addVariant()}
+                      disabled={busy || saving}
+                    />
+                  )}
+                </div>
+                {modesOf(editing).map(mk => (
+                  <div key={mk} className="ped-mode">
+                    <span className="ped-model">
+                      {MODE_LABEL[mk]}
+                      {mk === 'edit' && o.models[editing]?.edits === false && (
+                        // still savable (the server accepts it), but no edit
+                        // job can ever name a model that reads no pictures
+                        <em>reads no pictures — never runs</em>
+                      )}
+                    </span>
+                    <textarea
+                      rows={10}
+                      value={form.prompts[editing]?.[variant]?.[mk] ?? ''}
+                      placeholder={
+                        selStale
+                          ? '(stale entry — delete it, or copy its text into a current model)'
+                          : `(empty = no ${MODE_LABEL[mk]} enhancement for ${editing} · ${variant})`
+                      }
+                      onChange={e => setPrompt(editing, variant, mk, e.target.value)}
+                    />
+                  </div>
+                ))}
               </>
             )}
           </div>
@@ -2135,6 +2315,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       seed: p.seed != null ? String(p.seed) : BLANK.seed,
       seconds: p.seconds != null ? String(p.seconds) : BLANK.seconds,
       enhance: j.enhance,
+      variant: j.enhance_variant ?? '',
       autoFit: false,
     })
     // an edit remixes its PICTURES too — stored under /gen/*, so pull them
@@ -2396,7 +2577,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
  *  them (the draft is UI state: strings, the settings-default sentinel, and
  *  fields the model may not take). Pictures in the body make it an EDIT. */
 function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
-  const { effective, kind } = resolveModel(o, draft.model)
+  const { effective, kind, resolved, purpose } = resolveModel(o, draft.model)
   const params: Record<string, unknown> = {}
   if (draft.size.trim()) params.size = draft.size.trim()
   const seed = Number(draft.seed)
@@ -2405,14 +2586,25 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // an emptied field omits seconds (radiance's default length applies) —
   // the same rule as seed; sending Number('') would 400 on 0
   if (kind === 'video' && draft.seconds.trim() !== '' && Number.isFinite(seconds)) params.seconds = seconds
-  const enhance = draft.enhance ?? o.enhance.enabled
   const refs = srcs.filter(s => !s.mask)
   const mask = srcs.find(s => s.mask)
   const body: Record<string, unknown> = { model: effective, prompt: draft.prompt.trim(), params }
   if (refs.length) body.images = refs.map(s => s.dataUrl)
   // a mask belongs to the first picture; without one the server refuses it
   if (refs.length && mask) body.mask = mask.dataUrl
-  if (draft.enhance !== null) body.enhance = enhance
+  // the picked prompt set — only when the model offers it for this job's mode
+  // (pictures make it an edit); "default" is the absence, not a value
+  const pMode = kind ? (refs.length > 0 || purpose === 'edit' ? 'edit' : kind) : null
+  let ev = ''
+  if (pMode && resolved) {
+    ev = effVariantOf(promptVariants(o, resolved, pMode), draft.variant)
+    if (ev && ev !== 'default') body.enhance_variant = ev
+  }
+  // the enhance toggle renders off when the strict (model, variant, mode)
+  // lookup misses — the payload must say the same, or create 400s on a
+  // rewrite the UI never claimed
+  const rewrite = !!pMode && !!resolved && promptSet(o, resolved, pMode, ev)
+  if (draft.enhance !== null) body.enhance = draft.enhance && rewrite
   // the auto-fit's mark — the claim carries no trust: create records
   // size_origin "fit" only when the size IS the fit it computes itself
   if (draft.autoFit && typeof params.size === 'string') body.fit = true
@@ -2445,4 +2637,37 @@ function resolveModel(o: GenOverview, model: string) {
   const kind = purpose ? PURPOSE_KIND[purpose] ?? null : o.models[effective]?.kind ?? null
   const resolved = purpose ? o.purposes[purpose] : effective
   return { imageModels, videoModels, editModels, effective, kind, resolved, purpose }
+}
+
+// ── the enhancement prompt's axes (gen settings: prompts[model][variant][mode])
+const PROMPT_MODES = ['image', 'edit', 'video']
+const MODE_LABEL: Record<string, string> = { image: 'image gen', edit: 'edit', video: 'video' }
+const VARIANT_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/
+
+/** The named prompt sets that would serve (model, mode) — the enhance step's
+ *  lookup is strict (model, variant, mode): a set counts only when it has
+ *  text for THIS mode. "default" (the unnamed set) sorts first. */
+function promptVariants(o: GenOverview, model: string, mode: string): string[] {
+  const sets = o.enhance.prompts[model]
+  if (!sets) return []
+  const vs = Object.entries(sets)
+    .filter(([, mm]) => (mm[mode] ?? '').trim() !== '')
+    .map(([v]) => v)
+  return vs.sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)))
+}
+
+/** What a pick (or the absence of one) resolves to: the picked set when the
+ *  model offers it, else the "default" set, else the model's ONLY set.
+ *  '' = nothing (the enhance step would render the prompt as-is). */
+function effVariantOf(variants: string[], picked: string): string {
+  if (variants.includes(picked)) return picked
+  if (variants.includes('default')) return 'default'
+  return variants.length === 1 ? variants[0] : ''
+}
+
+/** Would the enhance step actually find a prompt for (model, variant, mode)
+ *  — create's own strict lookup, so the toggle and the payload can never
+ *  claim a rewrite the server would refuse. */
+function promptSet(o: GenOverview, model: string, mode: string, variant: string): boolean {
+  return ((o.enhance.prompts[model] ?? {})[variant || 'default']?.[mode] ?? '').trim() !== ''
 }

@@ -1,5 +1,8 @@
 [
   { "name": "gen", "tab": "Gen", "wait": 2600 },
+  { "name": "gen-variant",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'NoctQ-V4'); sel.dispatchEvent(new Event('change',{bubbles:true})); const v=document.querySelector('.w-num select'); return v ? 'variant: '+[...v.options].map(o=>o.value).join(',') : 'no picker' })()",
+    "wait": 1000 },
   { "name": "gen-select", "then": "document.querySelector('.jobs-bar .selall')?.click(); 'ok'", "wait": 800 },
   { "name": "gen-job", "then": "(() => { document.querySelector('.modal .modal-x')?.click(); const c = [...document.querySelectorAll('.jc:not(.inf)')].find(x => x.querySelector('.jkind')?.textContent === 'image') ?? document.querySelector('.jc:not(.inf)'); c?.querySelector('.jbody')?.click(); return 'ok' })()", "wait": 1400 },
   { "name": "gen-settings", "then": "(() => { document.querySelector('.modal .modal-x')?.click(); document.querySelector('.bar > button:last-child')?.click(); return 'ok' })()", "wait": 1400 },

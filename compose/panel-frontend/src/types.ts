@@ -294,6 +294,8 @@ export interface GenJob {
   kind: 'image' | 'video'
   prompt: string
   enhance: boolean
+  /** the named prompt set the enhance phase rewrites with (null = "default") */
+  enhance_variant: string | null
   params: Record<string, unknown>
   user: string | null
   state: GenState
@@ -432,8 +434,16 @@ export interface GenOverview {
   /** model name → info (the address space: purposes must point here) */
   models: Record<string, GenModelInfo>
   purposes: Record<string, string>
-  /** instance + model = where prompt enhancement runs */
-  enhance: { enabled: boolean; prompts: Record<string, string>; instance: string; model: string }
+  /** instance + model = where prompt enhancement runs. prompts[model]
+   *  [variant][mode] — the mode is how the job runs (image | edit for an
+   *  image model, video otherwise), the variant the named prompt set the job
+   *  picks ("default" = unnamed). A strict lookup — no fallback. */
+  enhance: {
+    enabled: boolean
+    prompts: Record<string, Record<string, Record<string, string>>>
+    instance: string
+    model: string
+  }
   gc_days: number
 }
 

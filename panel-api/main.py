@@ -2859,13 +2859,19 @@ async def _gen_enhance_phase(jid: str) -> None:
         if job is None or job["state"] != gen_jobs.ENHANCING:
             return
         settings = await asyncio.to_thread(gen_jobs.load_settings)
-        instruction = (settings["enhance"].get("prompts") or {}).get(job["model"], "")
+        mode = gen_jobs.job_mode(job)
+        instruction = gen_jobs.enhance_instruction(
+            settings, job["model"], job.get("enhance_variant"), mode
+        )
         if not instruction:
             # Settings drift since the claim — re-queue; the tick's
             # structural check marks the reason again until the prompt is
             # back.
             await asyncio.to_thread(
-                _gen_requeue, jid, f"no enhancement prompt configured for {job['model']!r} (Gen settings)"
+                _gen_requeue,
+                jid,
+                f"no enhancement prompt configured for {job['model']!r} "
+                f"(variant {job.get('enhance_variant') or gen_jobs.DEFAULT_VARIANT}, {mode} — Gen settings)",
             )
             return
         w = await asyncio.to_thread(_gen_world)
@@ -3045,7 +3051,7 @@ async def _gen_tick() -> None:
     # over-admitted within one tick. Two phases per job: the enhancement
     # first (off-slot, the global enhance cap — no slot claimed or started),
     # then the gen phase (the slot's gen-phase cap).
-    prompts = (await asyncio.to_thread(gen_jobs.load_settings))["enhance"].get("prompts") or {}
+    settings = await asyncio.to_thread(gen_jobs.load_settings)
     for jid in w["store"]["order"]:
         jobs = (await asyncio.to_thread(gen_jobs.load_jobs))["jobs"]
         job = jobs.get(jid)
@@ -3058,16 +3064,20 @@ async def _gen_tick() -> None:
         # for the settings.
         if job["enhance"] and not job.get("enhanced_prompt"):
             et = w["enhance_target"]
+            jmode = gen_jobs.job_mode(job)
             reason = None
             if not et["ok"]:
                 reason = (
                     f"the enhance target is unavailable: {et['reason'] or 'unknown'} "
                     f"(fix the enhance target in Gen settings, or queue the job without enhance)"
                 )
-            elif not prompts.get(job["model"]):
+            elif not gen_jobs.enhance_instruction(
+                settings, job["model"], job.get("enhance_variant"), jmode
+            ):
                 reason = (
                     f"no enhancement prompt configured for {job['model']!r} "
-                    f"(Gen settings — set it, or queue the job without enhance)"
+                    f"(variant {job.get('enhance_variant') or gen_jobs.DEFAULT_VARIANT}, {jmode} "
+                    f"— set it in Gen settings, or queue the job without enhance)"
                 )
             else:
                 ok, _why = gen_jobs.enhance_admission(jobs)
@@ -3237,6 +3247,10 @@ class GenJobBody(BaseModel):
     model: str  # a purpose key ("image"/"video"/"edit") or an exact model name
     prompt: str
     enhance: Optional[bool] = None  # None → the settings' global toggle
+    # The named prompt set the enhance phase rewrites with (None = the
+    # settings' "default" set). Validated against the model's prompts for
+    # THIS job's mode at the door.
+    enhance_variant: Optional[str] = None
     params: dict[str, Any] = {}  # image: size, seed · video: seconds, size, seed (a size-less edit defaults to the first picture's size — THE EDIT PATH)
     # An EDIT's source pictures: `data:` URLs as the images API takes them.
     # Non-empty ⇒ this job is an edit (so is the "edit" purpose key, which then
@@ -3444,10 +3458,18 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
         model, kind, purpose = gen_jobs.resolve_model(body.model, settings, slots)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    variant = (body.enhance_variant or "").strip() or None
+    if variant and not gen_jobs.VARIANT_RE.match(variant):
+        raise HTTPException(400, f"enhance_variant: bad name {variant!r} (letters, digits, hyphens; ≤32)")
+    # the job's prompt mode: pictures make it an edit, the rest run their kind
+    mode = "edit" if body.images else kind
     enhance = body.enhance if body.enhance is not None else settings["enhance"]["enabled"]
-    if enhance and not (settings["enhance"].get("prompts") or {}).get(model, ""):
+    if enhance and not gen_jobs.enhance_instruction(settings, model, variant, mode):
         if body.enhance is True:
-            raise HTTPException(400, f"enhancement on but no prompt configured for {model!r} (Gen settings)")
+            raise HTTPException(
+                400,
+                f"no enhancement prompt configured for {model!r} (variant {variant or gen_jobs.DEFAULT_VARIANT}, {mode}) — Gen settings",
+            )
         enhance = False  # the settings' default is on, no prompt: skip (the plan's rule)
     et = w["enhance_target"]
     if enhance and not et["ok"]:
@@ -3616,7 +3638,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
                 f"a smaller frame or one fewer picture fits{fix}",
             )
     with gen_jobs.gen_lock():
-        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who)
+        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant)
         if images or mask:
             try:
                 edit = _gen_write_inputs(job["id"], images, mask)
