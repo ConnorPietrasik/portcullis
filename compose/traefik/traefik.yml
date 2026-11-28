@@ -10,6 +10,12 @@ providers:
   file:
     directory: /etc/traefik/dynamic
 
+global:
+  # Alias-spelling request headers (X_Panel_Token for X-Panel-Token,
+  # Remote.User for Remote-User). delete, not reject: dropped even when
+  # legitimate, not 400ed. doc.traefik.io/traefik/security/header-aliases/
+  aliasHeadersStrategy: delete
+
 entryPoints:
   web:
     address: ":80"
