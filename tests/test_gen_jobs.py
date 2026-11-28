@@ -1,0 +1,811 @@
+"""gen_jobs' pure logic: header parsing, row costs, routing, admission, fit,
+slot status, queue waits, config parsing, state-file coercion, job-store
+trim, model resolution, settings validation.
+
+Table-driven; no server, no real state files — the load_* readers are
+pointed at tmp files, and the entry points that reach the capability cache
+(resolve_model, validate_settings) run with load_caps pinned. A regression
+in any case is a mis-routed, mis-priced or mis-gated job.
+"""
+
+import json
+import math
+import os
+import struct
+
+import pytest
+
+import gen_jobs as g
+
+# ── header builders (exactly the bytes image_size reads) ──────────────────
+
+
+def png(w: int, h: int) -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h)
+
+
+def webp(chunk: bytes, payload: bytes) -> bytes:
+    return b"RIFF\x00\x00\x00\x00WEBP" + chunk + b"\x00" * 4 + payload
+
+
+def jpeg(*segments: bytes) -> bytes:
+    return b"\xff\xd8" + b"".join(segments)
+
+
+def sof0(h: int, w: int) -> bytes:
+    return b"\xff\xc0" + struct.pack(">H", 17) + b"\x08" + struct.pack(">HH", h, w)
+
+
+APP0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9
+
+
+@pytest.mark.parametrize(
+    ("data", "want"),
+    [
+        (png(1920, 1080), (1920, 1080)),
+        (png(0, 1080), None),
+        (png(1080, 0), None),
+        (webp(b"VP8 ", b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 1920, 1080)), (1920, 1080)),
+        (webp(b"VP8 ", b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 0, 1080)), None),
+        (webp(b"VP8L", b"\x2f" + struct.pack("<I", (100 - 1) | ((50 - 1) << 14)) + b"\x00" * 9), (100, 50)),
+        (webp(b"VP8X", b"\x00" + struct.pack("<I", 2500 - 1)[:3] + struct.pack("<I", 1800 - 1)[:3] + b"\x00" * 7), (2500, 1800)),
+        (webp(b"ALPH", b"\x00" * 12), None),
+        (b"RIFF\x00\x00\x00\x00WEBPVP8 ", None),  # shorter than a chunk's dimension bytes
+        (jpeg(sof0(720, 960)), (960, 720)),
+        (jpeg(APP0, sof0(1080, 1920)), (1920, 1080)),  # the marker walk passes APP0
+        (jpeg(b"\xff\xc2" + struct.pack(">H", 17) + b"\x08" + struct.pack(">HH", 300, 600)), (600, 300)),  # SOF2
+        (jpeg(APP0, b"\xff\xd0", sof0(720, 960)), (960, 720)),  # an RST carries no length field
+        (b"\xff\xd8\xff\xc0" + struct.pack(">H", 100) + b"\x08", None),  # SOF0 cut off
+        (b"\xff\xd8\xff\xd9", None),  # EOI
+        (b"\xff\xd8\xff\xed" + struct.pack(">H", 1) + b"\x00\x00", None),  # a segment length under 2
+        (b"\x89PNG\r\n\x1a\n", None),  # truncated PNG
+        (b"", None),
+        (b"not an image", None),
+    ],
+)
+def test_image_size(data, want):
+    assert g.image_size(data) == want
+
+
+@pytest.mark.parametrize(
+    ("data", "want"),
+    [
+        (png(1, 1), (".png", "image/png")),
+        (jpeg(sof0(1, 1)), (".jpg", "image/jpeg")),
+        (webp(b"VP8X", b"\x00" * 7), (".webp", "image/webp")),
+        (b"\x1a\x45\xdf\xa3" + b"\x00" * 8, (".webm", "video/webm")),
+        (b"\x00\x00\x00\x18ftypisom" + b"\x00" * 8, (".mp4", "video/mp4")),
+        (b"????", (".png", "image/png")),  # the fallback is krea-2's PNG
+    ],
+)
+def test_sniff(data, want):
+    assert g.sniff(data) == want
+
+
+# ── row costs ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("size", "want"),
+    [
+        ("1024x1024", 4096),
+        ("2048x1152", 128 * 72),
+        ("1000x999", 62 * 62),  # floored per side, never rounded up
+        (" 512 * 512 ", 1024),
+        ("1024X1024", 4096),
+        ("0x1024", None),
+        ("1024x0", None),
+        ("1024", None),
+        ("1024x", None),
+        ("nope", None),
+        (1024, None),  # not a str
+        (None, None),
+    ],
+)
+def test_size_rows(size, want):
+    assert g.size_rows(size) == want
+
+
+def test_pass_rows():
+    assert g.pass_rows("video", {"size": "1024x1024"}) is None  # a video's bound is its own
+    assert g.pass_rows("image", {}) is None  # no size — radiance answers
+    assert g.pass_rows("image", {"size": "1024x1024"}) == 4096 + g.PROMPT_ROWS
+    assert g.pass_rows("image", {"size": "1024x1024"}, refs=2) == 4096 + 2 * g.EDIT_REF_ROWS + g.PROMPT_ROWS
+    assert g.pass_rows("image", {"size": "1024x1024"}, refs=-1) == 4096 + g.PROMPT_ROWS
+
+
+def test_job_rows():
+    job = {"kind": "image", "params": {"size": "1024x1024"}, "edit": {"images": ["a", "b"]}}
+    assert g.job_rows(job) == 4096 + 2 * g.EDIT_REF_ROWS + g.PROMPT_ROWS
+    assert g.job_rows({"kind": "video", "params": {"size": "1024x1024"}}) is None
+
+
+def test_slot_covers():
+    slot = {"mlens": {"M": 8000}}
+    assert g.slot_pass(slot, "M") == 8000
+    assert g.slot_pass(slot, "X") == 0
+    assert g.slot_covers(slot, "M", 8000)
+    assert not g.slot_covers(slot, "M", 8001)
+    assert g.slot_covers(slot, "M", None)  # unknown cost — radiance answers
+    assert g.slot_covers({"mlens": {"M": 0}}, "M", 10**9)  # unbounded
+
+
+# ── routing ────────────────────────────────────────────────────────────────
+
+
+def slot(name, bound, running=True, ip="10.0.0.1", models=None):
+    return {
+        "name": name,
+        "models": models or {"M": "image"},
+        "mlens": {"M": bound},
+        "running": running,
+        "ip": ip,
+    }
+
+
+def job(size="1024x1024", model="M"):
+    return {"id": "job-1", "kind": "image", "model": model, "params": {"size": size}}
+
+
+def names(cands):
+    return [n for n, _ in cands]
+
+
+def test_job_candidates_running_beats_down():
+    slots = {"tp1": slot("tp1", 8000), "tp2": slot("tp2", 20000, running=False)}
+    got = g.job_candidates({}, slots, job())
+    assert names(got) == ["tp1", "tp2"]  # a cold start is dearer than the card-minutes
+    assert (got[0][1], got[1][1]) == ("", "down")
+
+
+def test_job_candidates_cheapest_fit_wins():
+    slots = {"big": slot("big", 20000), "tight": slot("tight", 8000)}
+    assert names(g.job_candidates({}, slots, job())) == ["tight", "big"]
+    # a frame tight can never take routes to big only
+    assert names(g.job_candidates({}, slots, job("2048x2048"))) == ["big"]
+
+
+def test_job_candidates_unbounded_is_dearest():
+    slots = {"bounded": slot("bounded", 8000), "open": slot("open", 0)}
+    assert names(g.job_candidates({}, slots, job())) == ["bounded", "open"]
+
+
+def test_job_candidates_least_loaded_then_name():
+    jobs = {"j1": {"id": "j1", "slot": "a", "state": "running", "model": "M"}}
+    slots = {"a": slot("a", 8000), "b": slot("b", 8000)}
+    assert names(g.job_candidates(jobs, slots, job())) == ["b", "a"]
+
+
+def test_job_candidates_not_hosted():
+    assert g.job_candidates({}, {"a": slot("a", 8000, models={"N": "image"})}, job()) == []
+
+
+# ── admission ──────────────────────────────────────────────────────────────
+
+
+def J(i, state, slot="s", model="A"):
+    return {f"j{i}": {"id": f"j{i}", "slot": slot, "state": state, "model": model}}
+
+
+def test_admission_gen_phase_cap():
+    cap = f"slot s is at its cap ({g.GEN_CAP})"
+    assert g.admission({**J(1, "running"), **J(2, "running")}, "s") == (False, cap)
+    assert g.admission({**J(1, "starting"), **J(2, "starting")}, "s") == (True, "")  # STARTING holds no gen seat
+    assert g.admission({**J(1, "loading"), **J(2, "starting")}, "s") == (True, "")
+    assert g.admission({**J(1, "completed"), **J(2, "queued")}, "s") == (True, "")
+    # one model at a time — the self job names its model
+    assert g.admission({**J(0, "queued", model="A"), **J(1, "running", model="B")}, "s", "j0")[0] is False
+    assert g.admission({**J(0, "queued"), **J(1, "running")}, "s", "j0")[0] is True
+    # no self job: nothing to compare models against, the cap alone counts
+    assert g.admission(J(1, "running", model="B"), "s") == (True, "")
+
+
+def test_claim_admission():
+    cap = f"slot s is at its cap ({g.GEN_CAP})"
+    assert g.claim_admission({**J(1, "starting"), **J(2, "starting")}, "s") == (False, cap)
+    assert g.claim_admission({**J(1, "starting"), **J(2, "running")}, "s")[0] is False
+    assert g.claim_admission({**J(1, "enhancing"), **J(2, "running")}, "s")[0] is False
+    assert g.claim_admission(J(1, "running"), "s") == (True, "")
+
+
+def test_enhance_admission():
+    jobs = {f"j{i}": {"id": f"j{i}", "slot": f"s{i % 3}", "state": "enhancing", "model": "A"} for i in range(g.GEN_ENHANCE_CAP)}
+    assert g.enhance_admission(jobs) == (False, f"the enhance target is at its cap ({g.GEN_ENHANCE_CAP})")
+    assert g.enhance_admission(dict(list(jobs.items())[:-1])) == (True, "")  # global, not per slot
+
+
+# ── fit ────────────────────────────────────────────────────────────────────
+
+
+def test_fit_size_largest_grid_frame():
+    for bound, refs, max_px, want in [
+        (10000, 0, 0, (1568, 1568)),
+        (10000, 1, 0, (1120, 1120)),
+        (10000, 0, 2_000_000, (1408, 1408)),  # the model's own max image clamps
+    ]:
+        assert g.fit_size((1024, 1024), bound, refs, max_px) == want
+        # cross-check "LARGEST": the biggest grid square inside the budget
+        cap = (bound - refs * g.EDIT_REF_ROWS - g.PROMPT_ROWS) * g.LATENT_ROW_PX ** 2
+        if max_px:  # 0 = not declared, no clamp (the code's own rule)
+            cap = min(cap, max_px)
+        s = 32 * math.isqrt(cap // (32 * 32))
+        assert want == (s, s)
+
+
+def test_fit_size_refuses():
+    assert g.fit_size(None, 10000, 0) is None
+    assert g.fit_size((1024, 1024), 0, 0) is None  # unbounded seat — radiance answers
+    assert g.fit_size((1024, 1024), g.PROMPT_ROWS, 0) is None  # no frame left in the budget
+    assert g.fit_size((9999, 1), 100000, 0) is None  # no gate-legal frame at that aspect
+
+
+def test_fit_size_non_square_maximal():
+    ww, hh = g.fit_size((1920, 1080), 10000, 0)
+    assert ww % 32 == 0 and hh % 32 == 0
+    cap = (10000 - g.PROMPT_ROWS) * g.LATENT_ROW_PX ** 2
+    assert ww * hh <= cap
+    # one grid step up must be illegal — that is what "largest" means
+    up = (hh + 32) * 1920 // 1080 // 32 * 32
+    assert up > g.SIZE_SIDE_MAX or up * (hh + 32) > cap
+
+
+SLOTS8000 = {"s1": {"name": "s1", "models": {"M": "image"}, "mlens": {"M": 8000}}}
+SLOTS_OPEN = {"s1": {"name": "s1", "models": {"M": "image"}, "mlens": {"M": 0}}}
+
+
+def test_edit_default_size():
+    assert g.edit_default_size(None, 0, "M", SLOTS8000) == (None, "source")
+    assert g.edit_default_size((50000, 100), 0, "M", SLOTS8000) == (None, "source")  # SIZE_RE (a typed size) refuses the five-digit side
+    assert g.edit_default_size((1024, 1024), 0, "M", SLOTS8000) == ("1024x1024", "source")
+    # over the model's own max image: the fit, marked as such
+    assert g.edit_default_size((1024, 1024), 0, "M", SLOTS8000, max_px=1024 * 1024 - 1) == ("992x992", "fit")
+    # over the seat's bound: the fit, marked as such
+    assert g.edit_default_size((2048, 2048), 0, "M", SLOTS8000) == ("1408x1408", "fit")
+    # no seat bounds the model: radiance answers
+    assert g.edit_default_size((2048, 2048), 0, "M", SLOTS_OPEN) == ("2048x2048", "source")
+
+
+# ── artifact naming + GC ───────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("name", "want"),
+    [
+        ("job-7.png", "job-7"),
+        ("job-7-thumb.png", "job-7"),
+        ("job-7-mask.webp", "job-7"),
+        ("job-7-in2.png", "job-7"),
+        ("job-12-in12.jpg", "job-12"),
+    ],
+)
+def test_artifact_job_id(name, want):
+    assert g._artifact_job_id(name) == want
+
+
+def test_edit_input_names():
+    assert g.edit_input_names("job-3", 2, True) == (["job-3-in0", "job-3-in1"], "job-3-mask")
+    assert g.edit_input_names("job-3", 0, False) == ([], None)
+
+
+def test_gc_old_artifacts(tmp_path):
+    now = 1_000_000.0
+    old = now - 2 * 86400
+    for name, mt in {
+        "job-1.png": old,  # old, not kept — gone
+        "job-2.png": old,  # old, kept — stands
+        "job-3-thumb.png": old,  # old, kept via its record — stands
+        "job-4.png": now - 100,  # fresh — stands
+        "notes.txt": old,  # not ours — untouched
+    }.items():
+        p = tmp_path / name
+        p.write_text("x")
+        os.utime(p, (mt, mt))
+    (tmp_path / "job-5").mkdir()  # a directory is never touched
+    removed = g.gc_old_artifacts(tmp_path, 1, keep_ids=frozenset({"job-2", "job-3"}), now=now)
+    assert removed == ["job-1.png"]
+    assert (tmp_path / "job-2.png").exists()
+    assert (tmp_path / "job-3-thumb.png").exists()
+    assert (tmp_path / "notes.txt").exists()
+    assert (tmp_path / "job-5").is_dir()
+
+
+def test_gc_old_artifacts_unreadable_dir(tmp_path):
+    assert g.gc_old_artifacts(tmp_path / "nope", 1) == []  # a missing dir is a no-op
+
+
+# ── state files: coercion + the job store's trim ─────────────────────────────
+
+
+def test_load_settings_coerces(tmp_path, monkeypatch):
+    p = tmp_path / "gen-settings.json"
+    monkeypatch.setattr(g, "SETTINGS_PATH", p)
+    assert g.load_settings() == g._empty_settings()  # missing
+    p.write_text("{corrupt")
+    assert g.load_settings() == g._empty_settings()  # corrupt
+    p.write_text(json.dumps({"purposes": {"image": "M"}, "gc_days": 1000}))
+    s = g.load_settings()
+    assert s["purposes"] == {"image": "M"}
+    assert s["gc_days"] == 365  # clamped to the range
+    p.write_text(json.dumps({"gc_days": 0}))
+    assert g.load_settings()["gc_days"] == 1
+    p.write_text(json.dumps({
+        "purposes": {"image": "M", "bogus": 1, "video": ""},
+        "enhance": {
+            "enabled": "yes",
+            "prompts": {"M": {"bad!": {"image": "x"}, "default": {"image": "  ", "bogus": "x", "edit": "keep"}}},
+            "instance": "",
+            "model": 7,
+        },
+        "gc_days": True,
+    }))
+    s = g.load_settings()
+    assert s["purposes"] == {"image": "M"}  # a non-str or blank value is dropped
+    assert s["enhance"]["enabled"] is True  # a non-bool is dropped
+    # load_settings keeps a blank prompt (the PUT path's validation is the door)
+    assert s["enhance"]["prompts"] == {"M": {"default": {"image": "  ", "edit": "keep"}}}
+    assert (s["enhance"]["instance"], s["enhance"]["model"]) == ("gpu-writer", "Writer")
+    assert s["gc_days"] == 14  # a bool is not a day count
+
+
+def test_load_jobs_coerces(tmp_path, monkeypatch):
+    p = tmp_path / "gen-jobs.json"
+    monkeypatch.setattr(g, "JOBS_PATH", p)
+    empty = {"seq": 0, "jobs": {}, "order": []}
+    assert g.load_jobs() == empty  # missing
+    p.write_text("nope")
+    assert g.load_jobs() == empty  # corrupt
+    p.write_text(json.dumps({
+        "seq": -3,
+        "jobs": {"job-000001": {"id": "job-000001", "state": "running"}, "bad": {"id": "bad"}},
+        "order": ["gone", "job-000001"],
+    }))
+    s = g.load_jobs()
+    assert s["seq"] == 0  # a negative seq is clamped
+    assert list(s["jobs"]) == ["job-000001"]  # a record without a state is dropped
+    assert s["order"] == ["job-000001"]  # an id without a record is filtered
+    p.write_text(json.dumps({
+        "seq": 5,
+        "jobs": {"a": {"id": "a", "state": "queued"}, "b": {"id": "b", "state": "queued"}},
+        "order": ["a"],
+    }))
+    assert g.load_jobs()["order"] == ["a", "b"]  # a record missing from order is appended
+
+
+def test_load_caps_coerces(tmp_path, monkeypatch):
+    p = tmp_path / "gen-capabilities.json"
+    monkeypatch.setattr(g, "CAPS_PATH", p)
+    assert g.load_caps() == {"models": {}}  # missing
+    p.write_text("x")
+    assert g.load_caps() == {"models": {}}  # corrupt
+    p.write_text(json.dumps({"models": {
+        "M": {"edits": "yes", "path": "/p", "at": 1},
+        "N": {"edits": False, "path": 7, "at": "old"},
+        "O": "not a row",
+    }}))
+    assert g.load_caps() == {"models": {"N": {"edits": False, "path": "", "at": 0.0}}}
+
+
+def test_create_job_trim(monkeypatch):
+    n = g.MAX_JOBS_KEPT
+    store = {"seq": n, "jobs": {}, "order": []}
+    for i in range(1, n + 1):
+        jid = f"job-{i:06d}"
+        store["jobs"][jid] = {"id": jid, "state": "completed"}
+        store["order"].append(jid)
+    saved = {}
+    monkeypatch.setattr(g, "load_jobs", lambda: store)
+    monkeypatch.setattr(g, "save_jobs", lambda s: saved.update(s))
+    job = g.create_job("M", "image", "p", False, {}, None)
+    assert job["id"] == f"job-{n + 1:06d}"
+    assert "job-000001" not in saved["jobs"]  # the oldest terminal drops
+    assert (len(saved["jobs"]), len(saved["order"])) == (n, n)
+
+
+def test_create_job_trim_keeps_in_flight(monkeypatch):
+    n = g.MAX_JOBS_KEPT
+    store = {"seq": n, "jobs": {}, "order": []}
+    for i in range(1, n + 1):
+        jid = f"job-{i:06d}"
+        store["jobs"][jid] = {"id": jid, "state": "running"}
+        store["order"].append(jid)
+    saved = {}
+    monkeypatch.setattr(g, "load_jobs", lambda: store)
+    monkeypatch.setattr(g, "save_jobs", lambda s: saved.update(s))
+    g.create_job("M", "image", "p", False, {}, None)
+    assert "job-000001" in saved["jobs"]  # in-flight never drops
+    assert (len(saved["jobs"]), len(saved["order"])) == (n + 1, n + 1)  # grows until it finishes
+
+
+# ── config parsing ──────────────────────────────────────────────────────────
+
+# shaped like the shipped configs (compose/gpu-configs/gpu-gentp1a.yaml)
+CFG = """\
+server:
+  host: 0.0.0.0
+  port: 8000
+models:
+  # One model per card at a time (a parking pair; gen_jobs.admission).
+  Krea2:
+    model: /models/image/krea-2-raw-iq8r.rad
+    tp: 1
+    image-gen-max-pixels: 4194304
+    park: {ram: never}
+  NoctQ-V4:
+    model: /models/image/noctq-v4-uncensored-iq8r.rad
+    tp: 1
+    max-model-len: 9500 # the inline comment ends the value, not the line
+    image-gen-max-pixels: 4300800
+  Writer:
+    model: /models/llm/writer.rad
+    max-model-len: 32000
+  Ghost:
+    aliases: [default]
+  Weird:
+    model: /models/audio/other.rad
+"""
+
+
+def test_parse_slot_config():
+    m = g.parse_slot_config(CFG)
+    assert set(m) == {"Krea2", "NoctQ-V4", "Writer", "Weird"}  # no path → dropped
+    assert m["Krea2"] == {
+        "path": "/models/image/krea-2-raw-iq8r.rad",
+        "kind": "image",  # from the /models layout, not a config key
+        "tp": 1,
+        "mlen": None,
+        "max_px": 4194304,
+    }
+    assert (m["NoctQ-V4"]["mlen"], m["NoctQ-V4"]["max_px"]) == (9500, 4300800)
+    assert (m["Writer"]["kind"], m["Writer"]["mlen"]) == ("llm", 32000)
+    assert m["Weird"]["kind"] is None  # not a known class — kept, unusable by kind
+
+
+def test_parse_slot_config_section_boundaries():
+    # a top-level key after models: ends the section; before it, nothing parses
+    text = "models:\n  A:\n    model: /models/image/a.rad\nserver:\n  port: 8000\nextra:\n  B:\n    model: /models/image/b.rad\n"
+    m = g.parse_slot_config(text)
+    assert set(m) == {"A"}
+    assert g.parse_slot_config("server:\n  port: 8000\n") == {}
+
+
+# ── discovered capabilities ─────────────────────────────────────────────────
+
+
+def test_caps_of():
+    assert g.caps_of({"models": {}}, "M", "/p") is None  # never probed
+    caps = {"models": {"M": {"edits": False, "path": "/x", "at": 1.0}}}
+    assert g.caps_of(caps, "M", "/x") is False
+    assert g.caps_of(caps, "M", "/y") is None  # the answer belongs to another file
+    assert g.caps_of({"models": {"M": {"edits": True, "path": "", "at": 1.0}}}, "M", "/any") is True  # no path: no identity check
+
+
+KM_SLOTS = {
+    "s1": {
+        "name": "s1",
+        "models": {"M": "image", "L": "llm"},
+        "paths": {"M": "/models/image/a", "L": "/models/llm/l"},
+        "mlens": {"M": 8000, "L": 100000},
+        "max_px": {"M": 2_000_000, "L": 0},
+    },
+    "s2": {
+        "name": "s2",
+        "models": {"M": "image", "V": "video"},
+        "paths": {"M": "/models/image/b", "V": "/models/video/v"},
+        "mlens": {"M": 20000, "V": 0},
+        "max_px": {"M": 0, "V": 0},  # not declared on s2
+    },
+}
+
+
+def test_known_models():
+    caps = {"models": {"M": {"edits": True, "path": "/models/image/a", "at": 1.0}}}
+    km = g.known_models(KM_SLOTS, caps)
+    assert set(km) == {"M", "V"}  # llm entries are not gen models
+    assert km["V"] == {"kind": "video", "slots": ["s2"], "edits": None, "mlen": 0, "mlen_min": 0, "max_px": 0}
+    e = km["M"]
+    assert (e["kind"], e["slots"]) == ("image", ["s1", "s2"])  # sorted
+    assert (e["mlen"], e["mlen_min"]) == (20000, 8000)  # longest bound / tightest
+    assert e["max_px"] == 0  # only the MIN of the entries that ALL declare it
+    assert e["edits"] is True  # s1's row matches its path; s2's is a different file
+
+
+def test_known_models_edits():
+    row = {"edits": False, "path": "/models/image/a", "at": 1.0}
+    # the row answers only for the slot whose file it belongs to; s2's M is a different file
+    assert g.known_models(KM_SLOTS, {"models": {"M": dict(row)}})["M"]["edits"] is False
+    assert g.known_models(KM_SLOTS, {"models": {}})["M"]["edits"] is None  # never probed
+    assert g.known_models(KM_SLOTS, {"models": {"M": dict(row, edits=True)}})["M"]["edits"] is True
+    # an unpathed row has no identity check — it answers for every slot of the model
+    vrow = {"edits": True, "path": "", "at": 1.0}
+    assert g.known_models(KM_SLOTS, {"models": {"V": vrow}})["V"]["edits"] is True
+
+
+def test_known_models_unbounded_min():
+    # a 0 bound is "no bound", not the tightest bound
+    slots = {
+        "s1": dict(KM_SLOTS["s1"], mlens={"M": 0, "L": 0}),
+        "s2": KM_SLOTS["s2"],
+    }
+    e = g.known_models(slots, {"models": {}})["M"]
+    assert (e["mlen"], e["mlen_min"]) == (20000, 20000)  # s2's bound is the only bounded pass
+
+
+def test_known_models_all_unbounded():
+    slots = {
+        "s1": dict(KM_SLOTS["s1"], mlens={"M": 0, "L": 0}),
+        "s2": dict(KM_SLOTS["s2"], mlens={"M": 0, "V": 0}),
+    }
+    e = g.known_models(slots, {"models": {}})
+    assert (e["M"]["mlen"], e["M"]["mlen_min"]) == (0, 0)  # no seat bounds the model
+
+
+# ── model resolution + settings validation ──────────────────────────────────
+
+V_SLOTS = {"s1": slot("s1", 8000, models={"M": "image", "V": "video"})}
+INSTANCES = {"gpu-s": {"llms": ["Writer"]}}
+
+
+def test_resolve_model(monkeypatch):
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
+    settings = {"purposes": {"image": "M", "video": "V"}}
+    assert g.resolve_model("image", settings, V_SLOTS) == ("M", "image", "image")
+    assert g.resolve_model(" M ", settings, V_SLOTS) == ("M", "image", None)  # stripped, exact name
+    assert g.resolve_model("V", settings, V_SLOTS) == ("V", "video", None)
+    with pytest.raises(ValueError, match="is not configured"):
+        g.resolve_model("edit", settings, V_SLOTS)
+    with pytest.raises(ValueError, match="points at unknown model"):
+        g.resolve_model("video", {"purposes": {"video": "X"}}, V_SLOTS)
+    with pytest.raises(ValueError, match=r"unknown model 'Nope' \(known: M, V\)"):
+        g.resolve_model("Nope", settings, V_SLOTS)
+    with pytest.raises(ValueError, match="model is required"):
+        g.resolve_model("", settings, V_SLOTS)
+
+
+BASE_SETTINGS = {
+    "purposes": {"image": "M", "video": "V"},
+    "enhance": {
+        "enabled": False,
+        "prompts": {"M": {"default": {"image": "rewrite it"}}},
+        "instance": "gpu-s",
+        "model": "Writer",
+    },
+    "gc_days": 14,
+}
+
+
+def validate(s, monkeypatch):
+    # the M row answers edits=False for every slot (no path = no identity check)
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {"M": {"edits": False, "path": "", "at": 1.0}}})
+    return g.validate_settings(s, V_SLOTS, INSTANCES)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "want"),
+    [
+        (lambda s: s["purposes"].update({"bogus": "M"}), "unknown purpose 'bogus'"),
+        (lambda s: s["purposes"].update({"image": "V"}), "not an image model"),
+        (lambda s: s["purposes"].update({"image": "image"}), "reserved purpose key"),
+        (lambda s: s["purposes"].update({"image": "Q"}), "unknown model 'Q'"),
+        (lambda s: s["purposes"].update({"edit": "V"}), "not an image model"),
+        (lambda s: s["purposes"].update({"edit": "M"}), "refuses /v1/images/edits"),
+        (lambda s: s["enhance"].__setitem__("prompts", "nope"), "must be an object"),
+        (lambda s: s["enhance"]["prompts"].update({"Q": {"default": {"image": "x"}}}), "unknown gen model 'Q'"),
+        (lambda s: s["enhance"]["prompts"]["M"].update({"bad!": {"image": "x"}}), "bad variant name"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"bogus": "x"}), "is not one of"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": "   "}), "non-blank string"),
+        (lambda s: s["enhance"].__setitem__("instance", "gpu-x"), "is not a deployed gpu-* instance"),
+        (lambda s: s["enhance"].__setitem__("model", "Nope"), "hosts no llm model 'Nope'"),
+        (lambda s: s.__setitem__("gc_days", 0), "gc_days must be an integer 1-365"),
+        (lambda s: s.__setitem__("gc_days", True), "gc_days must be an integer 1-365"),  # bool is not a day count
+    ],
+)
+def test_validate_settings_refuses(monkeypatch, mutate, want):
+    s = {"purposes": dict(BASE_SETTINGS["purposes"]),
+         "enhance": {**BASE_SETTINGS["enhance"], "prompts": {k: {vn: dict(m)} for k, v in BASE_SETTINGS["enhance"]["prompts"].items() for vn, m in v.items()}},
+         "gc_days": BASE_SETTINGS["gc_days"]}
+    mutate(s)
+    clean, errors = validate(s, monkeypatch)
+    assert any(want in e for e in errors), errors
+
+
+def test_validate_settings_accepts(monkeypatch):
+    clean, errors = validate({k: v for k, v in BASE_SETTINGS.items()}, monkeypatch)
+    assert errors == []
+    assert clean == BASE_SETTINGS
+
+
+def test_validate_settings_edit_unprobed_allowed(monkeypatch):
+    # edits None (never probed) is addressable — radiance answers at submit
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
+    s = {"purposes": {"edit": "M"}, "enhance": dict(BASE_SETTINGS["enhance"]), "gc_days": 14}
+    _, errors = g.validate_settings(s, V_SLOTS, INSTANCES)
+    assert errors == []
+
+
+def test_validate_settings_shape_refusals(monkeypatch):
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
+    for bad in ("nope", [], 7):
+        clean, errors = g.validate_settings(bad, V_SLOTS, INSTANCES)
+        assert errors == ["settings must be a JSON object"]
+        assert clean == g._empty_settings()
+    s = {"purposes": "nope", "enhance": "nope", "gc_days": 14}
+    _, errors = g.validate_settings(s, V_SLOTS, INSTANCES)
+    assert any("purposes must be an object" in e for e in errors)
+    assert any("enhance must be an object" in e for e in errors)
+
+
+# ── prompt + visibility basics ──────────────────────────────────────────────
+
+PROMPTS_SETTINGS = {"enhance": {"prompts": {"M": {"default": {"image": "A", "edit": "E"}, "x2": {"image": "B"}}}}}
+
+
+@pytest.mark.parametrize(
+    ("variant", "mode", "want"),
+    [
+        (None, "image", "A"),  # None = the default variant
+        (None, "edit", "E"),
+        ("x2", "image", "B"),
+        ("nope", "image", ""),  # a miss is the caller's mark, never a swap
+        (None, "video", ""),
+        (None, "  ", ""),  # unreachable in practice — blank is still "" here
+    ],
+)
+def test_enhance_instruction(variant, mode, want):
+    assert g.enhance_instruction(PROMPTS_SETTINGS, "M", variant, mode) == want
+    assert g.enhance_instruction(PROMPTS_SETTINGS, "N", variant, mode) == ""  # unknown model
+
+
+def test_enhance_instruction_strips():
+    s = {"enhance": {"prompts": {"M": {"default": {"image": "  hi  "}}}}}
+    assert g.enhance_instruction(s, "M", None, "image") == "hi"
+
+
+@pytest.mark.parametrize(
+    ("job", "want"),
+    [
+        ({"kind": "image", "edit": {"images": ["a"]}}, "edit"),
+        ({"kind": "image"}, "image"),
+        ({"kind": "video"}, "video"),
+        ({}, "image"),
+    ],
+)
+def test_job_mode(job, want):
+    assert g.job_mode(job) == want
+
+
+@pytest.mark.parametrize(
+    ("job", "who", "want"),
+    [
+        ({"user": "machine"}, "machine", True),
+        ({"user": "alice"}, "machine", False),
+        ({}, "machine", False),
+        ({"user": "alice"}, None, True),  # the admin door sees everything
+        ({"user": "machine"}, None, True),
+    ],
+)
+def test_job_visible(job, who, want):
+    assert g.job_visible(job, who) is want
+
+
+# ── queue waits ─────────────────────────────────────────────────────────────
+
+Q_SLOTS = {"tp1": slot("tp1", 8000), "tp2": slot("tp2", 20000)}
+
+
+def test_queue_wait_reason():
+    assert g.queue_wait_reason(job(), Q_SLOTS) is None  # no status: the normal queue
+    assert g.queue_wait_reason(job(), Q_SLOTS, {"tp1": {"state": "down"}}) is None  # one slot not blocked
+    assert g.queue_wait_reason(job(), Q_SLOTS, {"tp1": {"state": "blocked", "blockers": ["b"]}}) is None
+    # every hosting slot blocked: the first blocker, name order
+    st = {"tp1": {"state": "blocked", "blockers": ["b1"]}, "tp2": {"state": "blocked", "blockers": ["b2"]}}
+    assert g.queue_wait_reason(job(), Q_SLOTS, st) == "waiting for the lane: b1"
+    # a slot whose pass never covers the job is not "blocked on its lane"
+    big = job("2048x2048")  # 16640 rows: only tp2 takes it
+    st = {"tp1": {"state": "blocked", "blockers": ["y"]}, "tp2": {"state": "blocked", "blockers": ["x"]}}
+    assert g.queue_wait_reason(big, Q_SLOTS, st) == "waiting for the lane: x"
+
+
+def test_queue_wait_reason_config_drift():
+    assert g.queue_wait_reason(job("1024x1024", model="N"), Q_SLOTS) == (
+        "no gen slot hosts 'N' (a config changed since the job was queued)"
+    )
+    tight = {"tp1": slot("tp1", 8000), "tp2": slot("tp2", 8000)}
+    assert g.queue_wait_reason(job("2048x2048"), tight) == (
+        "no slot hosting 'M' takes a 16640-row pass (the longest bound is 8000) "
+        "— a smaller frame or one fewer reference picture fits (the configs changed since this was queued)"
+    )
+
+
+# ── slot status (the lane) ──────────────────────────────────────────────────
+
+
+def lane(name, cards=1, assigned=None, running=False):
+    return {"name": name, "cards": cards, "assigned": assigned, "running": running}
+
+
+def test_slot_status_running():
+    slots = {"s1": lane("s1", 1, [0], running=True)}
+    out = g.slot_status(slots, {}, {0: "s1"}, 4)
+    assert out["s1"] == {"state": "running", "stops": [], "blockers": [], "busy": False}
+    out = g.slot_status(slots, {"j": {"slot": "s1", "state": "running"}}, {0: "s1"}, 4)
+    assert out["s1"]["busy"] is True  # a flight counts; a completed one would not
+
+
+def test_slot_status_down_saved_free():
+    out = g.slot_status({"s1": lane("s1", 1, [2])}, {}, {}, 4)
+    assert out["s1"]["state"] == "down"  # nothing to stop, nothing blocking
+
+
+def test_slot_status_down_idle_stops_saved():
+    # an idle (running, flight-less) gen slot holding the saved cards is the
+    # stop set (deduped) — a card holder is a running slot by construction
+    slots = {"s1": lane("s1", 2, [0, 1]), "s2": lane("s2", 2, [0, 1], running=True)}
+    out = g.slot_status(slots, {}, {0: "s2", 1: "s2"}, 4)
+    assert (out["s1"]["state"], out["s1"]["stops"]) == ("down-idle-stops", ["s2"])
+    # a busy holder is a blocker (one per held card), never a stop
+    slots = {"s1": lane("s1", 2, [0, 1]), "s2": lane("s2", 2, running=True)}
+    out = g.slot_status(slots, {"j": {"slot": "s2", "state": "running"}}, {0: "s2", 1: "s2"}, 4)
+    assert out["s1"]["state"] == "blocked"
+    assert out["s1"]["stops"] == []  # a blocked lane is never stopped into
+    assert out["s1"]["blockers"] == [
+        "card 0 held by s2 (busy — its jobs finish first)",
+        "card 1 held by s2 (busy — its jobs finish first)",
+    ]
+
+
+def test_slot_status_non_gen_holder():
+    out = g.slot_status({"s1": lane("s1", 1, [0])}, {}, {0: "gpu-llm"}, 4)
+    assert out["s1"]["state"] == "blocked"
+    assert out["s1"]["blockers"] == ["card 0 held by gpu-llm (not a gen slot — stop it in the GPU view)"]
+
+
+def test_slot_status_grab_own_reserved_first():
+    # no saved set: the free-grab lane, the slot's own reserved card inside it
+    out = g.slot_status({"s1": lane("s1", 2)}, {}, {}, 4, {3: {"for": "s1", "note": "", "bdf": None}})
+    assert out["s1"]["state"] == "down"  # 3 + the lowest free cover the need, no stops
+
+
+def test_slot_status_grab_idle_topup_and_fence():
+    # the grab tops up with the LOWEST idle-held cards; a card reserved for
+    # another service is fenced out of the top-up, and its idle holder stands
+    slots = {"s1": lane("s1", 2), "s2": lane("s2", 1, running=True), "s3": lane("s3", 2, running=True)}
+    holds = {0: "s2", 1: "s3", 2: "s3"}
+    out = g.slot_status(slots, {}, holds, 3)
+    assert (out["s1"]["state"], out["s1"]["stops"]) == ("down-idle-stops", ["s2", "s3"])  # 0, 1 are taken
+    out = g.slot_status(slots, {}, holds, 3, {0: {"for": "s3", "note": "", "bdf": None}})
+    assert out["s1"]["stops"] == ["s3"]  # card 0 is fenced: only 1, 2 are taken
+
+
+def test_slot_status_lane_short_unassigned():
+    slots = {"s1": lane("s1", 2), "s2": lane("s2", 1, running=True)}
+    holds = {0: "gpu-llm", 1: "s2"}
+    jobs = {"j": {"slot": "s2", "state": "running"}}
+    out = g.slot_status(slots, jobs, holds, 2)
+    assert out["s1"]["state"] == "blocked"
+    assert out["s1"]["stops"] == []
+    assert out["s1"]["blockers"] == [
+        "lane short: s1 needs 2 card(s), only 0 free even after stopping the idle gen slots (none) — "
+        "card(s) 1 held by s2 (busy — it drains on its own); "
+        "card(s) 0 held by gpu-llm (stop it in the GPU view) — "
+        "unassigned: assign its lane cards in the GPU view"
+    ]
+
+
+def test_slot_status_lane_short_fenced_saved():
+    # a saved set fenced by a reservation for another service is unusable —
+    # the grab runs over what is left and names the fence + the stale set
+    out = g.slot_status({"s1": lane("s1", 2, [0, 1])}, {}, {}, 2, {1: {"for": "s3", "note": "", "bdf": None}})
+    assert out["s1"]["state"] == "blocked"
+    assert out["s1"]["blockers"] == [
+        "lane short: s1 needs 2 card(s), only 1 free even after stopping the idle gen slots (none) — "
+        "card 1 reserved for s3 (fenced — unreserve it in the GPU view) — "
+        "its saved set [0, 1] is unusable (fenced or drifted): reassign it (auto)"
+    ]
+
+
+def test_slot_status_lane_short_pool_small():
+    out = g.slot_status({"s1": lane("s1", 2)}, {}, {}, 1)  # the pool is one card
+    assert out["s1"]["blockers"] == [
+        "lane short: s1 needs 2 card(s), only 1 free even after stopping the idle gen slots (none) — "
+        "the pool has no more cards — unassigned: assign its lane cards in the GPU view"
+    ]
