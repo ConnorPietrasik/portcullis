@@ -1,0 +1,63 @@
+[
+ {
+  "name": "ex-attach",
+  "tab": "Gen",
+  "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'NoctQ-V4'); sel.dispatchEvent(new Event('change',{bubbles:true})); const ta=document.querySelector('.gen-comp textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,'put a red knitted scarf on the fox, leave the snow and the pose alone'); ta.dispatchEvent(new Event('input',{bubbles:true})); const s=document.querySelector('.w-size input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(s,'1344x768'); s.dispatchEvent(new Event('input',{bubbles:true})); const info=(b)=>{let i=2,header=null,orient=0;while(i+4<=b.length){if(b[i]!==0xff)break;const m=b[i+1];if(m===0xd9||m===0x01||(m>=0xd0&&m<=0xd8))break;const len=(b[i+2]<<8)|b[i+3];if(len<2||i+len>b.length)break;if(m>=0xc0&&m<=0xcf&&m!==0xc4&&m!==0xc8&&m!==0xcc){header=((b[i+7]<<8)|b[i+8])+'x'+((b[i+5]<<8)|b[i+6]);break}if(m===0xe1&&len>9&&b[i+4]===0x45&&b[i+5]===0x78&&b[i+6]===0x69&&b[i+7]===0x66){const t=i+10;const le=b[t]===0x49;const r16=o=>le?b[t+o]|(b[t+o+1]<<8):(b[t+o]<<8)|b[t+o+1];const r32=o=>le?b[t+o]|(b[t+o+1]<<8)|(b[t+o+2]<<16)|(b[t+o+3]<<24):(b[t+o]<<24)|(b[t+o+2]<<16)|(b[t+o+1]<<8)|b[t+o+3];if(r16(2)===42){const off=r32(4);if(off+2<=b.length-t){const n=r16(off);for(let k=0;k<n;k++){const e=off+2+k*12;if(e+9>b.length-t)break;if(r16(e)===0x0112)orient=r16(e+8)}}}}i+=2+len}return{header,orient}}; const exif6=(j)=>{const tiff=new Uint8Array(8+2+12+4);const tv=new DataView(tiff.buffer);tv.setUint8(0,0x49);tv.setUint8(1,0x49);tv.setUint16(2,42,true);tv.setUint32(4,8,true);tv.setUint16(8,1,true);tv.setUint16(10,0x0112,true);tv.setUint16(12,3,true);tv.setUint32(14,1,true);tv.setUint16(18,6,true);const app1=new Uint8Array(2+2+6+tiff.length);app1[0]=0xff;app1[1]=0xe1;new DataView(app1.buffer).setUint16(2,8+tiff.length);app1.set([0x45,0x78,0x69,0x66,0,0],4);app1.set(tiff,10);const out=new Uint8Array(2+app1.length+(j.length-2));out[0]=0xff;out[1]=0xd8;out.set(app1,2);out.set(j.subarray(2),2+app1.length);return out}; const c=document.createElement('canvas');c.width=240;c.height=320;const g=c.getContext('2d');const sk=g.createLinearGradient(0,0,0,320);sk.addColorStop(0,'#1b2b45');sk.addColorStop(1,'#8fb3c9');g.fillStyle=sk;g.fillRect(0,0,240,320);g.fillStyle='#e8eef4';g.beginPath();g.moveTo(0,320);g.lineTo(240,180);g.lineTo(240,320);g.closePath();g.fill();g.fillStyle='#d1631f';g.beginPath();g.ellipse(120,230,55,32,0,0,7);g.fill();g.beginPath();g.arc(160,185,18,0,7);g.fill(); const bd=atob(c.toDataURL('image/jpeg',0.9).split(',')[1]);const raw=new Uint8Array(bd.length);for(let i=0;i<bd.length;i++)raw[i]=bd.charCodeAt(i); window.__rotBytes=exif6(raw); window.__rotInfo=info(window.__rotBytes); const dt=new DataTransfer(); dt.items.add(new File([window.__rotBytes],'rot-fox.jpg',{type:'image/jpeg'})); const i=document.querySelector('.srcs input[multiple]'); i.files=dt.files; i.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' })()",
+  "wait": 2500
+ },
+ {
+  "name": "ex-read",
+  "then": "(() => { const chip=[...document.querySelectorAll('.ratios .mini')].find(b=>b.textContent.trim()==='img'); const im=document.querySelector('.srcs .src img'); return JSON.stringify({ original: window.__rotInfo, shown: im ? im.naturalWidth+'x'+im.naturalHeight : null, imgChip: chip ? chip.textContent.trim() : null, size: document.querySelector('.w-size input').value, err: document.querySelector('.cfoot .gen-err')?.textContent || null }) })()",
+  "wait": 500
+ },
+ {
+  "name": "ex-queue",
+  "then": "(() => { document.querySelector('button.go')?.click(); return 'ok' })()",
+  "wait": 2500
+ },
+ {
+  "name": "ex-queue-read",
+  "then": "(() => { const e=document.querySelector('.cfoot .gen-err'); const f=[...document.querySelectorAll('.flash')].map(x=>x.textContent); return JSON.stringify({err:e?.textContent||null, flash:f}) })()",
+  "wait": 500
+ },
+ {
+  "name": "ex-bytes",
+  "then": "(() => { const x=new XMLHttpRequest();x.open('GET','/api/gen/jobs?limit=1',false);x.send(); const j=JSON.parse(x.response).jobs[0]; window.__vb={id:j.id, state:j.state, source_size:j.edit.source_size, img:null, imgErr:null, mask:null, maskErr:null, maskUrl: !!(j.edit.mask && j.edit.mask.url)}; const im=new Image(); im.onload=()=>{window.__vb.img=im.naturalWidth+'x'+im.naturalHeight}; im.onerror=()=>{window.__vb.imgErr=1}; im.src=j.edit.images[0].url; const mu=j.edit.mask && j.edit.mask.url; if (mu) { const mk=new Image(); mk.onload=()=>{window.__vb.mask=mk.naturalWidth+'x'+mk.naturalHeight}; mk.onerror=()=>{window.__vb.maskErr=1}; mk.src=mu } else { window.__vb.mask='none' } return 'started '+j.id })()",
+  "wait": 1500
+ },
+ {
+  "name": "ex-bytes-read",
+  "then": "(() => JSON.stringify(window.__vb))()",
+  "wait": 400
+ },
+ {
+  "name": "ex-paint",
+  "then": "(() => { const b=[...document.querySelectorAll('.srcs .pick')].find(x=>x.textContent.includes('paint')); if (!b || b.disabled) return 'paint unavailable'; b.click(); return 'ok' })()",
+  "wait": 1000
+ },
+ {
+  "name": "ex-stroke",
+  "then": "(() => { const st=document.querySelector('.mke-stage'); if (!st) return 'no stage'; const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.35,.60); for (let i=1;i<=12;i++) P('pointermove',.35+.30*i/12,.60-.05*Math.sin(i/2)); P('pointerup',.65,.60); return 'ok' })()",
+  "wait": 700
+ },
+ {
+  "name": "ex-apply",
+  "then": "(() => { const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); if (!a || a.disabled) return 'apply unavailable'; a.click(); return 'ok' })()",
+  "wait": 2500
+ },
+ {
+  "name": "ex-queue2",
+  "then": "(() => { document.querySelector('button.go')?.click(); return 'ok' })()",
+  "wait": 2500
+ },
+ {
+  "name": "ex-door",
+  "then": "(() => { const e=document.querySelector('.cfoot .gen-err'); const f=[...document.querySelectorAll('.flash')].map(x=>x.textContent); const x=new XMLHttpRequest();x.open('GET','/api/gen/jobs?limit=1',false);x.send(); const j=JSON.parse(x.response).jobs[0]; window.__vd={id:j.id, err:e?.textContent||null, flash:f, source_size:j.edit.source_size, img:null, imgErr:null, mask:null, maskErr:null}; const im=new Image(); im.onload=()=>{window.__vd.img=im.naturalWidth+'x'+im.naturalHeight}; im.onerror=()=>{window.__vd.imgErr=1}; im.src=j.edit.images[0].url; const mu=j.edit.mask && j.edit.mask.url; const mk=new Image(); mk.onload=()=>{window.__vd.mask=mk.naturalWidth+'x'+mk.naturalHeight}; mk.onerror=()=>{window.__vd.maskErr=1}; mk.src=mu; return 'started '+j.id })()",
+  "wait": 1500
+ },
+ {
+  "name": "ex-door-read",
+  "then": "(() => JSON.stringify(window.__vd))()",
+  "wait": 400
+ }
+]

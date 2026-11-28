@@ -1,0 +1,138 @@
+[
+  {
+    "name": "mask-model",
+    "tab": "Gen",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'NoctQ-V4'); sel.dispatchEvent(new Event('change',{bubbles:true})); const ta=document.querySelector('.gen-comp textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,'put a red knitted scarf on the fox, leave the snow and the pose alone'); ta.dispatchEvent(new Event('input',{bubbles:true})); const s=document.querySelector('.w-size input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(s,'1344x768'); s.dispatchEvent(new Event('input',{bubbles:true})); return 'ok' })()",
+    "wait": 1200
+  },
+  {
+    "name": "mask-attach",
+    "then": "(() => { const png=(w,h,fn)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');fn(g,w,h);const b=atob(c.toDataURL('image/png').split(',')[1]);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}; const fox=(g,w,h)=>{const s=g.createLinearGradient(0,0,0,h);s.addColorStop(0,'#1b2b45');s.addColorStop(1,'#8fb3c9');g.fillStyle=s;g.fillRect(0,0,w,h);g.fillStyle='#e8eef4';g.beginPath();g.moveTo(0,h);g.lineTo(w*.35,h*.55);g.lineTo(w*.7,h);g.closePath();g.fill();g.fillStyle='#d1631f';g.beginPath();g.ellipse(w*.55,h*.68,w*.19,h*.13,0,0,7);g.fill();g.beginPath();g.arc(w*.68,h*.52,w*.07,0,7);g.fill()}; const dt=new DataTransfer(); dt.items.add(new File([png(640,480,fox)],'fox.png',{type:'image/png'})); const i=document.querySelector('.srcs input[multiple]'); i.files=dt.files; i.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' })()",
+    "wait": 1400
+  },
+  {
+    "name": "mask-open",
+    "then": "(() => { const b=[...document.querySelectorAll('.srcs .pick')].find(x=>x.textContent.includes('paint')); if (!b) return 'no paint button'; if (b.disabled) return 'paint is disabled'; b.click(); return 'ok' })()",
+    "wait": 900
+  },
+  {
+    "name": "mask-stroke",
+    "then": "(() => { const st=document.querySelector('.mke-stage'); if (!st) return 'no stage'; const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.30,.66); for (let i=1;i<=24;i++) P('pointermove',.30+.40*i/24,.66-.06*Math.sin(i/3)); P('pointerup',.70,.66); return 'ok' })()",
+    "wait": 600
+  },
+  {
+    "name": "mask-blob",
+    "then": "(() => { const st=document.querySelector('.mke-stage'); const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.70,.50); for (let i=1;i<=30;i++) P('pointermove',.70+.07*Math.cos(i/4),.50+.06*Math.sin(i/4)); P('pointerup',.70,.50); const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); return 'apply disabled=' + (a ? a.disabled : 'none') })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-nopicture",
+    "then": "(() => { [...document.querySelectorAll('.mke-bar .tgl')].find(t=>t.textContent.includes('picture'))?.querySelector('input')?.click(); return 'ok' })()",
+    "wait": 600
+  },
+  {
+    "name": "mask-picture-back",
+    "then": "(() => { [...document.querySelectorAll('.mke-bar .tgl')].find(t=>t.textContent.includes('picture'))?.querySelector('input')?.click(); const z=[...document.querySelectorAll('.mke-bar .mini')].find(b=>b.textContent.trim()==='+'); z?.click(); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-zoom-in",
+    "then": "(() => { const z=[...document.querySelectorAll('.mke-bar .mini')].find(b=>b.textContent.trim()==='+'); z?.click(); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-zoomed",
+    "then": "(() => { const st=document.querySelector('.mke-stage'); const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.55,.42); for (let i=1;i<=14;i++) P('pointermove',.55+.02*i,.42+.01*i); P('pointerup',.6,.44); return 'zoom=' + document.querySelector('.mke-zoom')?.textContent + ' fit=' + ([...document.querySelectorAll('.mke-bar .mini')].find(b=>b.textContent.trim()==='fit')?.disabled ? 'off' : 'on') })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-erase",
+    "then": "(() => { [...document.querySelectorAll('.mke-bar .seg button')].find(b=>b.textContent.trim()==='erase')?.click(); const st=document.querySelector('.mke-stage'); const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.52,.66); for (let i=1;i<=10;i++) P('pointermove',.52+.02*i,.66); P('pointerup',.72,.66); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-undo",
+    "then": "(() => { const u=[...document.querySelectorAll('.mke-bar .mini')].find(b=>b.textContent.trim()==='undo'); const dis=u?.disabled; u?.click(); return 'undo was disabled=' + dis })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-apply",
+    "then": "(() => { const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); if (!a || a.disabled) return 'apply unavailable'; a.click(); return 'ok' })()",
+    "wait": 2000
+  },
+  {
+    "name": "mask-applied-read",
+    "then": "(() => { const s=document.querySelector('.w-size input'); const n=document.querySelector('.cfoot .note')?.textContent; const f=[...document.querySelectorAll('.flash')].map(x=>x.textContent); const ch=[...document.querySelectorAll('.ratios .mini')].map(b=>b.textContent.trim()+(b.classList.contains('on')?'*':'')); return JSON.stringify({size:s?.value, note:n, flash:f, chips:ch.slice(0,4), maskchip:!!document.querySelector('.srcs .src.mask')}) })()",
+    "wait": 500
+  },
+  {
+    "name": "mask-alpha",
+    "then": "(() => { const im = document.querySelector('.srcs .src.mask img'); if (!im) return 'no mask attached'; const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let open = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) open++; return JSON.stringify({ size: c.width + 'x' + c.height, cornerAlpha: d[3], mayChange: Math.round(100 * open / (d.length / 4)) + '%' }) })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-reopen",
+    "then": "(() => { document.querySelector('.srcs .src.mask button.maskedit')?.click(); return 'ok' })()",
+    "wait": 1400
+  },
+  {
+    "name": "mask-reopen-read",
+    "then": "(() => { const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); const n=document.querySelector('.mke-note')?.textContent; return JSON.stringify({applyDisabled:a?.disabled, note:n||null}) })()",
+    "wait": 500
+  },
+  {
+    "name": "mask-refine",
+    "then": "(() => { const st=document.querySelector('.mke-stage'); const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.20,.30); for (let i=1;i<=12;i++) P('pointermove',.20+.02*i,.30); P('pointerup',.44,.30); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "mask-refine-apply",
+    "then": "(() => { const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); if (!a || a.disabled) return 'apply unavailable'; a.click(); return 'ok' })()",
+    "wait": 2000
+  },
+  {
+    "name": "mask-refine-read",
+    "then": "(() => { const b=document.querySelector('button.go'); const im=document.querySelector('.srcs .src.mask img'); if (!im) return 'go=' + (b?.disabled ? 'disabled' : b?.textContent.trim()) + ' no mask attached'; const c=document.createElement('canvas'); c.width=im.naturalWidth; c.height=im.naturalHeight; const g=c.getContext('2d'); g.drawImage(im,0,0); const d=g.getImageData(0,0,c.width,c.height).data; const W=c.width, H=c.height; let open=0, band=0, bandOpen=0; for (let y=139; y<=149; y++) for (let x=120; x<=240; x++) { const a=d[(y*W+x)*4+3]; band++; if (a<128) bandOpen++; } for (let i=3; i<d.length; i+=4) if (d[i]<128) open++; return JSON.stringify({ go: b?.disabled ? 'disabled' : b?.textContent.trim(), mayChange: Math.round(100*open/(W*H)) + '%', refineBandOpen: Math.round(100*bandOpen/band) + '%' }) })()",
+    "wait": 500
+  },
+  {
+    "name": "mask-queue",
+    "then": "(() => { document.querySelector('button.go')?.click(); return 'ok' })()",
+    "wait": 2400
+  },
+  {
+    "name": "mask-queued",
+    "then": "(() => { const e=document.querySelector('.cfoot .gen-err'); const f=[...document.querySelectorAll('.flash')].map(x=>x.textContent); const j=[...document.querySelectorAll('.jc .jkind')].map(x=>x.textContent); return JSON.stringify({err:e?.textContent||null, flash:f, kinds:j.slice(0,3)}) })()",
+    "wait": 600
+  },
+  {
+    "name": "inv-reopen",
+    "then": "(() => { document.querySelector('.srcs .src.mask button.maskedit')?.click(); return 'ok' })()",
+    "wait": 1400
+  },
+  {
+    "name": "inv-clear",
+    "then": "(() => { const c=[...document.querySelectorAll('.mke-bar .mini')].find(b=>b.textContent.trim()==='clear'); if (c.disabled) return 'clear disabled'; c.click(); return 'ok' })()",
+    "wait": 500
+  },
+  {
+    "name": "inv-stroke",
+    "then": "(() => { const st=document.querySelector('.mke-stage'); const r=st.getBoundingClientRect(); const P=(t,x,y)=>st.dispatchEvent(new PointerEvent(t,{pointerId:1,pointerType:'mouse',isPrimary:true,bubbles:true,cancelable:true,button:0,buttons:t==='pointerup'?0:1,clientX:r.left+r.width*x,clientY:r.top+r.height*y})); P('pointerdown',.35,.50); for (let i=1;i<=20;i++) P('pointermove',.35+.30*i/20,.50); P('pointerup',.65,.50); return 'ok' })()",
+    "wait": 600
+  },
+  {
+    "name": "inv-invert",
+    "then": "(() => { const b=[...document.querySelectorAll('.mke-bar .mini')].find(x=>x.textContent.trim()==='invert'); b.click(); return 'ok' })()",
+    "wait": 600
+  },
+  {
+    "name": "inv-apply",
+    "then": "(() => { const a=[...document.querySelectorAll('.modal-footer button')].find(b=>b.textContent.includes('apply')); if (!a || a.disabled) return 'apply unavailable'; a.click(); return 'ok' })()",
+    "wait": 2000
+  },
+  {
+    "name": "inv-read",
+    "then": "(() => { const im = document.querySelector('.srcs .src.mask img'); if (!im) return 'no mask attached'; const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; const W = c.width, H = c.height; let open = 0, openBand = 0, band = 0; for (let y = 231; y <= 247; y++) for (let x = 215; x <= 425; x++) { const a = d[(y * W + x) * 4 + 3]; band++; if (a < 128) openBand++; } for (let i = 3; i < d.length; i += 4) if (d[i] < 128) open++; return JSON.stringify({ mayChange: Math.round(100 * open / (W * H)) + '%', strokeBandKept: Math.round(100 * (band - openBand) / band) + '%' }) })()",
+    "wait": 500
+  }
+]

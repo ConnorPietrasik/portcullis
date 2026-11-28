@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif)
 └── screens/      # the captured PNGs
 ```
 
@@ -51,10 +51,21 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-edit.json
 #             photo's aspect), the `fit <seat>` chips (the deliberate downscale to the one-card
 #             seats), and the img chip's over mark when the source's own size is picked back
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-fit.json
+#    gen-mask — the mask painter: open, strokes, erase, undo, zoom, the mask
+#             without the picture, apply, re-open an attached mask to refine it,
+#             clear + invert (paint the keep instead — the everything-but edit)
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-mask.json
+#    gen-exif — the EXIF-rotated source: a phone-style jpeg whose stored pixels are
+#             portrait but which the browser shows rotated (an in-page-built file with a
+#             hand-spliced EXIF orientation tag) — attach, the img chip at the DISPLAYED
+#             size, the stored bytes verified at that same size (the orientation was baked
+#             in at attach, so radiance and the mask-size door read what is shown), and a
+#             painted mask that passes the exact-size door
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the
-# walk) · --scenario=file.json (above; --tabs is then ignored).
+# walk) · --scenario=file.json (above; --tabs is then ignored) ·
+# --w/--h/--dpr/--mobile (the viewport; a phone: --w=390 --h=844 --dpr=2 --mobile).
 ```
 
 ## What it is (and isn't)

@@ -8,6 +8,8 @@
 //   --warm=35            warm-up seconds so the charts build history (0 to skip)
 //   --pre=file.js        page script to run once after the warm-up, before the walk
 //   --scenario=file.json shoot a scripted walk instead of the plain tab tour
+//   --w=1920 --h=1080    the viewport (a phone: --w=390 --h=844 --dpr=2 --mobile)
+//   --mobile             emulate a touch device
 //
 // A scenario is a JSON array of steps, each `{ name, tab?, then?, wait?, full? }`
 // — `tab` clicks a nav tab, `then` is a page script to run first (click a card,
@@ -35,8 +37,11 @@ const positional = argv.filter(a => !a.startsWith('--'))
 const APP = positional[0] ?? 'http://localhost:5173/'
 const OUT = flags.out ?? positional[1] ?? 'tools/demo/screens'
 const WARM_MS = Math.round(Number(flags.warm ?? 35) * 1000) // ~17 polls at 2 s
-const VIEW_W = 1920
-const VIEW_H = 1080
+// the default viewport is the panel's monitor; --w/--h/--dpr/--mobile shoot a phone instead
+const VIEW_W = Number(flags.w ?? 1920)
+const VIEW_H = Number(flags.h ?? 1080)
+const VIEW_DPR = Number(flags.dpr ?? 1)
+const MOBILE = flags.mobile === true || flags.mobile === 'true'
 const DBUG_PORT = 9222
 
 const DEFAULT_TABS = ['Overview', 'Services', 'GPUs', 'Gen', 'Actions', 'Settings']
@@ -112,7 +117,12 @@ await send('Page.enable')
 await send('Runtime.enable')
 // Pin the exact viewport: headless=new reserves ~143 px of --window-size, so
 // the flag alone gives 1920x937; the override gives the monitor's 1920x1080.
-await send('Emulation.setDeviceMetricsOverride', { width: VIEW_W, height: VIEW_H, deviceScaleFactor: 1, mobile: false })
+await send('Emulation.setDeviceMetricsOverride', {
+  width: VIEW_W,
+  height: VIEW_H,
+  deviceScaleFactor: VIEW_DPR,
+  mobile: MOBILE,
+})
 await send('Page.navigate', { url: APP })
 
 // wait for the first paint + API polls to start building history

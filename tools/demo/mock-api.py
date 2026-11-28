@@ -683,11 +683,12 @@ def _png(w: int, h: int, seed: int, mask: bool = False) -> bytes:
     for y in range(h):
         t = y / max(1, h - 1)
         if mask:
-            row = bytearray(b"\x00" + b"\x00\x00\x00\x00" * w)  # fully transparent
+            # opaque black = comes back as it was, transparent = what the model may repaint (radiance reads the alpha)
+            row = bytearray(b"\x00" + b"\x00\x00\x00\xff" * w)
             if abs(y - cy) <= ry:
                 dx = int(rx * (1 - ((y - cy) / ry) ** 2) ** 0.5)
                 a, b = max(0, cx - dx), min(w, cx + dx + 1)
-                row[1 + 4 * a : 1 + 4 * b] = b"\xff\xff\xff\xff" * (b - a)
+                row[1 + 4 * a : 1 + 4 * b] = b"\x00\x00\x00\x00" * (b - a)
             rows.append(bytes(row))
         else:
             sky = bytes(int(top[i] + (bot[i] - top[i]) * t) for i in range(3))

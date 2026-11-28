@@ -25,8 +25,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Tab } from '../App'
 import { api, download, NotFound } from '../api'
 import { usePoll } from '../usePoll'
+import MaskEditor from './MaskEditor'
+import type { Painted } from './MaskEditor'
 import { ConfirmModal, CopyBtn, Field, FRow, Meter, Modal, Segmented, Toggle } from '../ui'
 import { clockOf, dur, relTime } from '../fmt'
+import { SRC_MAX_BYTES } from '../gen'
 import type {
   GenEditInput,
   GenRowModel,
@@ -363,17 +366,96 @@ interface Source {
   h?: number
 }
 
-// radiance's reference-picture cap and formats; the size cap mirrors
-// gen_jobs.EDIT_INPUT_MAX_BYTES (a too-big upload is refused here so it never
-// costs a slot start to fail).
+// radiance's reference-picture cap and formats; the per-picture size cap is
+// SRC_MAX_BYTES (gen.ts — mirrors gen_jobs.EDIT_INPUT_MAX_BYTES).
 const SRC_MAX = 10
 const SRC_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 // a mask is the alpha-having subset (a jpeg mask decodes fully opaque and
 // would repaint nothing — the server refuses it the same way)
 const SRC_MASK_TYPES = ['image/png', 'image/webp']
-const SRC_MAX_BYTES = 16 * 1024 * 1024
 const SRC_ACCEPT = SRC_TYPES.join(',')
 const SRC_MASK_ACCEPT = SRC_MASK_TYPES.join(',')
+
+/** The JPEG's EXIF orientation (tag 0x0112, IFD0): 2-8 = the stored pixels
+ *  are flipped/rotated for display, 0 = no tag (or not parseable — a
+ *  truncated header stands down and the stored pixels rule). Header-only;
+ *  only a jpeg is parsed (a webp can embed EXIF — it stands down, the stored
+ *  pixels rule). */
+async function jpegOrientation(file: File): Promise<number> {
+  // a jpeg's EXIF APP1 can carry a thumbnail, so the walk reads the whole
+  // file — non-jpegs never pay it
+  if (file.type !== 'image/jpeg') return 0
+  let b: Uint8Array
+  try {
+    b = new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return 0
+  }
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return 0
+  const u16 = (i: number) => (b[i] << 8) | b[i + 1]
+  let i = 2
+  while (i + 3 <= b.length) {
+    // 0xFF fill may precede a marker — the server's walker (image_size) skips them too
+    while (i < b.length && b[i] === 0xff) i++
+    if (i + 3 > b.length) return 0
+    const m = b[i]
+    i++
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd9)) return 0 // TEM / RSTn / EOI: no length segment
+    if (m === 0xda) return 0 // SOS: the scan data has no markers of interest
+    const len = u16(i)
+    if (len < 2 || i + len > b.length) return 0
+    if (m === 0xe1 && len > 9 && b[i + 2] === 0x45 && b[i + 3] === 0x78 && b[i + 4] === 0x69 && b[i + 5] === 0x66 && b[i + 6] === 0 && b[i + 7] === 0) {
+      const t = i + 8
+      const le = b[t] === 0x49 // "II"; "MM" is big-endian
+      const r16 = (o: number) => (le ? b[t + o] | (b[t + o + 1] << 8) : (b[t + o] << 8) | b[t + o + 1])
+      const r32 = (o: number) =>
+        le
+          ? b[t + o] | (b[t + o + 1] << 8) | (b[t + o + 2] << 16) | (b[t + o + 3] << 24)
+          : (b[t + o] << 24) | (b[t + o + 2] << 16) | (b[t + o + 1] << 8) | b[t + o + 3]
+      if (r16(2) === 42) {
+        const off = r32(4)
+        if (off >= 0 && off + 2 <= b.length - t) {
+          const n = r16(off)
+          for (let k = 0; k < n; k++) {
+            const e = off + 2 + k * 12
+            if (e + 10 > b.length - t) break // an entry's value ends at e+9
+            if (r16(e) === 0x0112) return r16(e + 8)
+          }
+        }
+      }
+    }
+    i += len
+  }
+  return 0
+}
+
+/** The browser shows an EXIF-rotated jpeg rotated (image-orientation), but
+ *  radiance — and the mask-size door — read the STORED pixels: such a file
+ *  would come back turned, and a mask at the displayed size would never
+ *  match its header. Bake the displayed orientation into the pixels (same
+ *  size, one re-encode; a re-encode past the per-picture cap stands down and
+ *  the stored bytes rule, as before). */
+async function bakeOrientation(file: File, img: HTMLImageElement): Promise<{ dataUrl: string; size: number } | null> {
+  try {
+    const or = await jpegOrientation(file)
+    if (or < 2) return null
+    const c = document.createElement('canvas')
+    c.width = img.naturalWidth
+    c.height = img.naturalHeight
+    c.getContext('2d')!.drawImage(img, 0, 0)
+    const blob: Blob | null = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92))
+    if (!blob || blob.size > SRC_MAX_BYTES) return null
+    const dataUrl = await new Promise<string>((res, rej) => {
+      const f = new FileReader()
+      f.onload = () => res(String(f.result))
+      f.onerror = () => rej(new Error('re-encode failed'))
+      f.readAsDataURL(blob)
+    })
+    return { dataUrl, size: blob.size }
+  } catch {
+    return null // a bake that fails anywhere keeps the stored bytes
+  }
+}
 
 function readSource(file: File, mask: boolean): Promise<Source> {
   return new Promise((resolve, reject) => {
@@ -392,7 +474,15 @@ function readSource(file: File, mask: boolean): Promise<Source> {
       // without w/h the check stands down.
       const base = { key: `${file.name}-${file.size}-${crypto.randomUUID?.() ?? Math.random()}`, name: file.name, size: file.size, mime: file.type, dataUrl: String(fr.result), mask }
       const img = new Image()
-      img.onload = () => resolve({ ...base, w: img.naturalWidth, h: img.naturalHeight })
+      img.onload = () => {
+        const dims = { w: img.naturalWidth, h: img.naturalHeight }
+        // a mask is png/webp (the jpeg that could carry EXIF is refused as a
+        // mask); a picture's displayed orientation is baked into the pixels,
+        // so its header matches what is shown
+        void (mask ? Promise.resolve(null) : bakeOrientation(file, img)).then(baked =>
+          resolve(baked ? { ...base, ...dims, dataUrl: baked.dataUrl, size: baked.size } : { ...base, ...dims }),
+        )
+      }
       img.onerror = () => resolve(base)
       img.src = String(fr.result)
     }
@@ -522,9 +612,12 @@ function Composer({
   const [err, setErr] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
+  // the mask painter modal
+  const [paint, setPaint] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const fileIn = useRef<HTMLInputElement>(null)
   const maskIn = useRef<HTMLInputElement>(null)
+  const flashTimer = useRef<number | null>(null)
 
   const { imageModels, videoModels, editModels, effective, kind, resolved, purpose } = resolveModel(o, draft.model)
   const info = resolved ? o.models[resolved] : undefined
@@ -606,6 +699,21 @@ function Composer({
   // radiance's submit, says no
   const imgTyped =
     !!firstRef?.w && !!firstRef?.h && firstRef.w >= 10 && firstRef.w <= 9999 && firstRef.h >= 10 && firstRef.h <= 9999
+  // a masked edit resamples the picture and its mask to the frame together: another
+  // aspect stretches both (why the fit chips are hidden while a mask is attached).
+  // The fits are not "another aspect" — the source's aspect on the 32 grid: their
+  // small deviation from it is quantization, not a stretch
+  const srcA = firstRef?.w && firstRef?.h ? firstRef.w / firstRef.h : null
+  const sizeA = aspect(draft.size)
+  const sizeNorm = draft.size.replace(/\s+/g, '').toLowerCase().replace('*', 'x')
+  const isFit = [big, cheap].some(b => {
+    const f = b > 0 ? fitSize(rm, firstRef?.w ?? 0, firstRef?.h ?? 0, b, nrefs, info?.max_px ?? 0) : null
+    return f != null && sizeNorm === `${f.w}x${f.h}`
+  })
+  const stretch =
+    mask && imgSize && srcA != null && sizeA != null && !isFit && Math.abs(sizeA - srcA) > 1e-3
+      ? `${draft.size} is another aspect than the masked picture (${imgSize}) — the picture and its mask are stretched to the frame together`
+      : null
   // THE FIT CHIPS (edit, no mask, first picture decoded): the LARGEST frame
   // at the attached picture's aspect the longest / the cheap seat serves —
   // the auto-fit (create does the same server-side) and the deliberate
@@ -631,7 +739,9 @@ function Composer({
 
   function say(msg: string | null) {
     setFlash(msg)
-    if (msg) window.setTimeout(() => setFlash(null), 4000)
+    // the previous message's timer would clear this one early
+    if (flashTimer.current != null) window.clearTimeout(flashTimer.current)
+    flashTimer.current = msg ? window.setTimeout(() => setFlash(null), 4000) : null
   }
 
   /** Attach pictures. The first one retunes the frame (an edit pays for its
@@ -714,6 +824,33 @@ function Composer({
     }
   }
 
+  /** A painting becomes the first picture's mask (replacing any attached one),
+   *  and the frame follows to the picture's own aspect when it was another —
+   *  picture and mask resample to the frame together. */
+  function applyMask(p: Painted) {
+    const first = refs[0]
+    if (!first) return
+    const m: Source = {
+      key: `mask-${crypto.randomUUID?.() ?? Math.random()}`,
+      name: `${first.name.replace(/\.[^.]+$/, '')}-mask.png`,
+      size: p.bytes,
+      mime: p.mime,
+      dataUrl: p.dataUrl,
+      mask: true,
+      w: p.w,
+      h: p.h,
+    }
+    setSrcs([...refs, m])
+    setPaint(false)
+    const a = aspect(draft.size)
+    // a fit frame stands — it is the picture's aspect on the grid, and the
+    // deliberate choice it encodes (auto-fit or a fit chip) is not stale
+    if (imgSize && !imgBad && !imgMax && imgTyped && srcA != null && !isFit && (a == null || Math.abs(a - srcA) > 1e-3)) {
+      patch({ size: imgSize, autoFit: false })
+      say(`${imgSize} — a masked edit keeps its picture's own aspect`)
+    } else say('mask applied')
+  }
+
   function drop(src: Source) {
     let next = srcs.filter(s => s.key !== src.key)
     // a mask qualifies the FIRST picture — removing that one (or the last,
@@ -732,7 +869,7 @@ function Composer({
   async function submit() {
     if (!effective || !draft.prompt.trim()) return
     setErr(null)
-    setFlash(null)
+    say(null)
     try {
       const id = await onSubmit()
       say(id ? `queued ${shortId(id)}` : 'queued')
@@ -969,7 +1106,20 @@ function Composer({
           ))}
           {mask && (
             <figure className="src mask" title={`${mask.name} · ${kibi(mask.size)} — transparent pixels may change${mask.from ? ` · remixed from ${mask.from}` : ''}`}>
-              <SrcPreview src={mask} />
+              {/* the thumbnail is the control: it opens the painter */}
+              <button
+                type="button"
+                className="maskedit"
+                title={
+                  firstRef?.w && firstRef?.h
+                    ? 'paint on the first picture — this mask comes back to be refined'
+                    : 'the first picture\u2019s size can\u2019t be read — a mask has to be its exact size'
+                }
+                disabled={running || !firstRef?.w || !firstRef?.h}
+                onClick={() => setPaint(true)}
+              >
+                <SrcPreview src={mask} />
+              </button>
               <figcaption>mask</figcaption>
               <button type="button" title="remove" disabled={running} onClick={() => drop(mask)}>
                 ✕
@@ -989,6 +1139,21 @@ function Composer({
                 title={refs.length ? 'a mask: transparent pixels are what the model may change — it must be the first picture\u2019s exact size' : 'attach the picture the mask belongs to first'}
               >
                 + mask
+              </button>
+              <button
+                type="button"
+                className="pick"
+                disabled={running || !firstRef?.w || !firstRef?.h}
+                onClick={() => setPaint(true)}
+                title={
+                  firstRef?.w && firstRef?.h
+                    ? `paint the part ${firstRef.name} may change — the mask it makes is the picture's own size (${firstRef.w}x${firstRef.h})`
+                    : firstRef
+                      ? 'the attached picture\u2019s size can\u2019t be read — a mask has to be its exact size'
+                      : 'attach the picture to paint on first (a mask has to be its exact size)'
+                }
+              >
+                paint mask
               </button>
               <input
                 ref={fileIn}
@@ -1046,11 +1211,19 @@ function Composer({
             {overMaxNote.text}
           </span>
         ) : (
-          note && (
-            <span className="note" title={note}>
-              {resolved} · {note}
-            </span>
-          )
+          <>
+            {/* stretch keeps the rows/seat note — a stretched edit still has to be routed somewhere */}
+            {stretch && (
+              <span className="note warn" title={`${stretch} — the img chip goes back to the picture's own frame`}>
+                {stretch}
+              </span>
+            )}
+            {note && (
+              <span className="note" title={note}>
+                {resolved} · {note}
+              </span>
+            )}
+          </>
         )}
         {flash && <span className="flash">{flash} ✓</span>}
         {err && (
@@ -1067,6 +1240,24 @@ function Composer({
           {running ? 'queueing…' : `queue ${refs.length ? 'edit' : kind ?? 'job'}`}
         </button>
       </div>
+
+      {paint && firstRef && (
+        <MaskEditor
+          key={firstRef.key}
+          src={firstRef}
+          mask={mask ?? null}
+          onApply={applyMask}
+          onRemove={
+            mask
+              ? () => {
+                  drop(mask)
+                  setPaint(false)
+                }
+              : undefined
+          }
+          onClose={() => setPaint(false)}
+        />
+      )}
     </div>
   )
 }
@@ -1361,7 +1552,7 @@ function JobModal({
           <div className="jm-media">
             {shown ? (
               <>
-                <img className="media" src={shown.url} alt="" />
+                <img className={`media${shown.mask ? ' mask' : ''}`} src={shown.url} alt="" />
                 <button type="button" className="back" onClick={() => setShow(null)}>
                   ← result
                 </button>
@@ -1388,7 +1579,7 @@ function JobModal({
                 <button
                   key={s.key}
                   type="button"
-                  className={show === s.key ? 'on' : ''}
+                  className={[show === s.key && 'on', s.mask && 'mask'].filter(Boolean).join(' ')}
                   onClick={() => setShow(shown === s ? null : s.key)}
                   title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : s.key === 'in0' ? fittedNote : ''}`}
                 >
