@@ -162,9 +162,9 @@ def image_size(data: bytes) -> Optional[tuple[int, int]]:
             if chunk == b"VP8L":  # lossless: 0x2f, then 14-bit (w-1)/(h-1)
                 b0 = int.from_bytes(data[21:25], "little")
                 return ((b0 & 0x3FFF) + 1, ((b0 >> 14) & 0x3FFF) + 1)
-            if chunk == b"VP8X":  # extended: 1 flag byte, then 24-bit (w-1) / 24-bit (h-1)
-                w = int.from_bytes(data[21:24], "little") + 1
-                h = int.from_bytes(data[24:27], "little") + 1
+            if chunk == b"VP8X":  # extended: 1 flag byte + 3 reserved, then 24-bit (w-1) / 24-bit (h-1)
+                w = int.from_bytes(data[24:27], "little") + 1
+                h = int.from_bytes(data[27:30], "little") + 1
                 return (w, h) if w and h else None
             return None
         if data[:2] == b"\xff\xd8":  # jpeg: walk markers to the first SOFn

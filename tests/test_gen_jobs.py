@@ -48,7 +48,9 @@ APP0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9
         (webp(b"VP8 ", b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 1920, 1080)), (1920, 1080)),
         (webp(b"VP8 ", b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 0, 1080)), None),
         (webp(b"VP8L", b"\x2f" + struct.pack("<I", (100 - 1) | ((50 - 1) << 14)) + b"\x00" * 9), (100, 50)),
-        (webp(b"VP8X", b"\x00" + struct.pack("<I", 2500 - 1)[:3] + struct.pack("<I", 1800 - 1)[:3] + b"\x00" * 7), (2500, 1800)),
+        # VP8X: 1 flag byte + 3 reserved, then 24-bit (w-1) / (h-1)
+        (webp(b"VP8X", b"\x00" + b"\x00" * 3 + struct.pack("<I", 2500 - 1)[:3] + struct.pack("<I", 1800 - 1)[:3]), (2500, 1800)),
+        (webp(b"VP8X", b"\x08" + b"\x00" * 3 + struct.pack("<I", 2500 - 1)[:3] + struct.pack("<I", 1800 - 1)[:3]), (2500, 1800)),  # EXIF flag
         (webp(b"ALPH", b"\x00" * 12), None),
         (b"RIFF\x00\x00\x00\x00WEBPVP8 ", None),  # shorter than a chunk's dimension bytes
         (jpeg(sof0(720, 960)), (960, 720)),
