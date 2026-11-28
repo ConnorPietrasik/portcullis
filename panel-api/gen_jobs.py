@@ -32,17 +32,19 @@ starting). `enhanced_prompt` set ⇒ the enhancement is done and only the gen
 phase remains. `enhancing` is OFF-SLOT: no slot is claimed or started, and
 the global enhance cap (not a slot's) gates it.
 
-Admission — two independent caps, each checked against a fresh state read
-before every claim (the gen-phase one is re-checked before the gen request
-itself):
-- GEN PHASE (per slot, GEN_CAP): at most GEN_CAP jobs whose gen request is
-  on the slot (LOADING: admitted, about to be sent; RUNNING: in radiance)
-  — one in progress + one queued in radiance, which sequences the model's
-  work itself. A STARTING flight (the slot booting) has no gen request yet
-  and consumes no headroom. Enhancement runs off-slot, so it never contends
-  for the slot's VRAM either. Plus ONE MODEL AT A TIME per slot: a flight on
-  a different model than one in flight (or starting) on that slot waits — the
-  entries park for each other (see admission).
+Admission — the tick's claim and the gen phase are each capped per slot at
+GEN_CAP; the gen-phase one is checked and applied in one critical section
+(claim_gen_phase):
+- THE CLAIM (claim_admission): at most GEN_CAP in-flight flights on a slot —
+  a STARTING flight already holds a claimed seat, so a burst parks in the
+  queue, not on the lane.
+- GEN PHASE (admission): at most GEN_CAP jobs whose gen request is on the
+  slot (LOADING: admitted, about to be sent; RUNNING: in radiance) — one in
+  progress + one queued in radiance, which sequences the model's work itself.
+  Enhancement runs off-slot,
+  so it never contends for the slot's VRAM either. Plus ONE MODEL AT A TIME
+  per slot: a flight on a different model than one in flight (or starting)
+  on that slot waits — the entries park for each other (see admission).
 - ENHANCEMENT (system-wide, GEN_ENHANCE_CAP): at most GEN_ENHANCE_CAP jobs
   in ENHANCING — their rewrites all land on ONE entry (the enhance target),
   so the cap is global, not per slot. Enhancement runs BEFORE the slot
@@ -212,8 +214,8 @@ MAX_JOBS_KEPT = 500  # history kept in the state file (newer survive a trim)
 GEN_CAPS_PROBE_S = 60.0  # the capability pass's clock (its work list is usually empty)
 GEN_CAPS_REFRESH_S = 3600.0  # re-ask an answer this old — the path check only sees a re-pointed entry
 
-GEN_CAP = 2  # gen-phase flights per slot (LOADING + RUNNING; STARTING has no
-             # request yet — see the module docstring's admission rules)
+GEN_CAP = 2  # flights per slot, each budget: the tick's claim (all in-flight
+             # states) and the gen phase (LOADING + RUNNING)
 GEN_ENHANCE_CAP = 8  # enhancements in flight on the (single) enhance target
                      # (system-wide — the target's max-num-seqs carries it)
 
@@ -914,24 +916,17 @@ def flights_on_slot(jobs: dict[str, Any], slot: str) -> list[dict[str, Any]]:
     return [j for j in jobs.values() if j.get("slot") == slot and j.get("state") in IN_FLIGHT_STATES]
 
 
-def admission(
-    jobs: dict[str, Any], slot: str, self_jid: Optional[str] = None
+def _lane_check(
+    jobs: dict[str, Any],
+    slot: str,
+    self_jid: Optional[str],
+    cap_states: frozenset[str],
 ) -> tuple[bool, str]:
-    """May a flight on ``slot`` take its GEN PHASE? Two rules.
-
-    THE CAP counts GEN_PHASE_STATES only: a STARTING flight has no gen request
-    yet, and enhancement runs off-slot, so neither contends for the slot's
-    VRAM.
-
-    ONE MODEL AT A TIME: a flight on a different model blocks this job, in any
-    in-flight state (a STARTING one is about to ask for its model) — the
-    slot's entries park for each other, so two models in flight would hand
-    the card back and forth every step. Behind it is bounded work: the
-    flights drain, the model switches once, the job runs.
-
-    ``self_jid`` excludes a re-checking flight from its own count (and names
-    the model to compare against).
-    """
+    """The shared lane check: ONE MODEL AT A TIME (a flight on a different
+    model blocks, in any in-flight state — a STARTING one is about to ask for
+    its model; the slot's entries park for each other, so two models in
+    flight would hand the card back and forth every step) + the cap over
+    ``cap_states``. ``self_jid`` names the model to compare against."""
     mine = (jobs.get(self_jid) or {}).get("model") if self_jid else None
     same = 0
     for j in jobs.values():
@@ -942,11 +937,31 @@ def admission(
             continue
         if mine and j.get("model") != mine:
             return False, f"slot {slot} is on {j.get('model')} (one model per slot at a time)"
-        if st in GEN_PHASE_STATES:
+        if st in cap_states:
             same += 1
     if same >= GEN_CAP:
-        return False, f"slot {slot} is at its gen-phase cap ({GEN_CAP})"
+        return False, f"slot {slot} is at its cap ({GEN_CAP})"
     return True, ""
+
+
+def admission(
+    jobs: dict[str, Any], slot: str, self_jid: Optional[str] = None
+) -> tuple[bool, str]:
+    """May a flight on ``slot`` take its GEN PHASE? THE CAP counts
+    GEN_PHASE_STATES only: a STARTING flight has no gen request on the card
+    yet and consumes no gen-phase headroom."""
+    return _lane_check(jobs, slot, self_jid, GEN_PHASE_STATES)
+
+
+def claim_admission(
+    jobs: dict[str, Any], slot: str, self_jid: Optional[str] = None
+) -> tuple[bool, str]:
+    """May the tick CLAIM another flight on ``slot``? Same one-model-at-a-time
+    rule, but the cap counts every in-flight state: a STARTING flight already
+    holds a claimed seat (admitted by an earlier claim), so a slot never
+    holds more than GEN_CAP flights — a burst parks in the queue, not on the
+    lane. The gen-phase seat itself is taken by claim_gen_phase only."""
+    return _lane_check(jobs, slot, self_jid, IN_FLIGHT_STATES)
 
 
 def enhance_admission(jobs: dict[str, Any]) -> tuple[bool, str]:
@@ -1007,6 +1022,25 @@ def claim_enhance(jid: str) -> Optional[dict[str, Any]]:
         return update_job(jid, _m)
     except RuntimeError:
         return None
+
+
+def claim_gen_phase(jid: str, slot: str) -> Optional[dict[str, Any]]:
+    """STARTING → LOADING on ``slot`` — the admit (one critical section): the
+    gen-phase admission is re-checked against the fresh state read, so two
+    flights can't both take the last seat. LOADING is the seat held (the gen
+    request is about to be sent); a flight that isn't admitted yet stays
+    STARTING and holds no counted seat. Call OUTSIDE gen_lock()."""
+    with gen_lock():
+        store = load_jobs()
+        job = store["jobs"].get(jid)
+        if job is None or job.get("state") != STARTING or job.get("slot") != slot:
+            return None
+        ok, _why = admission(store["jobs"], slot, jid)
+        if not ok:
+            return None
+        job["state"] = LOADING
+        save_jobs(store)
+        return dict(job)
 
 
 def slot_pass(slot: dict[str, Any], model: str) -> int:

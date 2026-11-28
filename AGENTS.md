@@ -16,7 +16,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * Radiance instances are started with `radiance --config`, so all instance settings are YAML config files in compose/gpu-configs/ named after the instance
 - `panel-api/`: FastAPI host service (systemd, user: panel; 172.17.0.1:8010 — the docker0 gateway IP, so containers on the edge network can connect directly by IP). Deployed to `/opt/panel-api` by `make api` (panel-api.service)
   * `main.py`: Metrics, container list, actions, LLM router (fallback to first instance that's up, order configurable in the Settings UI), job engine for image/video gen (`/api/gen` + `/machine/gen`)
-  * `gen_jobs.py`: Image/video gen job queue + settings logic: the gen-phase cap (per slot) + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), artifact GC
+  * `gen_jobs.py`: Image/video gen job queue + settings logic: the per-slot claim + gen-phase caps + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), artifact GC
   * `gpu_pool.py`: Per-instance GPU assignment and boot autostart from the panel's GPUs view: state in `gpu-pool.json` (ledger), projected to compose via `gpu-pool-override.yml`
   * `gpu_autostart.py`: GPU autostart script that runs as oneshot systemd service at boot
 - `panel-do/`: Go action whitelist dispatcher (the only privileged path from the panel to the host), deployed to `/usr/local/libexec/panel-do` by `make panel-do`

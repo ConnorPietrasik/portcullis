@@ -2039,13 +2039,10 @@ def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(requi
 # synchronous calls. Auth: Bearer LLM_API_KEY (the slots' and the writer's
 # RADIANCE_API_KEY is the same fleet key).
 #
-# Admission (two caps + one rule — see gen_jobs): per slot, at most GEN_CAP
-# jobs in the GEN PHASE (one in progress + one queued in radiance — a starting
-# flight consumes no headroom) and ONE MODEL per slot at a time (the entries
-# park for each other); system-wide, at most GEN_ENHANCE_CAP enhancements in
-# flight on the enhance target. Enhancement runs BEFORE the slot phase and
-# OFF-SLOT (a different card): a queued job enhances as soon as there is
-# enhance headroom, without a slot being claimed or started.
+# Admission (the caps + the one-model rule — see gen_jobs). Enhancement runs
+# BEFORE the slot phase and OFF-SLOT (a different card): a queued job enhances
+# as soon as there is enhance headroom, without a slot being claimed or
+# started.
 #
 # What a model can do is radiance's answer, not a table here: the capability
 # pass reads `capabilities.image_edit` off each running slot's /v1/models into
@@ -2969,17 +2966,16 @@ async def _gen_run_job(jid: str, slot: str) -> None:
         #    (that ran off-slot, on the settings' enhance target, before this
         #    phase)
         final_prompt = job.get("enhanced_prompt") or job["prompt"]
-        # 3. gen-phase admission (the per-slot cap; radiance sequences the
-        #    model's work)
+        # 3. the gen-phase seat (the per-slot cap; radiance sequences the
+        #    model's work). Until admitted the flight stays STARTING and holds
+        #    no counted seat. claim_gen_phase is the admit: one critical
+        #    section, the admission re-checked against a fresh state read.
         while True:
             j = await asyncio.to_thread(gen_jobs.get_job, jid)
-            if j is None or j["state"] == gen_jobs.CANCELED:
-                return
-            ok, _why = gen_jobs.admission((await asyncio.to_thread(gen_jobs.load_jobs))["jobs"], slot, jid)
-            if ok:
+            if j is None or j["state"] != gen_jobs.STARTING:
+                return  # left STARTING — canceled (done) or re-queued (the next tick re-claims)
+            if (await asyncio.to_thread(gen_jobs.claim_gen_phase, jid, slot)) is not None:
                 break
-            if j["state"] != gen_jobs.LOADING:
-                await _gen_mark(jid, state=gen_jobs.LOADING)
             await asyncio.sleep(2.0)
         _started = (await asyncio.to_thread(gen_jobs.get_job, jid) or {}).get("started_at")
         await _gen_mark(jid, state=gen_jobs.RUNNING, started_at=_started or time.time())
@@ -3050,7 +3046,7 @@ async def _gen_tick() -> None:
     # be visible to the next job's admission check, or a cap would be
     # over-admitted within one tick. Two phases per job: the enhancement
     # first (off-slot, the global enhance cap — no slot claimed or started),
-    # then the gen phase (the slot's gen-phase cap).
+    # then the gen phase (the slot's claim cap).
     settings = await asyncio.to_thread(gen_jobs.load_settings)
     for jid in w["store"]["order"]:
         jobs = (await asyncio.to_thread(gen_jobs.load_jobs))["jobs"]
@@ -3094,11 +3090,12 @@ async def _gen_tick() -> None:
 
             await asyncio.to_thread(gen_jobs.update_job, jid, _m)
             continue
-        # PHASE 2 — the gen phase (per-slot cap + one model per slot:
-        # gen_jobs.admission).
+        # PHASE 2 — the gen phase (the per-slot claim cap + one model per
+        # slot: gen_jobs.claim_admission — a STARTING flight already holds a
+        # claimed seat, so the queue, not the lane, absorbs a burst).
         for sname, _why in gen_jobs.job_candidates(jobs, slots, job):
             srow = slots[sname]
-            ok, _why = gen_jobs.admission(jobs, sname, jid)
+            ok, _why = gen_jobs.claim_admission(jobs, sname, jid)
             if not ok:
                 continue
             st = status[sname]
@@ -3107,7 +3104,7 @@ async def _gen_tick() -> None:
                     continue  # blocked by something the engine must not touch
                 if st["state"] == "down-idle-stops" and not await _gen_free_slot(sname):
                     continue  # a stop failed or the world moved — next tick
-                ok, _why = gen_jobs.admission((await asyncio.to_thread(gen_jobs.load_jobs))["jobs"], sname, jid)
+                ok, _why = gen_jobs.claim_admission((await asyncio.to_thread(gen_jobs.load_jobs))["jobs"], sname, jid)
                 if not ok:
                     continue  # a stop freed nothing the admission wanted
             claimed = await asyncio.to_thread(gen_jobs.claim_job, jid, sname, gen_jobs.STARTING, True)
