@@ -1208,10 +1208,18 @@ def _llm_load() -> list[str]:
 
 def _llm_save(order: list[str]) -> None:
     LLM_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = LLM_SETTINGS_PATH.with_name(LLM_SETTINGS_PATH.name + ".tmp")
-    tmp.write_text(json.dumps({"order": order}, indent=2) + "\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, LLM_SETTINGS_PATH)
+    # Unique tmp per writer: a shared name lets a concurrent PUT's os.replace
+    # 500 on the path the winner already renamed. mkstemp: 0600, same dir.
+    fd, tmp = tempfile.mkstemp(
+        prefix=LLM_SETTINGS_PATH.name + ".", suffix=".tmp", dir=LLM_SETTINGS_PATH.parent
+    )
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps({"order": order}, indent=2) + "\n")
+        os.replace(tmp, LLM_SETTINGS_PATH)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def _edge_ips() -> dict[str, str]:
