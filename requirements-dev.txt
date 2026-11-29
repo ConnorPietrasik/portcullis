@@ -2,3 +2,6 @@
 # installs panel-api/requirements.txt, not this file.
 pytest>=8,<9
 ruff>=0.17,<0.18
+# main's import (test_main drives _gen_video_tail); pins track panel-api/requirements.txt
+fastapi>=0.115,<1
+httpx>=0.27,<1

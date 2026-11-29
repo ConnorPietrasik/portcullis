@@ -372,6 +372,40 @@ def test_load_jobs_coerces(tmp_path, monkeypatch):
         "order": ["a"],
     }))
     assert g.load_jobs()["order"] == ["a", "b"]  # a record missing from order is appended
+    # a poisoned store: bare NaN/Infinity (json.dumps writes them — the
+    # serializer 500s on those), a bool, a non-number (junk) — all coerce to
+    # None; a non-finite anywhere in the record (params, …) too; a missing
+    # progress key stays missing
+    p.write_text(json.dumps({
+        "seq": 6,
+        "jobs": {
+            "n": {"id": "n", "state": "queued", "progress": float("nan")},
+            "i": {"id": "i", "state": "queued", "progress": float("inf")},
+            "b": {"id": "b", "state": "queued", "progress": True},
+            "s": {"id": "s", "state": "queued", "progress": "42"},
+            "ok": {"id": "ok", "state": "queued", "progress": 42.5},
+            "q": {"id": "q", "state": "queued", "progress": 1.0, "params": {"seconds": float("inf")}},
+            "m": {"id": "m", "state": "queued"},
+        },
+        "order": ["n", "i", "b", "s", "ok", "q", "m"],
+    }))
+    s = g.load_jobs()
+    for jid in ("n", "i", "b", "s"):
+        assert s["jobs"][jid]["progress"] is None  # non-finite, bool, non-number → None
+    assert s["jobs"]["ok"]["progress"] == 42.5  # a finite number stands
+    assert (s["jobs"]["q"]["progress"], s["jobs"]["q"]["params"]["seconds"]) == (1.0, None)  # non-finite anywhere in the record → None
+    assert "progress" not in s["jobs"]["m"]  # load doesn't rewrite a record's shape
+
+
+def test_save_jobs_refuses_non_finite(tmp_path, monkeypatch):
+    # the write door: a non-finite float fails the save loudly and writes
+    # nothing (a bare NaN in the store would 500 the allow_nan=False polls)
+    p = tmp_path / "gen-jobs.json"
+    monkeypatch.setattr(g, "JOBS_PATH", p)
+    state = {"seq": 1, "jobs": {"j": {"id": "j", "state": "queued", "params": {"seconds": float("inf")}}}, "order": ["j"]}
+    with pytest.raises(ValueError):
+        g.save_jobs(state)
+    assert not p.exists()
 
 
 def test_load_caps_coerces(tmp_path, monkeypatch):

@@ -16,6 +16,7 @@ import base64
 import glob
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -2832,8 +2833,12 @@ async def _gen_video_tail(jid: str, base: str, final_prompt: str) -> None:
                 finished_at=time.time(),
             )
             return
-        if isinstance(v["progress"], (int, float)):
-            await _gen_mark(jid, progress=v["progress"])
+        p = v["progress"]
+        # a non-finite progress would blow the mark (save_jobs refuses bare
+        # NaN) and fail the job; a bool/string is junk the UI bar can't
+        # render — skip the mark, don't store it
+        if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p):
+            await _gen_mark(jid, progress=p)
         await asyncio.sleep(GEN_VIDEO_POLL_S)
     try:
         mp4, thumb = await _gen_await_request(_gen_video_content(base, vid), jid)
@@ -3299,10 +3304,11 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
                 raise HTTPException(400, "params.seed: want an integer ≥ -1 (-1 = random)")
             out["seed"] = v
         elif k == "seconds":
-            # Shape only (a positive number) — the model's own range (its
-            # chunks) is radiance's: its 400 "between X and Y seconds" is the
-            # failure the job records.
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v) > 0:
+            # Shape only (a positive finite number — a non-finite one would ride
+            # the record into the store and 500 the allow_nan=False polls); the
+            # model's own range (its chunks) is radiance's: its 400 "between X
+            # and Y seconds" is the failure the job records.
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < float(v) < math.inf:
                 raise HTTPException(400, "params.seconds: want a positive number of seconds")
             out["seconds"] = float(v)
     return out

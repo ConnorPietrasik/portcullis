@@ -399,6 +399,20 @@ def _empty_jobs() -> dict[str, Any]:
     return {"seq": 0, "jobs": {}, "order": []}
 
 
+def _scrub_non_finite(value: Any) -> Any:
+    """Bare NaN/Infinity in a record (a store written before save_jobs'
+    allow_nan=False door, or hand-edited) 500s the allow_nan=False poll
+    serializer — replace it with None on load, anywhere in the record
+    (progress, params, …)."""
+    if isinstance(value, dict):
+        return {k: _scrub_non_finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrub_non_finite(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
 def load_jobs() -> dict[str, Any]:
     """The job store, tolerating a missing/corrupt file (→ empty)."""
     try:
@@ -414,6 +428,13 @@ def load_jobs() -> dict[str, Any]:
     if isinstance(jobs, dict):
         for jid, job in jobs.items():
             if isinstance(jid, str) and isinstance(job, dict) and isinstance(job.get("state"), str):
+                job = _scrub_non_finite(job)
+                # a bool/string progress is junk the UI bar can't render —
+                # coerce it out of the poisoned store, only where present
+                # (load doesn't rewrite a record's shape)
+                p = job.get("progress")
+                if p is not None and not (isinstance(p, (int, float)) and not isinstance(p, bool)):
+                    job["progress"] = None
                 out["jobs"][jid] = job
     order = data.get("order")
     if isinstance(order, list):
@@ -428,7 +449,10 @@ def load_jobs() -> dict[str, Any]:
 
 
 def save_jobs(state: dict[str, Any]) -> None:
-    _atomic_write(JOBS_PATH, json.dumps(state, indent=2) + "\n", 0o600)
+    # allow_nan=False: a non-finite float must fail the write loudly, not ride
+    # into the store bare and 500 every allow_nan=False poll until the record
+    # is deleted (the load heal covers stores poisoned before this door)
+    _atomic_write(JOBS_PATH, json.dumps(state, indent=2, allow_nan=False) + "\n", 0o600)
 
 
 def _next_id(state: dict[str, Any]) -> str:
