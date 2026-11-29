@@ -725,7 +725,6 @@ def build_slots(instances: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any
             "mlens": dict(row["mlens"]),
             "max_px": dict(row["max_px"]),
             "paths": dict(row["paths"]),
-            "llm": row["llms"][0] if row["llms"] else None,
         }
     return slots
 

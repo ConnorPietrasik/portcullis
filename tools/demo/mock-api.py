@@ -1140,14 +1140,14 @@ def gen_view() -> dict:
             "assigned": [5], "holding": [5], "running": True,
             "container": CONTAINER_IDS["gpu-gentp1a"], "ip": "172.18.0.7",
             # the parking pair on one card
-            "models": SLOT_MODELS["gpu-gentp1a"], "mlens": SLOT_MLEN["gpu-gentp1a"], "llm": None,
+            "models": SLOT_MODELS["gpu-gentp1a"], "mlens": SLOT_MLEN["gpu-gentp1a"],
             "status": {"state": "running", "stops": [], "blockers": [], "busy": "gpu-gentp1a" in busy},
         },
         {
             "name": "gpu-gentp1b", "display": "Gen TP1-B", "cards": 1,
             "assigned": [6], "holding": [6], "running": True,
             "container": CONTAINER_IDS["gpu-gentp1b"], "ip": "172.18.0.8",
-            "models": SLOT_MODELS["gpu-gentp1b"], "mlens": SLOT_MLEN["gpu-gentp1b"], "llm": None,
+            "models": SLOT_MODELS["gpu-gentp1b"], "mlens": SLOT_MLEN["gpu-gentp1b"],
             "status": {"state": "running", "stops": [], "blockers": [], "busy": "gpu-gentp1b" in busy},
         },
         {
@@ -1158,7 +1158,7 @@ def gen_view() -> dict:
             "ip": "172.18.0.9" if t2_up else "",
             # the LONG-PASS seat: the video model + NoctQ-V4 at tp 2 (the bound
             # mirrors the config), for the passes a tp1 card cannot hold
-            "models": SLOT_MODELS["gpu-gentp2"], "mlens": SLOT_MLEN["gpu-gentp2"], "llm": None,
+            "models": SLOT_MODELS["gpu-gentp2"], "mlens": SLOT_MLEN["gpu-gentp2"],
             "status": {
                 "state": "running" if t2_up else "down-idle-stops",
                 "stops": [] if t2_up else ["gpu-gentp1a", "gpu-gentp1b"],

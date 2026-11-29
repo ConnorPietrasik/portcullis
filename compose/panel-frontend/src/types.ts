@@ -338,7 +338,6 @@ export interface GenSlot {
    *  model can be bound differently per slot, which is what routes a job: see
    *  GenModelInfo.mlen/mlen_min and gen_jobs.job_candidates. */
   mlens: Record<string, number>
-  llm: string | null
   status: GenSlotStatus
 }
 
