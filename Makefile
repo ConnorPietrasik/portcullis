@@ -1,4 +1,4 @@
-.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint
+.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck
 
 preflight:
 	bash setup/00-preflight.sh
@@ -75,6 +75,15 @@ lint:
 	@.venv-test/bin/pip install --quiet -r requirements-dev.txt
 	@.venv-test/bin/python -m ruff check .
 	@echo "lint: ok"
+
+## panel-frontend typecheck (dev-only: the checkout's node_modules — one-time
+## `npm install` in compose/panel-frontend; the same tsc runs in the Docker
+## build at step 5/7 of `make update`, so a failure there costs a full update
+## + rollback)
+typecheck:
+	@test -x compose/panel-frontend/node_modules/.bin/tsc || { echo "typecheck: no node_modules — run: (cd compose/panel-frontend && npm install)"; exit 1; }
+	@(cd compose/panel-frontend && ./node_modules/.bin/tsc --noEmit)
+	@echo "typecheck: ok"
 
 ## local sanity checks (no server needed): shell syntax + python syntax
 verify:
