@@ -387,6 +387,7 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
                         </button>
                       ) : (
                         <button
+                          title="saved cards when free, else the lowest free cards (re-lanes)"
                           disabled={busy !== null}
                           onClick={() =>
                             act(`start:${inst.name}`, () =>

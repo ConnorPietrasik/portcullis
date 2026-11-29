@@ -1326,10 +1326,14 @@ def slot_status(
     the ledger's fence (card → {for, note, bdf}), ``cards_total`` the pool
     size (0 in dev, where the engine is off).
 
-    The LANE is the card set a start would actually take — gpu_pool.plan_start's
-    two branches: the SAVED set when that branch would take it (shape-valid
-    for the slot's card need and not fenced by a reservation for another
-    service) — the yield reasons over ITS cards — else the FREE-GRAB: the
+    The LANE is the card set an ENGINE start would actually take — two branches
+    shaped like gpu_pool.plan_start's, but the saved-set condition is
+    slot_status' own: shape-valid for the slot's card need and not fenced by a
+    reservation for another service. It deliberately does NOT add plan_start's
+    "and unheld": a saved set held by other instances keeps the lane, and its
+    holders become the stops/blockers below — the engine waits on the lane
+    instead of re-laning (plan_start's admin Start and plan_boot re-lane).
+    The yield reasons over the saved lane's cards; else the FREE-GRAB: the
     slot's OWN reserved cards first, then the lowest unheld, then (only if
     still short) the LOWEST cards the IDLE gen slots hold, until the need is
     met (a card reserved for ANOTHER service is fenced — the grab skips it).
@@ -1359,9 +1363,11 @@ def slot_status(
             continue
         n = int(slot.get("cards") or 1)
         saved = slot["assigned"]
-        # The plan's saved-set branch would take it (gpu_pool._saved_set_usable
-        # + in-range): the lane is the saved cards. Anything else (no saved
-        # set, a shape drift, a reservation fence) lands in the free-grab lane.
+        # The saved lane, by slot_status' own condition (shape-valid + not
+        # fenced — NOT plan_start's "and unheld"): the lane is the saved cards
+        # even while other instances hold them (those holders are the
+        # stops/blockers below). Anything else (no saved set, a shape drift,
+        # a reservation fence) lands in the free-grab lane.
         saved_lanes = (
             isinstance(saved, list)
             and len(saved) == n
