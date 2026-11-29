@@ -28,6 +28,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const expectedPath = "/usr/local/libexec/panel-do"
@@ -722,12 +723,23 @@ var ansiRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
 func stripANSI(s string) string { return ansiRe.ReplaceAllString(s, "") }
 
-// tailStr — last n bytes of a (trimmed) string: git/docker error output
-// appends the useful line ("fatal: …") to the end.
+// stripLead — drop the leading UTF-8 continuation bytes a byte cut can
+// leave behind (a cut that lands mid-rune). Invalid bytes elsewhere can
+// remain — panel-api decodes with errors="replace".
+func stripLead(s string) string {
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+// tailStr — last n bytes of a (trimmed) string, cut aligned to a rune
+// boundary: git/docker error output appends the useful line ("fatal: …")
+// to the end.
 func tailStr(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > n {
-		s = "…" + s[len(s)-n:]
+		s = "…" + stripLead(s[len(s)-n:])
 	}
 	return s
 }
@@ -742,7 +754,7 @@ func tailLines(path string, n, maxBytes int) string {
 	if len(data) > maxBytes {
 		data = data[len(data)-maxBytes:]
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	lines := strings.Split(strings.TrimSpace(stripLead(string(data))), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
@@ -1376,13 +1388,10 @@ func servitorVMRestart(ctx context.Context, args []string, logf func(string, ...
 // servitorScriptTail — the shared exec tail for sync/doctor: on success the
 // script's stdout IS the result (sync's success marker, the doctor's GREEN
 // line) — print its last 4 KB to stdout (the panel surfaces the action's
-// stdout) and log the full output to journald; on failure the same output
+// stdout) and log the same tail to journald; on failure the same output
 // rides the error (panel-api surfaces it in the response).
 func servitorScriptTail(what, script, out string, err error, logf func(string, ...any)) error {
-	out = strings.TrimSpace(out)
-	if len(out) > 4096 {
-		out = "…" + out[len(out)-4096:]
-	}
+	out = tailStr(out, 4096)
 	if err != nil {
 		logf("servitor-%s failed (%v):\n%s", what, err, out)
 		return fmt.Errorf("servitor-%s: %v\n%s", what, err, out)

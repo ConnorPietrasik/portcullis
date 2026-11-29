@@ -648,9 +648,12 @@ _containers_cache: dict[str, Any] = {"data": None, "at": 0.0}
 
 
 def _sudo_panel_do(action: str, args: list[str], timeout: float) -> subprocess.CompletedProcess:
+    # errors='replace': panel-do output is mostly ours but embeds script
+    # output — an invalid byte must surface as U+FFFD, not a decode 500
+    # that loses the failure detail.
     return subprocess.run(
         ["sudo", "-n", PANEL_DO, action, *args],
-        capture_output=True, text=True, timeout=timeout,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
     )
 
 

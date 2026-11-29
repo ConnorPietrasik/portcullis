@@ -36,10 +36,14 @@ def log(msg: str) -> None:
 
 
 def panel_do(*args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
+    # same decode contract as main._sudo_panel_do — an invalid byte must
+    # not kill a boot autostart run
     return subprocess.run(
         ["sudo", "-n", PANEL_DO, *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 
