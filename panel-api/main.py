@@ -2164,6 +2164,7 @@ def _gen_sweep_zips() -> list[str]:
 
 _gen_http: Optional[httpx.AsyncClient] = None  # created in lifespan
 _gen_tasks: dict[str, asyncio.Task] = {}  # job id → in-flight task
+_gen_orphan_log_at: Optional[float] = None  # the orphan sweep's failure print, rate-limited (the tick is 2 s); None = never logged
 _gen_gc_at: float = 0.0
 _gen_caps_at: float = 0.0
 _gen_dev_logged: bool = False
@@ -2305,35 +2306,51 @@ def _gen_requeue(jid: str, reason: str) -> None:
 
 
 def _gen_reap_stale() -> None:
-    """Startup: no in-flight tasks exist in this process. A RUNNING job with
-    a radiance id survives (the tick re-attaches its poll — radiance kept the
-    video); the pre-request in-flight states (STARTING/ENHANCING/LOADING) are
-    lossless to re-run → back to QUEUED, slot claim released (the slot start
-    is idempotent, the enhancement simply runs again); only a RUNNING request
-    that was in flight in the dead process (an image, or a video whose submit
-    had not recorded its id — an orphan on the slot) → failed, with a say-so."""
+    """Startup: no in-flight tasks exist in this process — every in-flight
+    record is orphaned (the arms are gen_jobs.reconcile_taskless, shared
+    with the tick's orphan sweep)."""
     now = time.time()
     with gen_jobs.gen_lock():
         store = gen_jobs.load_jobs()
-        changed = False
-        for job in store["jobs"].values():
-            state = job.get("state")
-            if state not in gen_jobs.IN_FLIGHT_STATES:
-                continue
-            if state == gen_jobs.RUNNING:
-                if job.get("radiance_video_id"):
-                    continue  # the tick re-attaches its poll (radiance kept the video)
-                job["state"] = gen_jobs.FAILED
-                job["error"] = "panel-api restarted mid-job"
-                job["finished_at"] = now
-            else:
-                job["state"] = gen_jobs.QUEUED
-                job["slot"] = None  # the next tick re-picks a candidate
-                job["started_at"] = None
-                job["error"] = "panel-api restarted before the gen request — re-queued"
-            changed = True
-        if changed:
+        if gen_jobs.reconcile_taskless(
+            store["jobs"],
+            frozenset(),
+            now,
+            "panel-api restarted mid-job",
+            "panel-api restarted before the gen request — re-queued",
+        ):
             gen_jobs.save_jobs(store)
+
+
+def _gen_reconcile_orphans(live_ids: frozenset[str]) -> None:
+    """The tick's live reconciliation: an in-flight record with no live task
+    is orphaned — a state write failed on the task's exit path (a full disk:
+    the failed write never reaches the rename, the store still loads with
+    the record in flight), or the store was hand-edited. Same arms as the
+    boot reaper (gen_jobs.reconcile_taskless); the freed seat is claimable
+    in this same tick (the sweep runs before the claims) — without this pass
+    only a restart freed it. A failure of THIS write is printed (rate-limited)
+    and retried next tick, never raised (it must not eat this tick's claims).
+    Call via to_thread like the tick's other store work; ``live_ids`` is
+    snapshotted by the caller on the loop thread, where only the tick and
+    the tasks' finallys mutate _gen_tasks.
+    """
+    global _gen_orphan_log_at
+    try:
+        with gen_jobs.gen_lock():
+            store = gen_jobs.load_jobs()
+            if gen_jobs.reconcile_taskless(
+                store["jobs"],
+                live_ids,
+                time.time(),
+                "the job's task died mid-run (a state write failed) — a render may have finished on the slot unseen",
+                "the job's task died before its gen request (a state write failed) — re-queued",
+            ):
+                gen_jobs.save_jobs(store)
+    except Exception as e:
+        if _gen_orphan_log_at is None or time.monotonic() - _gen_orphan_log_at >= 60.0:
+            _gen_orphan_log_at = time.monotonic()
+            print(f"gen orphan sweep failed: {type(e).__name__}: {e}", flush=True)
 
 
 # ── instance start (engine-driven, the GPU view's start without the admin) ──
@@ -3008,7 +3025,7 @@ async def _gen_run_job(jid: str, slot: str) -> None:
 
 
 async def _gen_resume_video(jid: str) -> None:
-    """Re-attach to a video poll after a panel restart (radiance kept the
+    """Re-attach to a video poll (radiance kept the
     job — its id is in the record). The slot must still be up: if it went
     down, the in-memory video is gone and the job says so."""
     try:
@@ -3022,7 +3039,7 @@ async def _gen_resume_video(jid: str) -> None:
             await _gen_mark(
                 jid,
                 state=gen_jobs.FAILED,
-                error="panel-api restarted and the slot is down — the in-progress video was lost",
+                error="the slot is down — the in-progress video was lost",
                 finished_at=time.time(),
             )
             return
@@ -3039,11 +3056,15 @@ async def _gen_resume_video(jid: str) -> None:
 async def _gen_tick() -> None:
     w = await asyncio.to_thread(_gen_world)
     slots, status = w["slots"], w["status"]
-    # 1. re-attach orphaned video polls (a restart kept the jobs; radiance
-    #    kept the videos)
+    # 1. re-attach orphaned video polls (radiance kept the videos)
     for jid, job in w["jobs"].items():
         if job.get("state") == gen_jobs.RUNNING and job.get("radiance_video_id") and jid not in _gen_tasks:
             _gen_tasks[jid] = asyncio.create_task(_gen_resume_video(jid))
+    # 1b. the orphan sweep (a task died on a failed state write, or the store
+    #     was hand-edited): after the re-attach (its polls are in _gen_tasks
+    #     now, so the sweep spares them) and before the claims, so a freed
+    #     seat can be claimed in this same tick
+    await asyncio.to_thread(_gen_reconcile_orphans, frozenset(_gen_tasks))
     # 2. claim queued jobs (FIFO — the order list is oldest first). The
     # state view is reloaded PER JOB: a claim made earlier in this tick must
     # be visible to the next job's admission check, or a cap would be
@@ -3200,9 +3221,9 @@ async def _gen_engine_loop() -> None:
         try:
             # Idle fast-path: a tick builds the fleet world (two panel-do
             # spawns) — with the queue empty and nothing in flight there is
-            # nothing to claim or re-attach, so a local state-file read skips
-            # the tick. In-flight counts even with an empty queue: the
-            # re-attach pass (a restart's orphans) runs only in a tick.
+            # nothing to claim, re-attach or sweep, so a local state-file
+            # read skips the tick. In-flight counts even with an empty queue:
+            # the re-attach and orphan-sweep passes run only in a tick.
             # Deliberately NOT a `continue` — the age-GC below runs on idle
             # ticks too: a drained queue is exactly when stale artifacts
             # would otherwise sit un-GC'd until the next job (or forever

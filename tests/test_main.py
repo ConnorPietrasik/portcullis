@@ -70,3 +70,69 @@ def test_validate_params_seconds_refuses_non_finite():
         with pytest.raises(HTTPException):
             main._gen_validate_params("video", {"seconds": v})
     assert main._gen_validate_params("video", {"seconds": 12})["seconds"] == 12.0
+
+
+def _seed_orphan(monkeypatch, tmp_path, state, **fields):
+    """A store with one in-flight record and no live task — the orphan the
+    boot reaper used to be the only healer of."""
+    p = tmp_path / "gen-jobs.json"
+    monkeypatch.setattr(g, "JOBS_PATH", p)
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("M", "image", "prompt", False, {}, "u")["id"]
+    g.update_job(jid, lambda j: j.update(state=state, slot="s1", **fields))
+    return jid
+
+
+def test_orphan_sweep_heals_without_restart(tmp_path, monkeypatch):
+    jid = _seed_orphan(monkeypatch, tmp_path, "starting")
+    main._gen_reconcile_orphans(frozenset())
+    job = g.get_job(jid)
+    # lossless arm: back to QUEUED, seat released, the reason says why
+    assert (job["state"], job["slot"], job["started_at"]) == (g.QUEUED, None, None)
+    assert "state write failed" in job["error"] and "re-queued" in job["error"]
+    # RUNNING without a radiance id: failed, with the unseen-render say-so
+    g.update_job(jid, lambda j: j.update(state="running", slot="s1"))
+    main._gen_reconcile_orphans(frozenset())
+    job = g.get_job(jid)
+    assert job["state"] == g.FAILED
+    assert "unseen" in job["error"]
+    # a live task is spared (the predicate is the point, not the arms)
+    g.update_job(jid, lambda j: j.update(state="starting", slot="s1"))
+    main._gen_reconcile_orphans(frozenset({jid}))
+    assert g.get_job(jid)["state"] == g.STARTING
+
+
+def test_orphan_sweep_survives_its_own_write_failure(tmp_path, monkeypatch, capsys):
+    """A store that stays unwritable: the sweep's own save raises, it prints
+    (rate-limited) instead of killing the tick, and heals on the first tick
+    the write succeeds again — no restart."""
+    jid = _seed_orphan(monkeypatch, tmp_path, "loading")
+    real_save = g.save_jobs
+
+    def boom(state):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(g, "save_jobs", boom)
+    monkeypatch.setattr(main, "_gen_orphan_log_at", None)  # never logged — the first failure must print
+    main._gen_reconcile_orphans(frozenset())  # must not raise
+    assert "gen orphan sweep failed" in capsys.readouterr().out
+    main._gen_reconcile_orphans(frozenset())  # rate-limited: no second line within 60 s
+    assert "gen orphan sweep failed" not in capsys.readouterr().out
+    assert g.get_job(jid)["state"] == g.LOADING  # still orphaned while the store is dead
+    # the transient clears — the next sweep heals the orphan
+    monkeypatch.setattr(g, "save_jobs", real_save)
+    main._gen_reconcile_orphans(frozenset())
+    assert g.get_job(jid)["state"] == g.QUEUED
+
+
+def test_reap_stale_boot_form(tmp_path, monkeypatch):
+    """The boot reaper rides the shared policy: empty live set, the restart
+    reasons (the reason strings are UI-visible — pin them)."""
+    jid = _seed_orphan(monkeypatch, tmp_path, "loading")
+    main._gen_reap_stale()
+    job = g.get_job(jid)
+    assert (job["state"], job["slot"]) == (g.QUEUED, None)
+    assert job["error"] == "panel-api restarted before the gen request — re-queued"
+    g.update_job(jid, lambda j: j.update(state="running", slot="s1"))
+    main._gen_reap_stale()
+    assert g.get_job(jid)["error"] == "panel-api restarted mid-job"

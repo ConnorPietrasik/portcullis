@@ -217,6 +217,56 @@ def test_enhance_admission():
     assert g.enhance_admission(dict(list(jobs.items())[:-1])) == (True, "")  # global, not per slot
 
 
+# ── orphan reconciliation (an in-flight record with no live task) ─────────
+
+
+def test_reconcile_taskless_skips():
+    jobs = {
+        **J(1, "queued"),
+        **J(2, "completed"),
+        **J(3, "starting"),  # a live task owns it
+        **J(4, "running"),   # a live task owns it
+        **J(5, "running"),   # the re-attach pass owns it
+    }
+    jobs["j5"]["radiance_video_id"] = "vid"
+    assert g.reconcile_taskless(jobs, frozenset({"j3", "j4"}), 1.0, "F", "R") is False
+    assert jobs["j3"]["state"] == "starting"
+    assert jobs["j5"]["state"] == "running"
+
+
+@pytest.mark.parametrize("st", ["starting", "enhancing", "loading"])
+def test_reconcile_taskless_pre_request_requeues(st):
+    jobs = J(1, st)
+    jobs["j1"].update(slot="s1", started_at=9.0)
+    assert g.reconcile_taskless(jobs, frozenset(), 1.0, "F", "R") is True
+    # lossless arm: the seat is released, the next tick re-picks and re-runs
+    assert (jobs["j1"]["state"], jobs["j1"]["slot"], jobs["j1"]["started_at"], jobs["j1"]["error"]) == ("queued", None, None, "R")
+
+
+def test_reconcile_taskless_running_arms():
+    now = 1.0
+    jobs = J(1, "running")
+    assert g.reconcile_taskless(jobs, frozenset(), now, "F", "R") is True
+    # the request may have landed on the slot — failed, with the say-so
+    assert (jobs["j1"]["state"], jobs["j1"]["error"], jobs["j1"]["finished_at"]) == ("failed", "F", now)
+    jobs = J(2, "running")
+    jobs["j2"]["radiance_video_id"] = "vid"
+    assert g.reconcile_taskless(jobs, frozenset(), now, "F", "R") is False  # re-attach owns it
+
+
+def test_reconcile_taskless_frees_the_lane():
+    # the wedge: a task-less STARTING holds a claimed seat (the one-model
+    # rule blocks another model) — the sweep frees it without a restart
+    jobs = {**J(0, "queued", model="B"), **J(1, "starting", model="A")}
+    assert g.claim_admission(jobs, "s", "j0")[0] is False
+    assert g.reconcile_taskless(jobs, frozenset(), 1.0, "F", "R") is True
+    assert g.claim_admission(jobs, "s", "j0") == (True, "")
+    # the boot form (no live tasks) reconciles every in-flight state at once
+    jobs = {**J(1, "starting"), **J(2, "enhancing"), **J(3, "loading"), **J(4, "running")}
+    assert g.reconcile_taskless(jobs, frozenset(), 1.0, "F", "R") is True
+    assert {j["state"] for j in jobs.values()} == {"queued", "failed"}
+
+
 # ── fit ────────────────────────────────────────────────────────────────────
 
 

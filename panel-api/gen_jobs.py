@@ -561,10 +561,11 @@ def job_visible(job: dict[str, Any], who: Optional[str]) -> bool:
 
 def has_work(jobs: dict[str, Any]) -> bool:
     """Any job needing the engine's attention — a QUEUED one (claimable) or an
-    in-flight one (its task may need the tick's re-attach pass after a
-    restart). The engine loop's idle fast-path: False means a tick would do
-    nothing, so the caller skips the fleet world build (two panel-do spawns)
-    and pays only the local state-file read."""
+    in-flight one: after a restart its task may need the tick's re-attach
+    pass, and with the task dead its seat needs the orphan sweep. The engine
+    loop's idle fast-path: False means a tick would do nothing, so the caller
+    skips the fleet world build (two panel-do spawns) and pays only the local
+    state-file read."""
     return any(j.get("state") in IN_FLIGHT_STATES or j.get("state") == QUEUED for j in jobs.values())
 
 
@@ -1067,6 +1068,47 @@ def claim_gen_phase(jid: str, slot: str) -> Optional[dict[str, Any]]:
         job["state"] = LOADING
         save_jobs(store)
         return dict(job)
+
+
+def reconcile_taskless(
+    jobs: dict[str, Any],
+    live_ids: frozenset[str],
+    now: float,
+    fail_reason: str,
+    requeue_reason: str,
+) -> bool:
+    """Reconciliation pass over an in-memory store (the caller holds
+    gen_lock() and saves): an in-flight record with no live task is orphaned —
+    its task died on a failed state write (the failed write never reaches the
+    rename, so the store still loads with the record in flight), or the store
+    was hand-edited. An unreconciled orphan holds its claimed seat forever
+    (claim_admission counts every in-flight state) — this pass is what frees
+    it. Arms: RUNNING with a radiance id stays (the tick's re-attach pass owns
+    it — radiance kept the video); RUNNING without one is failed (the gen
+    request may have landed on the slot unseen); the pre-request states
+    (STARTING/ENHANCING/LOADING) are lossless to re-run — back to QUEUED with
+    the slot claim released (the slot start is idempotent, the enhance rewrite
+    simply runs again, no gen request was sent). The caller supplies the
+    reasons; at boot no tasks exist, so pass an empty ``live_ids``. Returns
+    whether anything changed."""
+    changed = False
+    for job in jobs.values():
+        state = job.get("state")
+        if state not in IN_FLIGHT_STATES or job.get("id") in live_ids:
+            continue
+        if state == RUNNING:
+            if job.get("radiance_video_id"):
+                continue  # the re-attach pass owns it
+            job["state"] = FAILED
+            job["error"] = fail_reason
+            job["finished_at"] = now
+        else:
+            job["state"] = QUEUED
+            job["slot"] = None  # the next tick re-picks a candidate
+            job["started_at"] = None
+            job["error"] = requeue_reason
+        changed = True
+    return changed
 
 
 def slot_pass(slot: dict[str, Any], model: str) -> int:
