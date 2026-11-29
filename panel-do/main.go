@@ -1149,8 +1149,7 @@ func autoupdateToggle(ctx context.Context, args []string, logf func(string, ...a
 // The servitor VM is a separate project (its own repo, checked out on the
 // host at /opt/servitor-repo) that portcullis hosts on the edge segment:
 // a libvirt domain on the edge bridge, reached by a plain file-provider
-// route (traefik/dynamic/servitor.yml — invariant 2 holds: the route is a
-// file, no docker.sock). The app authenticates no user: the edge auth
+// route (traefik/dynamic/servitor.yml — no docker.sock). The app authenticates no user: the edge auth
 // chain gates the human, and the servitor-edge middleware's credential
 // (X-Servitor-Edge-Key, invariant 3 in the servitor repo) is what the app
 // re-verifies on every route — the VM's own nftables admits the port from

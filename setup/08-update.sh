@@ -33,7 +33,7 @@
 #                               world rolls back on its own (shape AND image).
 #                               It inherits UPDATE_DOCTOR (0 skips its
 #                               precheck + verify doctors too).
-#                               INVARIANT 9: the scripts this tail root-execs
+#                               The scripts this tail root-execs
 #                               live in an admin-editable checkout OUTSIDE
 #                               panel-do — the bash ones (deploy/update.sh +
 #                               its siblings sync/doctor.sh +
@@ -299,7 +299,7 @@ if [[ "${SERVITOR_UPDATE:-1}" == "1" ]]; then
       # steps (non-gating, as designed).
       info "servitor: the VM is shut off (planned downtime) — leaving it asleep: its update would wake it via the image swap (start it when you want the float: sudo virsh start servitor — the next tick then applies the update)"
     else
-      # INVARIANT 9 on this path (see the header): every script the tail
+      # Every script the tail
       # root-execs passes managed_script_check before any exec; the executed
       # resolve_target.py rides the chain check (replaceability) +
       # managed_data_check (in-place modification, which the chain alone

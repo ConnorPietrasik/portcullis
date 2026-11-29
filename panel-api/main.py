@@ -53,7 +53,7 @@ if DEV_MODE:  # local development: keep the file in the checkout, not /opt
 
 MANAGE_LABEL = "panel.manage"
 CATEGORY_LABEL = "panel.category"  # Services view group (collapsible); absent → "Other"
-PRIVATE_LABEL = "gpu.private"  # fleet instance with NO public host (invariant 6; value "true")
+PRIVATE_LABEL = "gpu.private"  # fleet instance with NO public host (value "true")
 CONTAINER_VERBS = frozenset({"start", "stop", "restart"})
 CID_RE = re.compile(r"^[0-9a-f]{12}$")  # mirrors panel-do's containerIDRe
 ARG_RE = re.compile(r"^[ -~]{1,128}$")  # mirrors panel-do's base arg validation
@@ -1610,7 +1610,7 @@ def llm_settings_put(body: LLMSettingsBody, _admin: Optional[str] = Depends(requ
 # by panel-api + the boot oneshot under gpu_pool.gpu_lock(). The OVERRIDE
 # (gpu-pool-override.yml) is its compose projection (ROCR_VISIBLE_DEVICES per
 # instance); every compose render that can create/recreate a fleet container
-# includes it (invariant 7) so `make update` recreates keep the assignment.
+# includes it so `make update` recreates keep the assignment.
 # LIVE holds come from the containers themselves (panel-do gpu-live) — the
 # ledger is never consulted for "what is up". Privileged work is panel-do
 # (gpu-fleet / gpu-live / gpu-apply / gpu-stop); this section only computes

@@ -509,8 +509,7 @@ managed_script_check() { # <script> — the bash mirror of panel-do's checkManag
   # deploy/resolve_target.py, runs under an interpreter — its file-level
   # writability is managed_data_check's; its replaceability rides this
   # chain). A swapped script is root code execution — the check, not the
-  # ownership, is the control. Invariant 9 (AGENTS.md): a writable checkout
-  # is a security incident, not a perms quirk.
+  # ownership, is the control.
   local script="$1" d mode uid first
   local panel_uid
   panel_uid="$(id -u panel 2>/dev/null || true)" # absent user → owner checks skipped (Go: same)
@@ -581,8 +580,7 @@ managed_data_check() { # <file> — the FILE-LEVEL part of checkManagedScript's
   # managed_script_check (same checkout, same walk). What this adds is the
   # case the chain alone does not catch: IN-PLACE MODIFICATION of a file a
   # local user can write (same inode, new contents) — root code execution on
-  # the next exec, exactly like a swapped script. Invariant 9 (AGENTS.md): a
-  # writable checkout is a security incident, not a perms quirk.
+  # the next exec, exactly like a swapped script.
   local file="$1" mode uid
   local panel_uid
   panel_uid="$(id -u panel 2>/dev/null || true)" # absent user → owner checks skipped (Go: same)

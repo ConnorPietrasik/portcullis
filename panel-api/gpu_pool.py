@@ -6,8 +6,8 @@ State split:
   bdf}). Writers: panel-api + the boot oneshot, serialized on gpu_lock().
 - OVERRIDE (gpu-pool-override.yml): the ledger's compose projection
   (ROCR_VISIBLE_DEVICES per instance), rendered ONLY from the ledger. Every
-  compose render that can create/recreate a fleet container includes it
-  (invariant 7); the base file's card set stays the fallback for a fully
+  compose render that can create/recreate a fleet container includes it;
+  the base file's card set stays the fallback for a fully
   hand-run compose. Allocations for services no longer in the fleet are
   pruned from the override on every render but kept in the ledger: inert
   there, and re-adding a block under the same name re-uses the old set
