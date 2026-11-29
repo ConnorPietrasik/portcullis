@@ -72,8 +72,9 @@ async def lifespan(_app: FastAPI):
     # a file was hand-removed.
     gpu_pool.ensure_state_files()
     # read=300 s: a wedged instance (accepts TCP, goes silent on a ROCm init
-    # hang) must not park the client forever — the deadline fails it, and the
-    # cooldown + /health probe steer the next request down the list.
+    # hang) must not park the client forever — the deadline fails it and marks
+    # the instance freshly down, and the /health probe steers the next request
+    # down the list.
     _llm_http = httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=5.0, read=300.0, pool=5.0))
     # Gen: its own client — a render can sit 30+ min on the read.
     _gen_http = httpx.AsyncClient(timeout=httpx.Timeout(1800.0, connect=5.0, read=1800.0, pool=5.0))
@@ -1159,7 +1160,6 @@ def update_preview(_admin: Optional[str] = Depends(require_admin)) -> dict[str, 
 LLM_PROBE_INTERVAL_S = 30.0  # background /health refresh per instance
 LLM_PROBE_TIMEOUT_S = 3.0  # /health budget (connect+read)
 LLM_STALE_AFTER_S = 90.0  # a cached "up" older than this forces an on-demand re-probe
-LLM_COOLDOWN_S = 30.0  # passive: a failed proxied request parks the instance this long
 LLM_MAX_ORDER = 8
 # Hard cap on /v1 request bodies (bytes). Buffering is intrinsic to the
 # fallback router (the instance is picked per request, and a 5xx must fall
@@ -1191,7 +1191,6 @@ HOP_BY_HOP = frozenset(
 
 _llm_http: Optional[httpx.AsyncClient] = None  # created in lifespan
 _llm_health: dict[str, dict[str, Any]] = {}  # name → {"up": bool, "at": float, "err": str}
-_llm_down_until: dict[str, float] = {}  # name → monotonic cooldown end (passive failures)
 _edge_ips_cache: dict[str, Any] = {"data": None, "at": 0.0}
 EDGE_IPS_TTL = 5.0  # IPs only change when a container is (re)created
 
@@ -1293,7 +1292,6 @@ async def _llm_probe_loop() -> None:
         # forget names removed from the order (keeps the status map clean)
         for name in [n for n in _llm_health if n not in order]:
             del _llm_health[name]
-            _llm_down_until.pop(name, None)
 
 
 def _gpu_fleet() -> list[dict[str, str]]:
@@ -1550,7 +1548,6 @@ async def llm_proxy(path: str, request: Request):
             )
         except httpx.HTTPError as e:
             _llm_mark(name, False, type(e).__name__)
-            _llm_down_until[name] = time.monotonic() + LLM_COOLDOWN_S
             reasons.append(f"{name}: {type(e).__name__}")
             continue
         if upstream.status_code >= 500:
@@ -1559,7 +1556,6 @@ async def llm_proxy(path: str, request: Request):
             # client.
             await upstream.aclose()
             _llm_mark(name, False, f"HTTP {upstream.status_code}")
-            _llm_down_until[name] = time.monotonic() + LLM_COOLDOWN_S
             reasons.append(f"{name}: HTTP {upstream.status_code}")
             continue
         return await _llm_stream(upstream)
