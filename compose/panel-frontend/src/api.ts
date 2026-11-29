@@ -15,9 +15,10 @@ export class NotModified extends Error {}
 export class NotFound extends Error {}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  // headers last: a spread first would let init.headers replace the merge
   const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })
   if (res.status === 304) throw new NotModified()
   if (res.status === 404) {
