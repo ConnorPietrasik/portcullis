@@ -76,6 +76,8 @@ cd compose/panel-frontend && npm install && npm run dev
 
 (vite proxies API calls to localhost:8010)
 
+Pre-push gates in the checkout (dev-only): `make verify` (bash syntax + shellcheck + python syntax), `make lint` (ruff), `make test` (pytest on the pure logic), `make typecheck` (frontend tsc).
+
 ## Day 2
 
 - **Stack updates** = `make update`: one command for everything, requires `make doctor` before running, syncs the repo to the server (compose, routes, authelia, panel-frontend, searxng configs, `.env`) + floats package versions within their declared lines + auto-rollback. Details: [RUNBOOK → Updates](docs/RUNBOOK.md#updates)

@@ -3,7 +3,7 @@
 # verification step from docs/RUNBOOK.md as one pass/fail report.
 # Run ON THE SERVER: make doctor
 set -uo pipefail  # deliberately NOT -e — every check runs; report everything
-# shellcheck disable=SC1091
+# shellcheck source=setup/envload.sh
 source "$(dirname "$(realpath "$0")")/envload.sh"
 
 C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_R=$'\033[1;31m'; C_D=$'\033[2m'; C_0=$'\033[0m'

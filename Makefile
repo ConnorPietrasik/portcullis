@@ -1,4 +1,4 @@
-.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck
+.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck shellcheck
 
 preflight:
 	bash setup/00-preflight.sh
@@ -69,6 +69,13 @@ test:
 	@rm -rf panel-api/__pycache__ tests/__pycache__
 	@echo "test: ok"
 
+## shellcheck over the setup/ + tools/ bash (dev-only; -S warning, -x to
+## follow literal sources; clean on 0.9–0.11 — newer releases may add checks)
+shellcheck:
+	@command -v shellcheck >/dev/null || { echo "shellcheck: not installed — arch: sudo pacman -S shellcheck"; exit 1; }
+	@shellcheck -x -S warning setup/*.sh tools/*.sh
+	@echo "shellcheck: ok"
+
 ## ruff over the python (dev-only: .venv-test, policy in ruff.toml)
 lint:
 	@test -x .venv-test/bin/python && .venv-test/bin/python -m pip --version >/dev/null 2>&1 || { rm -rf .venv-test; python3 -m venv .venv-test; }
@@ -85,9 +92,10 @@ typecheck:
 	@(cd compose/panel-frontend && ./node_modules/.bin/tsc --noEmit)
 	@echo "typecheck: ok"
 
-## local sanity checks (no server needed): shell syntax + python syntax
+## local sanity checks (no server needed): shell syntax + shellcheck + python syntax
 verify:
 	@set -e; for f in setup/*.sh tools/*.sh; do bash -n "$$f"; done
+	@make --no-print-directory shellcheck
 	@python3 -m py_compile panel-api/main.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py ddns/ddns.py
 	@rm -rf panel-api/__pycache__ ddns/__pycache__  # py_compile always writes bytecode — don't litter
 	@echo "verify: ok"
