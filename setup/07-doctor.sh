@@ -1021,6 +1021,31 @@ else
 fi
 if systemctl is-enabled --quiet gpu-autostart 2>/dev/null; then
   ok "gpu-autostart.service enabled (fleet boot autostart)"
+  # enabled says nothing about this boot. A partial boot (a probe or a
+  # gpu-apply failure) exits 1 and leaves the oneshot failed — it never
+  # blocks boot, and unit runtime state doesn't survive a reboot, so a
+  # failed state here is always this boot's. Every instance skipped (no free
+  # cards) exits 0 — a legitimate no-op; the journal is the record. A
+  # never-run unit also reads Result=success (the default), so a clean run
+  # is credited only on an exit timestamp from this boot.
+  ga_state="$(systemctl show -p ActiveState --value gpu-autostart 2>/dev/null)"
+  if [[ $ga_state == failed ]]; then
+    ga_status="$(systemctl show -p ExecMainStatus --value gpu-autostart 2>/dev/null)"
+    warn "gpu-autostart failed this boot (status ${ga_status:-?}) — the boot fleet may be partial"
+    hint "journalctl -b -u gpu-autostart (per-instance reasons); the GPU view shows what's up — a partial fleet doesn't block boot"
+  else
+    ga_result="$(systemctl show -p Result --value gpu-autostart 2>/dev/null)"
+    ga_ts="$(systemctl show -p ExecMainExitTimestamp --value gpu-autostart 2>/dev/null)"
+    ga_epoch=""
+    [[ -n $ga_ts ]] && ga_epoch="$(date -d "$ga_ts" +%s 2>/dev/null || true)"
+    ga_this_boot=no
+    [[ -n $ga_epoch ]] && (( ga_epoch >= $(date +%s) - $(awk '{print int($1)}' /proc/uptime) )) && ga_this_boot=yes
+    if [[ $ga_result == success && $ga_this_boot == yes ]]; then
+      ok "gpu-autostart ran this boot: success"
+    else
+      skip "gpu-autostart hasn't completed a run this boot yet (state: ${ga_state:-?}) — check again once boot settles"
+    fi
+  fi
 else
   warn "gpu-autostart.service not enabled — the fleet won't auto-start on boot"; hint "make api (installs + enables it)"
 fi

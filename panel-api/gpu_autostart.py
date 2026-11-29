@@ -8,9 +8,13 @@ set that comes up is conflict-free by construction. The panel's GPU view is
 the source of truth afterwards (the ledger converges on what actually
 started; skipped instances show down, with the reason in the journal).
 
-stdout/stderr go to the journal (journalctl -u gpu-autostart). Exits 0 even
-when nothing (or some instances) could not start — a fleet partial at boot
-must never wedge or mask the rest of the boot sequence.
+stdout/stderr go to the journal (journalctl -u gpu-autostart). Exits 1 when
+a fleet probe (gpu-fleet, gpu-live, no visible GPUs) or any instance's
+gpu-apply fails — and on any timeout/exception: a failed oneshot never
+blocks boot (nothing Requires= it), and its failed state is how a partial
+boot stays visible — `make doctor` checks it, per-instance reasons are in
+the journal. Exits 0 when the list is empty or every instance was skipped
+(nothing applied — the skip reasons are in the journal).
 """
 
 from __future__ import annotations
