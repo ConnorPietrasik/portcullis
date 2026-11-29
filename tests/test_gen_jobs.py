@@ -503,6 +503,18 @@ def test_create_job_trim_keeps_in_flight(monkeypatch):
     assert (len(saved["jobs"]), len(saved["order"])) == (n + 1, n + 1)  # grows until it finishes
 
 
+def test_card_field_census(monkeypatch):
+    """The card classification names every create_job record key (the note
+    in gen_jobs): an unclassified field, or a stale name, fails here."""
+    monkeypatch.setattr(g, "load_jobs", lambda: {"seq": 0, "jobs": {}, "order": []})
+    monkeypatch.setattr(g, "save_jobs", lambda s: None)
+    job = g.create_job("M", "image", "p", False, {}, None)
+    card, hidden = set(g.JOB_CARD_FIELDS), set(g.JOB_CARD_HIDDEN)
+    assert card | hidden == set(job)  # every record key is classified
+    assert not (card & hidden)  # a key is on the card or hidden, not both
+    assert set(g.MACHINE_CARD_DROP) <= card  # the machine drops card fields only
+
+
 # ── config parsing ──────────────────────────────────────────────────────────
 
 # shaped like the shipped configs (compose/gpu-configs/gpu-gentp1a.yaml)

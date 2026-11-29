@@ -3354,15 +3354,17 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
 # every tick: the poll always reaches the server, it never serves a stale
 # body.
 GEN_CARD_TEXT_CHARS = 200
-_GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt")
+# The card field sets live in gen_jobs beside the record shape (the note
+# there): the machine card is a subset of the admin's.
+_GEN_CARD_KEEP = gen_jobs.JOB_CARD_FIELDS
+_MACHINE_CARD_KEEP = tuple(k for k in gen_jobs.JOB_CARD_FIELDS if k not in gen_jobs.MACHINE_CARD_DROP)
 
 
-def _gen_card(j: dict[str, Any]) -> dict[str, Any]:
-    """The page projection of a job record: the modal-only fields out (params,
-    the radiance video id, the enhanced prompt — see the note above), the
-    remaining long text fields clipped (the full record is one GET away, by
-    id)."""
-    c = {k: v for k, v in j.items() if k not in _GEN_CARD_DROP}
+def _gen_card(j: dict[str, Any], keep: tuple[str, ...] = _GEN_CARD_KEEP) -> dict[str, Any]:
+    """The page projection of a job record: the card's fields only (the
+    modal-only ones out — see the note above), the remaining long text fields
+    clipped (the full record is one GET away, by id)."""
+    c = {k: v for k, v in j.items() if k in keep}
     for k in ("prompt", "error"):
         v = c.get(k)
         if isinstance(v, str) and len(v) > GEN_CARD_TEXT_CHARS:
@@ -3393,29 +3395,26 @@ def _gen_conditional(request: Request, payload: dict[str, Any]) -> Response:
     return Response(content=data, media_type="application/json", headers=headers)
 
 
-@app.get("/api/gen")
-def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Response:
-    """The tab's small half: slots, settings, counts and the in-flight set.
-    Never the whole store — the history is a windowed /api/gen/jobs (the tab
-    polls from phones on metered lines, so the page, not the store, is the
-    unit of transfer). The in-flight set is the queue (whatever the operator
-    queued — the create path is deliberately uncapped) plus the in-flight
-    jobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP
-    system-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery
-    merges it into whatever page it is showing, subject to that page's
-    filter/search.
+# The overview payload's keys, classified for the two doors (the census in
+# tests/test_main.py pins exact coverage — an unclassified new key, or a stale
+# name in either set, fails make test): the machine door (the fleet key) gets
+# the slots it prices against, its own live jobs and the counts; the operator
+# STATE (the purpose map, the enhance prompts, the GC age) and the fleet's
+# llm-instance view (the enhance-target's pick) stay admin-only.
+MACHINE_OVERVIEW_KEYS = ("slots", "active", "counts", "models", "row_model")
+ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "gc_days", "instances", "enhance_target")
 
-    `active` is FULL records, not the page's card projection (the note above
-    explains why), and the reply is ETag/304'd (an idle tick costs headers
-    only)."""
-    w = _gen_world()
-    settings = gen_jobs.load_settings()
+
+def _gen_overview_payload(
+    w: dict[str, Any], settings: dict[str, Any], who: Optional[str]
+) -> dict[str, Any]:
+    """The overview payload (gen_overview's docstring), scoped by the caller's
+    namespace: the machine door sees its own jobs only, the admin door
+    everything."""
     jobs = [w["jobs"][i] for i in w["store"]["order"] if i in w["jobs"]]
-    # The machine namespace: the machine door sees only its own jobs (counts
-    # + active follow the scope); the admin door sees everything.
     jobs = [j for j in jobs if gen_jobs.job_visible(j, who)]
     active = [j for j in jobs if j["state"] not in gen_jobs.TERMINAL_STATES]
-    payload = {
+    return {
         # `paths` stays server-side (the capability probe reads the world
         # in-process; the tab uses none of it).
         "slots": [
@@ -3451,21 +3450,29 @@ def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Re
         "enhance": settings["enhance"],
         "gc_days": settings["gc_days"],
     }
+
+
+@app.get("/api/gen")
+def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Response:
+    """The tab's small half: slots, settings, counts and the in-flight set.
+    Never the whole store — the history is a windowed /api/gen/jobs (the tab
+    polls from phones on metered lines, so the page, not the store, is the
+    unit of transfer). The in-flight set is the queue (whatever the operator
+    queued — the create path is deliberately uncapped) plus the in-flight
+    jobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP
+    system-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery
+    merges it into whatever page it is showing, subject to that page's
+    filter/search.
+
+    `active` is FULL records, not the page's card projection (the note above
+    explains why), and the reply is ETag/304'd (an idle tick costs headers
+    only)."""
+    payload = _gen_overview_payload(_gen_world(), gen_jobs.load_settings(), who)
     if who == "machine":
-        # The curated surface, end to end: operator STATE and the fleet's
-        # llm-instance view stay admin-only — the machine neither reads nor
-        # rewrites the enhance prompts, the enhance-target pick, the GC age,
-        # or the purpose map (create resolves all of it server-side; the
-        # machine prices a pass with row_model, not the prompts).
-        payload = {
-            k: v
-            for k, v in payload.items()
-            if k not in ("purposes", "enhance", "gc_days", "instances", "enhance_target")
-        }
-    return _gen_conditional(
-        request,
-        payload,
-    )
+        # The curated surface — an allowlist: a new payload key stays
+        # admin-only until named in MACHINE_OVERVIEW_KEYS (the note there).
+        payload = {k: v for k, v in payload.items() if k in MACHINE_OVERVIEW_KEYS}
+    return _gen_conditional(request, payload)
 
 
 @app.post("/api/gen/jobs", status_code=201)
@@ -3717,8 +3724,9 @@ def gen_jobs_list(
     scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
     search is a few hundred dict checks.
 
-    The records are CARD projections (`_gen_card`, the note above): the page
-    is the gallery's window and the card its unit — the search still matches
+    The records are CARD projections (`_gen_card`, the note above; the
+    machine door its subset — gen_jobs.MACHINE_CARD_DROP): the page is the
+    gallery's window and the card its unit — the search still matches
     the FULL text (it runs against the store, before the projection), but
     the wire carries the clipped one, and the enhanced prompt is dropped
     outright (the card previews the human one; the rewrite is the modal's);
@@ -3752,9 +3760,10 @@ def gen_jobs_list(
 
     out: list[dict[str, Any]] = []
     last: Optional[int] = None  # seq of the last job on this page
+    keep = _MACHINE_CARD_KEEP if who == "machine" else _GEN_CARD_KEEP
 
     def reply(next_cursor: Optional[int]) -> Response:
-        return _gen_conditional(request, {"jobs": [_gen_card(j) for j in out], "next": next_cursor})
+        return _gen_conditional(request, {"jobs": [_gen_card(j, keep) for j in out], "next": next_cursor})
 
     for jid in reversed(store["order"]):
         j = store["jobs"].get(jid)

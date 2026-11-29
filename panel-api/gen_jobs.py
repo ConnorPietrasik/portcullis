@@ -460,6 +460,25 @@ def _next_id(state: dict[str, Any]) -> str:
     return f"job-{state['seq']:06d}"
 
 
+# The create_job record's keys, classified for the card projections
+# (main._gen_card): the ADMIN card (the gallery page's wire unit — the modal
+# takes the full record by id) keeps JOB_CARD_FIELDS, the rest stays off it in
+# JOB_CARD_HIDDEN; the MACHINE card (/machine/gen/jobs rows) is the same minus
+# MACHINE_CARD_DROP — today empty, because the machine's boundary is the
+# namespace (job_visible: its own jobs only, their full records one GET away).
+# Every record key is named in the card fields or a hidden tuple, and the
+# census in tests/test_gen_jobs.py pins exact coverage: an unclassified new
+# field fails make test instead of riding every card (a drop list's failure)
+# or vanishing from one (an allowlist's).
+JOB_CARD_FIELDS = (
+    "id", "model", "kind", "prompt", "enhance", "enhance_variant",
+    "user", "state", "slot", "progress", "error", "artifact", "edit",
+    "created_at", "started_at", "finished_at",
+)
+JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt")
+MACHINE_CARD_DROP = ()
+
+
 def create_job(
     model: str,
     kind: str,

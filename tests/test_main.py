@@ -136,3 +136,22 @@ def test_reap_stale_boot_form(tmp_path, monkeypatch):
     g.update_job(jid, lambda j: j.update(state="running", slot="s1"))
     main._gen_reap_stale()
     assert g.get_job(jid)["error"] == "panel-api restarted mid-job"
+
+
+def test_overview_key_census():
+    """The overview payload's keys are exactly the union of the two sets (the
+    note on MACHINE_OVERVIEW_KEYS in main): a new payload key, or a stale
+    name, fails here."""
+    w = {
+        "store": {"order": []},
+        "jobs": {},
+        "slots": {},
+        "instances": {},
+        "status": {},
+        "enhance_target": {},
+    }
+    settings = {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "gc_days": 14}
+    payload = main._gen_overview_payload(w, settings, None)
+    m, a = set(main.MACHINE_OVERVIEW_KEYS), set(main.ADMIN_ONLY_OVERVIEW_KEYS)
+    assert set(payload) == m | a  # every payload key is classified
+    assert not (m & a)  # a key is machine-visible or admin-only, not both
