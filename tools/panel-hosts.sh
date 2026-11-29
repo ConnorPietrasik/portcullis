@@ -33,7 +33,8 @@
 # systemd-resolved consults /etc/hosts first, so this works with it enabled.
 # The pin is per-machine and LAN-only; public DNS is never touched.
 #
-# PANEL_HOSTS_FILE overrides the target file (default /etc/hosts) — test hook.
+# PANEL_HOSTS_FILE (or --hosts-file FILE) overrides the target file
+# (default /etc/hosts) — test hook.
 set -euo pipefail
 
 C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_R=$'\033[1;31m'; C_0=$'\033[0m'
@@ -50,19 +51,22 @@ HOSTS_FILE="${PANEL_HOSTS_FILE:-/etc/hosts}"
 DRY_RUN=0
 REMOVE=0
 
-for a in "$@"; do
-  case "$a" in
-    --dry-run|-n) DRY_RUN=1 ;;
-    --remove)     REMOVE=1 ;;
+while (( $# )); do
+  case "$1" in
+    --dry-run|-n) DRY_RUN=1; shift ;;
+    --remove)     REMOVE=1; shift ;;
+    --hosts-file) # the sudo re-exec passes the target this way (env_reset strips PANEL_HOSTS_FILE)
+      [[ -n ${2:-} ]] || die "--hosts-file needs a path"
+      HOSTS_FILE="$2"; shift 2 ;;
     -h|--help)
       # the header above is the manual — print it without the leading #
       sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
       exit 0 ;;
-    -*) die "unknown flag: $a (see --help)" ;;
+    -*) die "unknown flag: $1 (see --help)" ;;
     *)  if (( SERVER_IP_SET )); then
-          [[ $SERVER_IP == "$a" ]] || die "server IP given twice and differently ($SERVER_IP and $a)"
+          [[ $SERVER_IP == "$1" ]] || die "server IP given twice and differently ($SERVER_IP and $1)"
         fi
-        SERVER_IP="$a"; SERVER_IP_SET=1 ;;
+        SERVER_IP="$1"; SERVER_IP_SET=1; shift ;;
   esac
 done
 
@@ -187,15 +191,15 @@ fi
 # ── write (root) ─────────────────────────────────────────────────────────────
 # Only when there is something to write: remove always changes the file, and a
 # sync whose proposal is byte-identical is skipped (no write, no backup churn).
-# Auto-privilege only when it's actually needed: root or a user-writable target
-# (the PANEL_HOSTS_FILE test hook) needs no sudo.
+# Auto-privilege only when it's actually needed: root, or a user-writable
+# target. Otherwise re-exec under sudo, carrying the IP and the target file as
+# arguments (sudo's env_reset strips PANEL_SERVER_IP/PANEL_HOSTS_FILE).
 if (( REMOVE )) || ! cmp -s "$proposal" "$HOSTS_FILE"; then
   if (( EUID != 0 )) && [[ ! -w $HOSTS_FILE ]]; then
     command -v sudo >/dev/null 2>&1 || die "cannot write $HOSTS_FILE — re-run as root"
-    # Carry the IP as a positional so it survives the sudo env scrub.
     args=()
     if (( REMOVE )); then args+=(--remove); fi
-    exec env -u PANEL_SERVER_IP sudo -- "$0" "$SERVER_IP" "${args[@]}"
+    exec env -u PANEL_SERVER_IP -u PANEL_HOSTS_FILE sudo -- "$0" "$SERVER_IP" --hosts-file "$HOSTS_FILE" "${args[@]}"
   fi
 
   backup="${HOSTS_FILE}.panel-hosts.bak"
