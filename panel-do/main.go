@@ -367,14 +367,100 @@ func gpuLive(ctx context.Context, args []string, logf func(string, ...any)) erro
 	return nil
 }
 
+const gpuOverridePath = "/opt/panel-api/gpu-pool-override.yml"
+
+var (
+	gpuOvBlockRe = regexp.MustCompile(`^  gpu-[a-z0-9][a-z0-9-]{0,62}:$`)
+	gpuOvRocrRe  = regexp.MustCompile(`^      ROCR_VISIBLE_DEVICES: "[0-9]+(,[0-9]+)*"$`)
+)
+
+// checkGpuOverride validates the GPU pool override BEFORE any compose
+// invocation consumes it. The file is panel-owned (panel-api re-renders it
+// from the ledger) and these actions run it as root: a compromised panel-api
+// could otherwise inject arbitrary compose fragments (new services,
+// volumes, privileged: true) into a root `docker compose up -d`. Ownership
+// and mode can't protect it (rename inside the panel-owned /opt/panel-api
+// beats any file-level check), so the content is the control: exactly the
+// shape render_override (panel-api/gpu_pool.py) or the setup seed
+// (`services: {}`) emits, nothing else. setup/common.sh carries the same
+// check (gpu_override_error) for its renders; 07-doctor re-checks it as the
+// detection half.
+func checkGpuOverride() error {
+	data, err := os.ReadFile(gpuOverridePath)
+	if err != nil {
+		return fmt.Errorf("%s: %v — re-run make api", gpuOverridePath, err)
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		return fmt.Errorf("%s: malformed (missing trailing newline)", gpuOverridePath)
+	}
+	lines := strings.Split(string(data)[:len(data)-1], "\n")
+	bad := func(format string, a ...any) error {
+		args := make([]any, 0, len(a)+1)
+		args = append(args, gpuOverridePath)
+		args = append(args, a...)
+		return fmt.Errorf("%s: "+format, args...)
+	}
+	i := 0
+	for i < len(lines) && strings.HasPrefix(lines[i], "#") {
+		i++
+	}
+	if i >= len(lines) {
+		return bad("no services key")
+	}
+	if lines[i] == "services: {}" {
+		if i+1 != len(lines) {
+			return bad("trailing content after 'services: {}'")
+		}
+		return nil
+	}
+	if lines[i] != "services:" {
+		return bad("expected 'services:', got %q", lines[i])
+	}
+	i++
+	seen := map[string]bool{}
+	entries := 0
+	for i < len(lines) {
+		line := lines[i]
+		if line == "  {}" {
+			if len(seen) > 0 {
+				return bad("'{}' mixed with service blocks")
+			}
+			if i+1 != len(lines) {
+				return bad("trailing content after '{}'")
+			}
+			return nil
+		}
+		if !gpuOvBlockRe.MatchString(line) {
+			return bad("expected a gpu-* service block, got %q", line)
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(line, "  "), ":")
+		if seen[name] {
+			return bad("duplicate service %q", name)
+		}
+		if i+3 > len(lines) || lines[i+1] != "    environment:" || !gpuOvRocrRe.MatchString(lines[i+2]) {
+			return bad("malformed block for %q (want environment: + ROCR_VISIBLE_DEVICES)", name)
+		}
+		seen[name] = true
+		entries++
+		i += 3
+	}
+	if entries == 0 {
+		return bad("'services:' with no entries")
+	}
+	return nil
+}
+
 // gpuApply (re)creates + starts one fleet instance on the CURRENT GPU
 // override: panel-api has already written /opt/panel-api/gpu-pool-override.yml
 // (the ledger's set for this service) — this action only converges the
 // container onto it. `up -d` creates a missing container, recreates one
 // whose env drifted (the GPU change), and is a no-op when already converged.
 func gpuApply(ctx context.Context, args []string, logf func(string, ...any)) error {
+	if err := checkGpuOverride(); err != nil {
+		return err
+	}
 	out, err := runCmd(ctx, "/usr/bin/docker", "compose", "--project-directory", "/opt/panel",
-		"-f", "/opt/panel/docker-compose.yml", "-f", "/opt/panel-api/gpu-pool-override.yml",
+		"-f", "/opt/panel/docker-compose.yml", "-f", gpuOverridePath,
 		"up", "-d", "--", args[0])
 	if err != nil {
 		return fmt.Errorf("up -d %s: %v: %s", args[0], err, out)
@@ -387,8 +473,11 @@ func gpuApply(ctx context.Context, args []string, logf func(string, ...any)) err
 // is KEPT — the panel starts it again — and its cards are released the
 // moment it exits).
 func gpuStop(ctx context.Context, args []string, logf func(string, ...any)) error {
+	if err := checkGpuOverride(); err != nil {
+		return err
+	}
 	out, err := runCmd(ctx, "/usr/bin/docker", "compose", "--project-directory", "/opt/panel",
-		"-f", "/opt/panel/docker-compose.yml", "-f", "/opt/panel-api/gpu-pool-override.yml",
+		"-f", "/opt/panel/docker-compose.yml", "-f", gpuOverridePath,
 		"stop", "--", args[0])
 	if err != nil {
 		return fmt.Errorf("stop %s: %v: %s", args[0], err, out)
@@ -495,8 +584,11 @@ func containerAction(verb string) RunFunc {
 // (make deploy/api seed it, panel-api re-renders it) — a no-op for non-gpu-*
 // services, whose names never appear in it.
 func startService(ctx context.Context, args []string, logf func(string, ...any)) error {
+	if err := checkGpuOverride(); err != nil {
+		return err
+	}
 	out, err := runCmd(ctx, "/usr/bin/docker", "compose", "--project-directory", "/opt/panel",
-		"-f", "/opt/panel/docker-compose.yml", "-f", "/opt/panel-api/gpu-pool-override.yml",
+		"-f", "/opt/panel/docker-compose.yml", "-f", gpuOverridePath,
 		"up", "-d", "--", args[0])
 	if err != nil {
 		return fmt.Errorf("up -d %s: %v: %s", args[0], err, out)

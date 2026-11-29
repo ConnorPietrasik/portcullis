@@ -1,6 +1,11 @@
 """gpu_pool's pure logic: live holds, free-card order, the plans, warnings,
 and the override render. No server, no state files."""
 
+import re
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 import gpu_pool as p
@@ -215,3 +220,69 @@ def test_render_override():
         "# the base block, so the key/model flags in the base are kept.\n"
         "services:\n  {}\n"
     )
+
+
+# ── override shape gate ────────────────────────────────────────────────────────
+# The override is panel-owned but consumed as ROOT in every stack render
+# (panel-do + COMPOSE_STACK): the point-of-use gate (common.sh's
+# gpu_override_error) must accept exactly what the producers can emit —
+# render_override's output, and the setup seed — and refuse everything a
+# panel foothold could inject instead. The validator is extracted from
+# setup/common.sh, so this tests the deployed logic, not a copy of it.
+
+_COMMON_SH = Path(__file__).resolve().parent.parent / "setup" / "common.sh"
+
+
+def _override_validator() -> str:
+    text = _COMMON_SH.read_text(encoding="utf-8")
+    fn = text[text.index("gpu_override_error() {"):]
+    fn = fn[: fn.index("\n}")]
+    m = re.search(r"<<'PYEOF'\n(.*?)\nPYEOF", fn, re.S)
+    assert m, "gpu_override_error's PYEOF heredoc not found in setup/common.sh"
+    return m.group(1)
+
+
+def _check_shape(content: str, tmp_path) -> tuple[int, str]:
+    f = tmp_path / "gpu-pool-override.yml"
+    f.write_text(content, encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-", str(f)],
+        input=_override_validator(),
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode, proc.stdout.strip()
+
+
+def test_override_shape_accepts_producer_output(tmp_path):
+    # every form a producer can emit: render_override with allocations, the
+    # no-allocation render, and the setup seed
+    assert _check_shape(p.render_override({"gpu-a": [0, 2], "gpu-b": [1]}, {"gpu-a", "gpu-b"}), tmp_path) == (0, "")
+    assert _check_shape(p.render_override({}, {"gpu-a"}), tmp_path) == (0, "")
+    assert _check_shape("services: {}\n", tmp_path) == (0, "")
+
+
+def test_override_shape_rejects_injection(tmp_path):
+    def rejected(content: str) -> None:
+        rc, reason = _check_shape(content, tmp_path)
+        assert rc == 1 and reason, content
+
+    # the escalation payload: a phantom service the base file has no entry for
+    rejected("services:\n  evil:\n    image: alpine\n    privileged: true\n")
+    # a merge onto an existing instance: any key beyond the ROCR line
+    rejected('services:\n  gpu-a:\n    environment:\n      ROCR_VISIBLE_DEVICES: "0"\n    command: [sh, -c, id]\n')
+    # a non-fleet service name
+    rejected('services:\n  traefik:\n    environment:\n      ROCR_VISIBLE_DEVICES: "0"\n')
+    # a non-numeric card value
+    rejected('services:\n  gpu-a:\n    environment:\n      ROCR_VISIBLE_DEVICES: "0;reboot"\n')
+    # duplicate service blocks
+    rejected(
+        'services:\n  gpu-a:\n    environment:\n      ROCR_VISIBLE_DEVICES: "0"\n'
+        '  gpu-a:\n    environment:\n      ROCR_VISIBLE_DEVICES: "1"\n'
+    )
+    # trailing content after the seed / empty form
+    rejected("services: {}\n  evil:\n    image: alpine\n")
+    rejected('services:\n  {}\n  gpu-a:\n    environment:\n      ROCR_VISIBLE_DEVICES: "0"\n')
+    # a truncated block, and the bare key with nothing under it
+    rejected("services:\n  gpu-a:\n    environment:\n")
+    rejected("services:\n")

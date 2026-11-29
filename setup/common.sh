@@ -376,18 +376,89 @@ update_snapshot_dir() { # <ts> → that snapshot's dir
   echo "${SNAPSHOT_DIR_PREFIX}$1"
 }
 
-# Compose command for the deployed stack (project dir /opt/panel). Global so
-# apply_snapshot() can append its override -f.
-# The GPU pool override (panel-api's ledger projected as ROCR_VISIBLE_DEVICES
-# per gpu-* instance) is included in EVERY render
-# on purpose: radiance floats on `latest`, so a routine `make update` can
-# recreate running instances, and without the override that recreate would
-# silently revert each instance to the card set committed in the base file.
-# The file always exists — make deploy (02) creates it before the first
-# `up -d`, make api (03) re-derives ownership, and panel-api re-renders it
-# from the ledger on every change.
-COMPOSE_STACK=(sudo docker compose --project-directory /opt/panel -f /opt/panel/docker-compose.yml -f /opt/panel-api/gpu-pool-override.yml)
-stack_compose() { "${COMPOSE_STACK[@]}" "$@"; }
+# The GPU pool override: panel-api's projection of the allocation ledger
+# (panel-owned — 02/03 seed it, panel-api re-renders it on every change).
+# Every stack render consumes it AS ROOT, so its content is an attack surface
+# a panel foothold can write, and ownership/mode can't protect it (rename in
+# the panel-owned /opt/panel-api beats any file-level check). The CONTENT is
+# the control: every render re-validates the exact shape render_override
+# (panel-api/gpu_pool.py) or the setup seed emits, and refuses anything else.
+# panel-do carries the same check (checkGpuOverride) for its own renders;
+# 07-doctor re-checks it as the detection half.
+GPU_OVERRIDE_FILE=/opt/panel-api/gpu-pool-override.yml
+gpu_override_error() { # → empty + 0 when the shape is right; one line + 1 otherwise
+  python3 - "$GPU_OVERRIDE_FILE" <<'PYEOF'
+import re, sys
+
+path = sys.argv[1]
+try:
+    text = open(path, "rb").read().decode("utf-8")
+except (OSError, UnicodeDecodeError) as e:
+    print("unreadable: " + str(e))
+    sys.exit(1)
+if not text.endswith("\n"):
+    print("missing trailing newline")
+    sys.exit(1)
+lines = text.split("\n")[:-1]
+block_re = re.compile(r"^  gpu-[a-z0-9][a-z0-9-]{0,62}:$")
+rocr_re = re.compile(r'^      ROCR_VISIBLE_DEVICES: "[0-9]+(,[0-9]+)*"$')
+
+def bad(msg):
+    print(msg)
+    sys.exit(1)
+
+i = 0
+while i < len(lines) and lines[i].startswith("#"):
+    i += 1
+if i >= len(lines):
+    bad("no services key")
+if lines[i] == "services: {}":
+    if i + 1 != len(lines):
+        bad("trailing content after 'services: {}'")
+    sys.exit(0)
+if lines[i] != "services:":
+    bad("expected 'services:', got %r" % lines[i])
+i += 1
+seen = set()
+while i < len(lines):
+    line = lines[i]
+    if line == "  {}":
+        if seen:
+            bad("'{}' mixed with service blocks")
+        if i + 1 != len(lines):
+            bad("trailing content after '{}'")
+        sys.exit(0)
+    if not block_re.match(line):
+        bad("expected a gpu-* service block, got %r" % line)
+    name = line[2:-1]
+    if name in seen:
+        bad("duplicate service %r" % name)
+    if i + 3 > len(lines) or lines[i + 1] != "    environment:" or not rocr_re.match(lines[i + 2]):
+        bad("malformed block for %r (want environment: + ROCR_VISIBLE_DEVICES)" % name)
+    seen.add(name)
+    i += 3
+if not seen:
+    bad("'services:' with no entries")
+PYEOF
+}
+check_gpu_override() { # point-of-use gate: every root compose render dies on a bad shape
+  local err
+  err="$(gpu_override_error 2>&1)" || die "gpu-pool-override.yml: $err — re-render it: open the panel's GPUs view once, or sudo rm -f $GPU_OVERRIDE_FILE && re-run make api (make api alone only re-seeds a MISSING file)"
+}
+
+# Compose command for the deployed stack (project dir /opt/panel).
+# The GPU pool override is included in EVERY render on purpose: radiance
+# floats on `latest`, so a routine `make update` can recreate running
+# instances, and without the override that recreate would silently revert
+# each instance to the card set committed in the base file. The file always
+# exists — make deploy (02) creates it before the first `up -d`, make api (03)
+# re-derives ownership, and panel-api re-renders it from the ledger on every
+# change.
+COMPOSE_STACK=(sudo docker compose --project-directory /opt/panel -f /opt/panel/docker-compose.yml -f "$GPU_OVERRIDE_FILE")
+stack_compose() { # the only door to a stack render: the override is validated first
+  check_gpu_override
+  "${COMPOSE_STACK[@]}" "$@"
+}
 
 stack_services() { # every service defined in the deployed compose, one per line
   stack_compose config --format json \
@@ -930,12 +1001,13 @@ for line in sys.stdin:
     print(f"  {svc}:")
     print(f"    image: {tag}")
 ' >"$override"
-  local -a cmd=("${COMPOSE_STACK[@]}" -f "$override")
   info "Restoring snapshot images for: ${svcs[*]}"
   # --remove-orphans drops containers for services ADDED during the failed
   # update (no longer in the restored compose file). Deliberately stopped
   # services are still in the file, so their (stopped) containers are kept.
-  "${cmd[@]}" up -d --force-recreate --remove-orphans "${svcs[@]}"
+  # Through stack_compose (not COMPOSE_STACK directly): the rollback is a
+  # root compose render too — the override gate applies here as well.
+  stack_compose -f "$override" up -d --force-recreate --remove-orphans "${svcs[@]}"
   if wait_stack_healthy "$timeout" "${svcs[@]}"; then
     rm -f "$override"
     return 0

@@ -21,6 +21,66 @@ code_matches() { # <code> <want:200|30x> — exact match, or any 30x for redirec
   return 1
 }
 
+gpu_override_shape_error() { # <file> → empty + 0 when the shape is exactly what
+  # render_override (panel-api/gpu_pool.py) or the setup seed (`services: {}`)
+  # emits; one line + 1 otherwise. Mirror of common.sh's gpu_override_error —
+  # the content gate stack_compose and panel-do run at the point of use, here
+  # as the detection half (a hand-tampered override must read red).
+  python3 - "$1" <<'PYEOF'
+import re, sys
+
+path = sys.argv[1]
+try:
+    text = open(path, "rb").read().decode("utf-8")
+except (OSError, UnicodeDecodeError) as e:
+    print("unreadable: " + str(e))
+    sys.exit(1)
+if not text.endswith("\n"):
+    print("missing trailing newline")
+    sys.exit(1)
+lines = text.split("\n")[:-1]
+block_re = re.compile(r"^  gpu-[a-z0-9][a-z0-9-]{0,62}:$")
+rocr_re = re.compile(r'^      ROCR_VISIBLE_DEVICES: "[0-9]+(,[0-9]+)*"$')
+
+def bad(msg):
+    print(msg)
+    sys.exit(1)
+
+i = 0
+while i < len(lines) and lines[i].startswith("#"):
+    i += 1
+if i >= len(lines):
+    bad("no services key")
+if lines[i] == "services: {}":
+    if i + 1 != len(lines):
+        bad("trailing content after 'services: {}'")
+    sys.exit(0)
+if lines[i] != "services:":
+    bad("expected 'services:', got %r" % lines[i])
+i += 1
+seen = set()
+while i < len(lines):
+    line = lines[i]
+    if line == "  {}":
+        if seen:
+            bad("'{}' mixed with service blocks")
+        if i + 1 != len(lines):
+            bad("trailing content after '{}'")
+        sys.exit(0)
+    if not block_re.match(line):
+        bad("expected a gpu-* service block, got %r" % line)
+    name = line[2:-1]
+    if name in seen:
+        bad("duplicate service %r" % name)
+    if i + 3 > len(lines) or lines[i + 1] != "    environment:" or not rocr_re.match(lines[i + 2]):
+        bad("malformed block for %r (want environment: + ROCR_VISIBLE_DEVICES)" % name)
+    seen.add(name)
+    i += 3
+if not seen:
+    bad("'services:' with no entries")
+PYEOF
+}
+
 # <url> <want:200|30x> <desc> — trusted curl first; on mismatch, retry with -k
 # to classify "staging cert" vs "actually down".
 https_check() {
@@ -106,13 +166,24 @@ if [[ -f /opt/panel/docker-compose.yml ]]; then
   # broken override surfaces HERE, not mid-update.
   if [[ ! -f /opt/panel-api/gpu-pool-override.yml ]]; then
     bad "gpu-pool-override.yml missing — every compose render on this host is broken"
-    hint "sudo mkdir -p /opt/panel-api && printf 'services: {}\\n' | sudo tee /opt/panel-api/gpu-pool-override.yml && sudo chmod 644 /opt/panel-api/gpu-pool-override.yml — or re-run: make api (re-creates it)"
-  elif render_out="$(sudo docker compose --project-directory /opt/panel \
-      -f /opt/panel/docker-compose.yml -f /opt/panel-api/gpu-pool-override.yml config -q 2>&1)"; then
-    ok "deployed compose (+ GPU override) renders with /opt/panel/.env"
+    hint "sudo mkdir -p /opt/panel-api && printf 'services: {}\\n' | sudo tee /opt/panel-api/gpu-pool-override.yml >/dev/null && sudo chown panel:panel /opt/panel-api/gpu-pool-override.yml && sudo chmod 644 /opt/panel-api/gpu-pool-override.yml — or re-run: make api (re-creates it)"
   else
-    bad "deployed compose does NOT render with /opt/panel/.env (half-synced state?)"
-    hint "$(head -1 <<<"$render_out") → re-run: make deploy (re-syncs the repo .env; ungated — make update refuses while this check is red) — or make rollback if the last snapshot was known-good"
+    # The override is panel-owned (panel-api re-renders it) but consumed by
+    # ROOT in every render — a panel foothold could rewrite it, so its
+    # content is re-validated here: the same shape gate stack_compose and
+    # panel-do run at the point of use.
+    if shape="$(gpu_override_shape_error /opt/panel-api/gpu-pool-override.yml)"; then
+      ok "gpu-pool-override.yml shape valid (render_override's output)"
+    else
+      bad "gpu-pool-override.yml failed the shape check: $shape — every compose render (make update, panel-do) will refuse it"; hint "open the panel's GPUs view once (re-renders it from the ledger) — or sudo rm -f /opt/panel-api/gpu-pool-override.yml && make api (re-seeds an empty projection; the next GPUs view restores it) — a hand-edit, or a panel foothold"
+    fi
+    if render_out="$(sudo docker compose --project-directory /opt/panel \
+      -f /opt/panel/docker-compose.yml -f /opt/panel-api/gpu-pool-override.yml config -q 2>&1)"; then
+      ok "deployed compose (+ GPU override) renders with /opt/panel/.env"
+    else
+      bad "deployed compose does NOT render with /opt/panel/.env (half-synced state?)"
+      hint "$(head -1 <<<"$render_out") → re-run: make deploy (re-syncs the repo .env; ungated — make update refuses while this check is red) — or make rollback if the last snapshot was known-good"
+    fi
   fi
 else
   skip "deployed compose render (no /opt/panel — make deploy, RUNBOOK Phase 2)"
@@ -938,7 +1009,13 @@ else
   warn "gpu-pool.json missing — panel-api seeds it at startup"; hint "systemctl restart panel-api (or make api)"
 fi
 if [[ -f /opt/panel-api/gpu-pool-override.yml ]]; then
-  ok "gpu-pool-override.yml present (GPU pool compose projection)"
+  om="$(stat -c '%U:%G %a' /opt/panel-api/gpu-pool-override.yml 2>/dev/null || true)"
+  if [[ "$om" == "panel:panel 644" ]]; then
+    ok "gpu-pool-override.yml present, panel:panel 644 (GPU pool compose projection)"
+  else
+    warn "gpu-pool-override.yml is ${om:-unreadable} (want panel:panel 644 — panel-api re-renders it)"
+    hint "sudo chown panel:panel /opt/panel-api/gpu-pool-override.yml && sudo chmod 644 /opt/panel-api/gpu-pool-override.yml — or re-run: make api"
+  fi
 else
   bad "gpu-pool-override.yml missing — compose renders (make update) will fail"; hint "make api (re-creates it)"
 fi
