@@ -36,8 +36,9 @@ sed -i \
 # from the sed list itself; fail when the derivation is empty (the assert is
 # then checking nothing) or when the generated .env still carries any __*__
 # token (owned → its sed line didn't match; unowned → a token with no sed
-# line). Covers __*__ tokens ONLY, not REPLACE_ME: NAMESILO_API_KEY=REPLACE_ME
-# is the manual step the warn below points at.
+# line). Covers __*__ tokens ONLY, not REPLACE_ME: the REPLACE_ME lines are
+# manual steps the warn below points at (NAMESILO_API_KEY, the
+# commented-out LLM_API_KEY).
 owned_tokens="$(grep -oE 's\|__[A-Z_]+__\|' "$0" | grep -oE '__[A-Z_]+__' | LC_ALL=C sort -u || true)"
 if [[ -z "$owned_tokens" ]]; then
   die "placeholder derivation is empty — the sed fill lines above changed shape and this assert now derives nothing from them"
@@ -51,5 +52,6 @@ chmod 600 "$REPO_ROOT/.env"
 
 warn "Now edit .env:"
 echo "    NAMESILO_API_KEY=...   # NameSilo → Domain Manager → API → generate"
+echo "    LLM_API_KEY=...        # uncomment; e.g. openssl rand -hex 32 (fleet + search gate share it)"
 info "ACME_EMAIL is pre-filled (Let's Encrypt notices) — edit if you prefer another inbox"
 info "Then: make deploy"
