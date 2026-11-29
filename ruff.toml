@@ -1,0 +1,30 @@
+# Explicit select: ruff's built-in defaults drift between releases (the
+# finding count on this repo changed 0.16 → 0.17), so the accepted policy
+# is pinned here. Anything not selected is an intentional non-goal
+# (no UP* modernization churn, no PLW1510 — the subprocess.run sites
+# inspect the CompletedProcess by design, no S110/S112 — the silent
+# excepts are documented in-line).
+line-length = 140
+target-version = "py314"
+src = ["panel-api"] # where the first-party modules live (pytest's pythonpath)
+
+[lint]
+select = [
+    "E", # pycodestyle; E501 enforces line-length above
+    "F", # pyflakes
+    "I", # import order
+    "B", # bugbear (B008 skips call defaults on annotated params, so `= Depends(...)` stays quiet)
+    "A", # builtin shadowing (A002 is ignored below)
+    "RUF100", # keeps the remaining noqa (the B023 false positive) honest
+]
+ignore = [
+    # broad excepts with a handler are house style in a fault-tolerant daemon —
+    # every site is deliberate and carries its justification as a plain comment
+    "BLE001",
+    # the `filter` query param is named after the UI's filter tabs
+    "A002",
+]
+
+[lint.per-file-ignores]
+# the demo mock embeds long JSON payloads as literals
+"tools/demo/mock-api.py" = ["E501"]

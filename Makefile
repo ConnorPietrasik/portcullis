@@ -1,4 +1,4 @@
-.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test
+.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint
 
 preflight:
 	bash setup/00-preflight.sh
@@ -68,6 +68,13 @@ test:
 	@.venv-test/bin/python -m pytest
 	@rm -rf panel-api/__pycache__ tests/__pycache__
 	@echo "test: ok"
+
+## ruff over the python (dev-only: .venv-test, policy in ruff.toml)
+lint:
+	@test -x .venv-test/bin/python && .venv-test/bin/python -m pip --version >/dev/null 2>&1 || { rm -rf .venv-test; python3 -m venv .venv-test; }
+	@.venv-test/bin/pip install --quiet -r requirements-dev.txt
+	@.venv-test/bin/python -m ruff check .
+	@echo "lint: ok"
 
 ## local sanity checks (no server needed): shell syntax + python syntax
 verify:

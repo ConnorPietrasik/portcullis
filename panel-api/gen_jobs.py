@@ -856,7 +856,9 @@ def validate_settings(
         else:
             for k, v in prompts_in.items():
                 if k not in known:
-                    errors.append(f"enhance.prompts: unknown gen model {k!r} (matches no deployed gen model — copy or delete it in the Gen tab's enhancement prompts)")
+                    errors.append(
+                        f"enhance.prompts: unknown gen model {k!r} (matches no deployed gen model — "
+                        f"copy or delete it in the Gen tab's enhancement prompts)")
                     continue
                 if not isinstance(v, dict):
                     errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")

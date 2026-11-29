@@ -1,3 +1,4 @@
 # Dev-only (make test → .venv-test). Never deployed: the server's venv
 # installs panel-api/requirements.txt, not this file.
 pytest>=8,<9
+ruff>=0.17,<0.18

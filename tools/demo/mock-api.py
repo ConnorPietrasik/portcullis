@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Demo mock of the panel-api — local screenshots of the UI with realistic data.
 
 Stands in for panel-api on 127.0.0.1:8010 (where the Vite dev server proxies
@@ -17,12 +16,12 @@ stubs for the mutation endpoints so clicking buttons doesn't raise errors.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
-import struct
-import hashlib
 import random
 import re
+import struct
 import sys
 import threading
 import time
@@ -1246,7 +1245,7 @@ def mock_edit_parse(images, mask):
             raise ValueError(f"{field}: the data URL must be base64")
         try:
             raw = base64.b64decode(m.group(3), validate=True)
-        except Exception:
+        except Exception:  # bad base64 is one user-facing error
             raise ValueError(f"{field}: bad base64") from None
         if not raw:
             raise ValueError(f"{field}: empty picture")

@@ -23,6 +23,7 @@ __pycache__/
 .venv/
 .venv-test/
 .pytest_cache/
+.ruff_cache/
 # panel-api dev-mode LLM settings + GPU pool state (PANEL_DEV=1 writes them in the CWD)
 llm-settings.json
 gpu-pool.json

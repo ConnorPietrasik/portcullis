@@ -102,7 +102,7 @@ def main() -> int:
     except subprocess.TimeoutExpired:
         log("FATAL: a panel-do call timed out — docker may be wedged; check: systemctl status docker")
         return 1
-    except Exception as e:  # noqa: BLE001 — an oneshot must never wedge boot
+    except Exception as e:  # an oneshot must never wedge boot
         log(f"FATAL: {type(e).__name__}: {e}")
         return 1
 

@@ -21,7 +21,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * `gpu_autostart.py`: GPU autostart script that runs as oneshot systemd service at boot
 - `panel-do/`: Go action whitelist dispatcher (the only privileged path from the panel to the host), deployed to `/usr/local/libexec/panel-do` by `make panel-do`
 - `ddns/`: systemd timer/service (Python stdlib only) deployed by `make ddns`. Reconciles the NameSilo apex record with the current public IP
-- `tests/`: dev-only pytest suite for the pure logic in gen_jobs.py + gpu_pool.py (`make test`; pytest via requirements-dev.txt into .venv-test — never deployed; `make verify` stays syntax-only)
+- `tests/`: dev-only pytest suite for the pure logic in gen_jobs.py + gpu_pool.py (`make test`; pytest via requirements-dev.txt into .venv-test — never deployed; `make lint` runs ruff from the same venv with the policy in ruff.toml; `make verify` stays syntax-only)
 - `tools/panel-hosts.sh`: Client-side workaround for the router not supporting hairpin: pins the routed hostnames to the server's LAN IP in the client machine's /etc/hosts (runs as part of `make update` on the server and manually on other machines when routes change)
 - `ref/`: External reference repos (ignored)
 

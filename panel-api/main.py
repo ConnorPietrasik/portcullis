@@ -420,7 +420,10 @@ def swap(mi: dict[str, int]) -> dict[str, int]:
 
 # Virtual interfaces (plumbing, bridges, stacked devices — the lower_*
 # symlink check) would double-count the physical NICs.
-NET_VIRTUAL_RE = re.compile(r"^(lo|docker|veth|br|virbr|vnet|tap|tun|wg|zt|kube|flannel|cali|cni|lxc|nerd|dummy|ifb|gre|gretap|ip6gre|sit|ppp)")
+NET_VIRTUAL_RE = re.compile(
+    r"^(lo|docker|veth|br|virbr|vnet|tap|tun|wg|zt|kube|flannel|cali|cni|lxc|"
+    r"nerd|dummy|ifb|gre|gretap|ip6gre|sit|ppp)"
+)
 
 
 def net_rates() -> dict[str, Any]:
@@ -1267,12 +1270,12 @@ async def _llm_probe_loop() -> None:
             order = await asyncio.to_thread(_llm_load)
             ips = await asyncio.to_thread(_edge_ips)
             fleet = await asyncio.to_thread(_gpu_fleet)
-        except Exception:  # noqa: BLE001 — a probe-cycle hiccup is not fatal
+        except Exception:  # a probe-cycle hiccup is not fatal
             continue
         ip_by_name = _gpu_ip_by_name(fleet, ips)
 
         async def one(name: str) -> None:
-            ip = ip_by_name.get(name, "")
+            ip = ip_by_name.get(name, "")  # noqa: B023 — gathered this same iteration, so ip_by_name can't rebind
             if ip:
                 await _llm_probe(_llm_http, name, ip)
             else:
@@ -1451,7 +1454,7 @@ def _search_key_ok(authorization: str | None) -> bool:
     if scheme.lower() == "basic":
         try:
             user_pass = base64.b64decode(t).decode()
-        except Exception:
+        except Exception:  # an undecodable token is a 401, not a crash
             return False
         password = user_pass.partition(":")[2]
         return secrets.compare_digest(password.encode(), LLM_API_KEY.encode())
@@ -2466,7 +2469,7 @@ async def _gen_await_request(coro, jid: str) -> Any:
             task.cancel()
             try:
                 await task  # let the connection teardown finish (no "destroyed pending" tasks)
-            except BaseException:  # noqa: B902 — the drop (or our own cancel) IS the point
+            except BaseException:  # the drop (or our own cancel) IS the point
                 pass
         elif not task.cancelled():
             task.exception()  # the done-with-error race: retrieve, so it isn't reported un-retrieved
@@ -2582,7 +2585,7 @@ def _gen_b64_picture(r: httpx.Response) -> bytes:
         raise _GenError("image generation: unexpected response shape") from None
     try:
         return base64.b64decode(b64)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         raise _GenError(f"image generation: bad b64 payload ({type(e).__name__})") from e
 
 
@@ -2665,7 +2668,7 @@ def _gen_read_data_url(
         raise HTTPException(400, f"{field}: the data URL must be base64")
     try:
         data = base64.b64decode(m.group(3), validate=True)
-    except Exception:  # noqa: BLE001 — one user-facing message is enough
+    except Exception:  # one user-facing message is enough
         raise HTTPException(400, f"{field}: bad base64") from None
     if not data:
         raise HTTPException(400, f"{field}: empty picture")
@@ -2709,7 +2712,7 @@ def _gen_write_inputs(jid: str, images: list[tuple[bytes, str]], mask: Optional[
         return {"url": f"/gen/{path.name}", "mime": payload[1], "size": len(payload[0])}
 
     try:
-        rows = [put(n, p) for n, p in zip(names, images)]
+        rows = [put(n, p) for n, p in zip(names, images, strict=True)]
         mask_row = put(mask_name, mask) if mask_name and mask else None
     except OSError as e:
         for p in written:
@@ -2921,7 +2924,7 @@ async def _gen_enhance_phase(jid: str) -> None:
         return  # the record is already canceled — the dropped call is the point
     except _GenError as e:
         await _gen_mark(jid, state=gen_jobs.FAILED, error=str(e)[:500], finished_at=time.time())
-    except Exception as e:  # noqa: BLE001 — a job failure, never a loop crash
+    except Exception as e:  # a job failure, never a loop crash
         await _gen_mark(jid, state=gen_jobs.FAILED, error=f"internal: {type(e).__name__}: {e}"[:500], finished_at=time.time())
     finally:
         _gen_tasks.pop(jid, None)
@@ -2998,7 +3001,7 @@ async def _gen_run_job(jid: str, slot: str) -> None:
         return  # the record is already canceled — nothing to mark, no artifact to drop
     except _GenError as e:
         await _gen_mark(jid, state=gen_jobs.FAILED, error=str(e)[:500], finished_at=time.time())
-    except Exception as e:  # noqa: BLE001 — a job failure, never a loop crash
+    except Exception as e:  # a job failure, never a loop crash
         await _gen_mark(jid, state=gen_jobs.FAILED, error=f"internal: {type(e).__name__}: {e}"[:500], finished_at=time.time())
     finally:
         _gen_tasks.pop(jid, None)
@@ -3024,7 +3027,7 @@ async def _gen_resume_video(jid: str) -> None:
             )
             return
         await _gen_video_tail(jid, f"http://{row['ip']}:8000", job.get("enhanced_prompt") or job["prompt"])
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         await _gen_mark(jid, state=gen_jobs.FAILED, error=f"internal: {type(e).__name__}: {e}"[:500], finished_at=time.time())
     finally:
         _gen_tasks.pop(jid, None)
@@ -3206,7 +3209,7 @@ async def _gen_engine_loop() -> None:
             # once gen goes unused).
             if gen_jobs.has_work((await asyncio.to_thread(gen_jobs.load_jobs))["jobs"]):
                 await _gen_tick()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # logged, not fatal — the next loop retries
             print(f"gen engine tick failed: {type(e).__name__}: {e}", flush=True)
         now = time.monotonic()
         if now >= _gen_gc_at:
@@ -3225,7 +3228,7 @@ async def _gen_engine_loop() -> None:
                 removed_zips = await asyncio.to_thread(_gen_sweep_zips)
                 if removed_zips:
                     _audit(None, "gen-zip-sweep", removed_zips, 0, " ".join(removed_zips)[:200])
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # logged, not fatal — the next GC window retries
                 print(f"gen artifact GC failed: {type(e).__name__}: {e}", flush=True)
         if now >= _gen_caps_at:
             _gen_caps_at = now + gen_jobs.GEN_CAPS_PROBE_S
@@ -3233,7 +3236,7 @@ async def _gen_engine_loop() -> None:
                 # Own world build — the tick's fast-path skips world-building on
                 # an idle queue, exactly when capabilities are wanted.
                 await _gen_probe_caps((await asyncio.to_thread(_gen_world))["slots"])
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # logged, not fatal — the next probe window retries
                 print(f"gen capability pass failed: {type(e).__name__}: {e}", flush=True)
 
 
@@ -3248,7 +3251,9 @@ class GenJobBody(BaseModel):
     # settings' "default" set). Validated against the model's prompts for
     # THIS job's mode at the door.
     enhance_variant: Optional[str] = None
-    params: dict[str, Any] = {}  # image: size, seed · video: seconds, size, seed (a size-less edit defaults to the first picture's size — THE EDIT PATH)
+    # image: size, seed · video: seconds, size, seed (a size-less edit
+    # defaults to the first picture's size — THE EDIT PATH)
+    params: dict[str, Any] = {}
     # An EDIT's source pictures: `data:` URLs as the images API takes them.
     # Non-empty ⇒ this job is an edit (so is the "edit" purpose key, which then
     # REQUIRES at least one). `mask` is the first picture's mask.
@@ -3679,7 +3684,7 @@ def gen_jobs_list(
     limit: int = 50,
     cursor: int = 0,
     q: str = "",
-    filter: str = "all",  # noqa: A002 — query param named after the UI's filter tabs
+    filter: str = "all",  # query param named after the UI's filter tabs
     who: Optional[str] = Depends(gen_gate),
 ) -> Response:
     """One window of the job history, newest first — the gallery's page.

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """panel-ddns — keep the NameSilo apex A record pointed at this host's public IPv4.
 
 The default manages the apex only: *.pietrasik.top is a CNAME → the apex
