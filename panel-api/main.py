@@ -72,13 +72,11 @@ async def lifespan(_app: FastAPI):
     # Seed the pool's state files in case install (setup/02/03) never ran or
     # a file was hand-removed.
     gpu_pool.ensure_state_files()
-    # read=300 s: a wedged instance (accepts TCP, goes silent on a ROCm init
-    # hang) must not park the client forever — the deadline fails it and marks
-    # the instance freshly down, and the /health probe steers the next request
-    # down the list.
-    _llm_http = httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=5.0, read=300.0, pool=5.0))
-    # Gen: its own client — a render can sit 30+ min on the read.
-    _gen_http = httpx.AsyncClient(timeout=httpx.Timeout(1800.0, connect=5.0, read=1800.0, pool=5.0))
+    # No read/write deadline: work runs as long as it takes — a request that
+    # never returns is a cancel away (the drop retires the work on radiance's
+    # side), not a timeout. connect=5.0 keeps failover and probes fast.
+    _llm_http = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=5.0, pool=5.0))
+    _gen_http = httpx.AsyncClient(timeout=httpx.Timeout(None, connect=5.0, pool=5.0))
     _gen_reap_stale()
     probe = asyncio.create_task(_llm_probe_loop())
     gen_engine = asyncio.create_task(_gen_engine_loop())
@@ -2108,16 +2106,6 @@ GEN_GC_INTERVAL_S = 6 * 3600  # artifact age-GC pass (the age itself: gc_days)
 GEN_SLOT_START_TIMEOUT_S = 600.0  # container start + engine boot budget per job
 GEN_VIDEO_POLL_S = 5.0
 GEN_CANCEL_POLL_S = 2.0  # how fast an in-flight radiance request notices a cancel (drop → the slot's ticket cancel)
-# Request budgets vs the slot's LOAD: radiance's /health is 200 from PROCESS
-# start (a stuck device is the only 503), so a request to a freshly (re)
-# started slot can sit out its entry load — warm-up is still loading from
-# disk and is held until resident, up to the slot's scheduler.load-timeout
-# (300 s on the tp1 slots, 600 s on gpu-gentp2, the fleet's largest). Every
-# budget below is that load wait + headroom, never a cap on the work itself
-# (the image call's 1800 s is load + a 30+ min render).
-GEN_SLOT_LOAD_WAIT_S = 600.0  # the fleet's largest scheduler.load-timeout (gpu-gentp2)
-GEN_ENHANCE_TIMEOUT_S = GEN_SLOT_LOAD_WAIT_S + 300.0
-GEN_VIDEO_SUBMIT_TIMEOUT_S = GEN_SLOT_LOAD_WAIT_S + 300.0
 # The batch endpoints (remove/archive) take the whole selection: no id or
 # size cap. The admin double gate is the authorization, one operator is the
 # audience, and the selection itself comes from the windowed gallery (a page
@@ -2526,7 +2514,6 @@ async def _gen_enhance_call(
                 {"role": "user", "content": user},
             ],
         },
-        timeout=GEN_ENHANCE_TIMEOUT_S,
     )
     if r.status_code >= 400:
         raise _GenError(f"enhancement failed: HTTP {r.status_code}: {r.text[:300]}")
@@ -2554,7 +2541,7 @@ async def _gen_image_call(base: str, job: dict[str, Any], final_prompt: str) -> 
         body["size"] = job["params"]["size"]
     if job["params"].get("seed") is not None:
         body["seed"] = job["params"]["seed"]
-    r = await _gen_http.post(f"{base}/v1/images/generations", headers=_gen_auth(), json=body, timeout=1800.0)
+    r = await _gen_http.post(f"{base}/v1/images/generations", headers=_gen_auth(), json=body)
     if r.status_code >= 400:
         raise _GenError(f"image generation failed: HTTP {r.status_code}: {r.text[:300]}")
     return _gen_b64_picture(r)
@@ -2577,7 +2564,7 @@ async def _gen_edit_call(base: str, job: dict[str, Any], final_prompt: str) -> b
         body["size"] = job["params"]["size"]
     if job["params"].get("seed") is not None:
         body["seed"] = job["params"]["seed"]
-    r = await _gen_http.post(f"{base}/v1/images/edits", headers=_gen_auth(), json=body, timeout=1800.0)
+    r = await _gen_http.post(f"{base}/v1/images/edits", headers=_gen_auth(), json=body)
     if r.status_code >= 400:
         why = " (this model reads no pictures)" if r.status_code == 501 else ""
         raise _GenError(f"image edit failed{why}: HTTP {r.status_code}: {r.text[:300]}")
@@ -2606,7 +2593,7 @@ async def _gen_video_submit(base: str, job: dict[str, Any], final_prompt: str) -
         body["size"] = p["size"]
     if p.get("seed") is not None:
         body["seed"] = p["seed"]
-    r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), json=body, timeout=GEN_VIDEO_SUBMIT_TIMEOUT_S)
+    r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), json=body)
     if r.status_code >= 400:
         raise _GenError(f"video submit failed: HTTP {r.status_code}: {r.text[:300]}")
     try:
@@ -2616,7 +2603,7 @@ async def _gen_video_submit(base: str, job: dict[str, Any], final_prompt: str) -
 
 
 async def _gen_video_status(base: str, vid: str) -> dict[str, Any]:
-    r = await _gen_http.get(f"{base}/v1/videos/{vid}", headers=_gen_auth(), timeout=30.0)
+    r = await _gen_http.get(f"{base}/v1/videos/{vid}", headers=_gen_auth(), timeout=httpx.Timeout(30.0, connect=5.0, pool=5.0))
     if r.status_code >= 400:
         why = "radiance lost the job (slot restarted?)" if r.status_code == 404 else f"HTTP {r.status_code}"
         raise _GenError(f"video poll: {why}")
@@ -2627,14 +2614,15 @@ async def _gen_video_status(base: str, vid: str) -> dict[str, Any]:
 async def _gen_video_content(base: str, vid: str) -> tuple[bytes, Optional[bytes]]:
     """(MP4, thumbnail) — the MP4 is required, the thumbnail best-effort
     (a failed thumb never fails the job)."""
-    r = await _gen_http.get(f"{base}/v1/videos/{vid}/content", headers=_gen_auth(), timeout=1800.0)
+    r = await _gen_http.get(f"{base}/v1/videos/{vid}/content", headers=_gen_auth())
     if r.status_code >= 400:
         raise _GenError(f"video download: HTTP {r.status_code}")
     mp4 = r.content
     thumb: Optional[bytes] = None
     try:
         t = await _gen_http.get(
-            f"{base}/v1/videos/{vid}/content?variant=thumbnail", headers=_gen_auth(), timeout=60.0
+            f"{base}/v1/videos/{vid}/content?variant=thumbnail", headers=_gen_auth(),
+            timeout=httpx.Timeout(60.0, connect=5.0, pool=5.0),
         )
         if t.status_code == 200:
             thumb = t.content
@@ -2645,7 +2633,7 @@ async def _gen_video_content(base: str, vid: str) -> tuple[bytes, Optional[bytes
 
 async def _gen_video_cancel(base: str, vid: str) -> None:
     try:
-        await _gen_http.delete(f"{base}/v1/videos/{vid}", headers=_gen_auth(), timeout=30.0)
+        await _gen_http.delete(f"{base}/v1/videos/{vid}", headers=_gen_auth(), timeout=httpx.Timeout(30.0, connect=5.0, pool=5.0))
     except httpx.HTTPError:
         pass  # best effort — the slot may already be gone
 
@@ -3173,7 +3161,7 @@ async def _gen_probe_caps(slots: dict[str, Any]) -> None:
     for sname in _gen_caps_due(slots, caps):
         ip = slots[sname]["ip"]
         try:
-            r = await _gen_http.get(f"http://{ip}:8000/v1/models", headers=_gen_auth(), timeout=15.0)
+            r = await _gen_http.get(f"http://{ip}:8000/v1/models", headers=_gen_auth(), timeout=httpx.Timeout(15.0, connect=5.0, pool=5.0))
             if r.status_code >= 400:
                 continue  # a blip — the next pass asks again
             rows = (r.json() or {}).get("data") or []
