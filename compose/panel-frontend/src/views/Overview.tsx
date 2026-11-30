@@ -634,15 +634,7 @@ function TileLoad({
     <Tile
       label="load"
       title="runnable tasks, 1/5/15 min"
-      right={
-        blocked ? (
-          <Pill tone="crit" title="tasks stuck in uninterruptible IO">
-            {blocked} blocked
-          </Pill>
-        ) : (
-          <TrendMark {...trend(s, intervalS, 2, '')} />
-        )
-      }
+      right={<TrendMark {...trend(s, intervalS, 2, '')} />}
     >
       <Big value={num(load[0], 2)} unit={cores > 0 ? `/ ${cores}` : '1m'} tone={toneOf(per, T.loadPerCore.warn, T.loadPerCore.crit)} />
       <div className="bars">
@@ -666,8 +658,9 @@ function TileLoad({
       </div>
       <div className="foot">
         <span className="f">
+          {/* tasks waiting on IO are a fact of a working box, not a fault */}
           {per == null ? '—' : `${per.toFixed(2)} per thread`} · {num(running)} runnable
-          {blocked ? <b className="t-crit"> · {blocked} on IO</b> : ''}
+          {blocked ? ` · ${blocked} on IO` : ''}
         </span>
       </div>
     </Tile>
