@@ -1,3 +1,4 @@
+Remove the "edit" enhancement prompt section entirely for models that don't have edit capabilities
 Add Minimax upscaler
 Add SeedVR2 for image/video upscaling
 Add LoRA support?

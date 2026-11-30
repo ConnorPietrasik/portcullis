@@ -1150,8 +1150,8 @@ wait_panel_api_healthy() { # <timeout-seconds>
 }
 
 # Update the deployed panel-api in place: new main.py + gpu_pool.py +
-# gpu_autostart.py + requirements.txt + both units, pip --upgrade within the
-# declared ranges, restart, verify serving. The GPU pool state files (ledger
+# gpu_autostart.py + gen_jobs.py + requirements.txt + both units, pip --upgrade
+# within the declared ranges, restart, verify serving. The GPU pool state files (ledger
 # + override) are NOT touched — they are runtime data owned by panel-api and
 # ride the snapshot's whole /opt/panel-api copy for rollback.
 # Deliberately does NOT re-run 03-panel-api.sh: its UFW gate is first-install
