@@ -9,9 +9,11 @@ models:
     model: /models/llm/qwen3.8-next-flash-iqr-v4.rad
     aliases: [default]
     tp: 4
-    max-num-seqs: 8
+    max-num-seqs: 10
     max-model-len: 250000 # deliberate — upstream's rows run 200000
     placement: expert_tiered
+    vision-tower-placement: ram
+    ngram-placement: disk
     host-pool-mib: 49152
     prefix-cache-mib: 65536
     checkpoint-policy: tip-only
