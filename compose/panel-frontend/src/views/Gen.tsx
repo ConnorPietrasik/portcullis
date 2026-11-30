@@ -1742,6 +1742,23 @@ interface Form {
   gcDays: string
 }
 
+/** An 'edit' prompt on a model radiance says reads no pictures can never run
+    (no edit job names it) — drop it from the draft so it can't count as "set"
+    or rot back into the file on save */
+function pruneNoEditPrompts(o: GenOverview, prompts: GenPrompts): GenPrompts {
+  const out: GenPrompts = {}
+  for (const [m, entry] of Object.entries(prompts)) {
+    const noEdit = o.models[m]?.kind === 'image' && o.models[m].edits === false
+    const ve: GenVariants = {}
+    for (const [v, mm] of Object.entries(entry)) {
+      const modes = noEdit ? Object.fromEntries(Object.entries(mm).filter(([mk]) => mk !== 'edit')) : mm
+      if (Object.keys(modes).length) ve[v] = modes
+    }
+    if (Object.keys(ve).length) out[m] = ve
+  }
+  return out
+}
+
 // One form, two tabs. The PUT is all-or-nothing (the server rebuilds the file
 // from the body), so both tabs save the same draft and stale prompt entries —
 // keys matching no deployed model — must be copied or deleted here, because
@@ -1751,7 +1768,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const [form, setForm] = useState<Form>({
     purposes: { ...o.purposes },
     enhanceEnabled: o.enhance.enabled,
-    prompts: { ...o.enhance.prompts },
+    prompts: pruneNoEditPrompts(o, o.enhance.prompts),
     enhanceInstance: o.enhance.instance,
     enhanceModel: o.enhance.model,
     gcDays: String(o.gc_days),
@@ -1790,10 +1807,14 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const selStale = stale.includes(sel)
   const editing = selStale || genModels.includes(sel) ? sel : (genModels[0] ?? '')
   // the modes a model's prompts may cover (a stale entry's kind is unknown —
-  // the whole set; the save stays blocked while it exists)
+  // the whole set; the save stays blocked while it exists). 'edit' is absent
+  // for a model radiance says reads no pictures: no edit job can name it, so
+  // the prompt would never run
   const modesOf = (n: string): string[] => {
-    const k = o.models[n]?.kind
-    return k === 'video' ? ['video'] : k === 'image' ? ['image', 'edit'] : PROMPT_MODES
+    const m = o.models[n]
+    if (m?.kind === 'video') return ['video']
+    if (m?.kind === 'image') return m.edits === false ? ['image'] : ['image', 'edit']
+    return PROMPT_MODES
   }
   // the modes a model's text actually covers (across its variants) — the row
   // marks "image gen only" when part of the set is uncovered, so the dot never
@@ -2141,14 +2162,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
                 </div>
                 {modesOf(editing).map(mk => (
                   <div key={mk} className="ped-mode">
-                    <span className="ped-model">
-                      {MODE_LABEL[mk]}
-                      {mk === 'edit' && o.models[editing]?.edits === false && (
-                        // still savable (the server accepts it), but no edit
-                        // job can ever name a model that reads no pictures
-                        <em>reads no pictures — never runs</em>
-                      )}
-                    </span>
+                    <span className="ped-model">{MODE_LABEL[mk]}</span>
                     <div className="ped-body">
                       <Toggle
                         label="json reply"
