@@ -1,0 +1,57 @@
+[
+  {
+    "name": "neg-compose",
+    "tab": "Gen",
+    "wait": 1500
+  },
+  {
+    "name": "neg-model",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); if(!sel) return 'no model picker'; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'Krea2'); sel.dispatchEvent(new Event('change',{bubbles:true})); return 'model: ' + sel.value })()",
+    "wait": 600
+  },
+  {
+    "name": "neg-type",
+    "then": "(() => { const set=(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,v); el.dispatchEvent(new Event('input',{bubbles:true}))}; const ta=document.querySelector('.gen-comp textarea'), n=document.querySelector('.gen-comp .fld.neg input'); if(!ta||!n) return 'no fields'; set(ta,'a crow on a snow-covered fence, winter morning'); set(n,'text, watermark, extra wings'); return 'typed' })()",
+    "wait": 600
+  },
+  {
+    "name": "neg-composer-read",
+    "then": "(() => { const t=[...document.querySelectorAll('.railtail .tgl')].find(x=>x.textContent.includes('enhance')); return JSON.stringify({ negative: document.querySelector('.gen-comp .fld.neg input').value, enhanceSplit: /split/.test(t?t.title:'') }) })()",
+    "wait": 300
+  },
+  {
+    "name": "neg-queue",
+    "then": "(() => { const b=document.querySelector('button.go'); if(!b||b.disabled) return 'no queue'; b.click(); return 'queued' })()",
+    "wait": 2500,
+    "full": true
+  },
+  {
+    "name": "neg-card-read",
+    "then": "(() => { const c=[...document.querySelectorAll('.jc')].find(x=>(x.querySelector('.jprompt')?.textContent||'').includes('crow on a snow-covered fence')); const p=c?.querySelector('.jprompt'); return JSON.stringify({card: p?p.textContent:null, showsNeg: !!(p&&p.querySelector('.jneg'))}) })()"
+  },
+  {
+    "name": "neg-job",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); const c=[...document.querySelectorAll('.jc')].find(x=>(x.querySelector('.jprompt')?.textContent||'').includes('crow on a snow-covered fence')); c?.querySelector('.jbody')?.click(); return c?'opened':'no card' })()",
+    "wait": 9000,
+    "full": true
+  },
+  {
+    "name": "neg-modal-read",
+    "then": "(() => JSON.stringify([...document.querySelectorAll('.modal .pblock')].filter(b=>b.querySelector('.ph')).map(b=>({ block: b.querySelector('.ph span')?.textContent, hint: b.querySelector('.ph .muted')?.textContent || '', text: (b.querySelector('.pt')?.textContent||'').slice(0,46) }))) )()"
+  },
+  {
+    "name": "neg-settings",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); document.querySelector('.bar > button:last-child')?.click(); return 'ok' })()",
+    "wait": 1500
+  },
+  {
+    "name": "neg-prompts",
+    "then": "document.querySelectorAll('.modal h3 .seg button')[1]?.click(); 'ok'",
+    "wait": 1200,
+    "full": true
+  },
+  {
+    "name": "neg-prompts-read",
+    "then": "(() => JSON.stringify([...document.querySelectorAll('.ped-mode')].map(r => ({ mode: (r.querySelector('.ped-model')?.textContent || '').trim(), json: [...r.querySelectorAll('.ped-body .tgl')].map(t => t.classList.contains('on')) }))) )()"
+  }
+]

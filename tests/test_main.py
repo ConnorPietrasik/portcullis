@@ -5,7 +5,9 @@ save_jobs' allow_nan=False door and fail the job). The load-side heal of an
 already-poisoned store is covered in test_gen_jobs (load_jobs)."""
 
 import asyncio
+import base64
 import json
+import zipfile
 
 import pytest
 from fastapi import HTTPException
@@ -179,3 +181,161 @@ def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
     assert defs["gpu-a"]["config"] == "seat.yaml"  # a seat file, not the service name
     assert defs["gpu-b"]["config"] == ""  # no mount → the fallback upstream
     assert (defs["gpu-a"]["display"], defs["gpu-b"]["cards"]) == ("A", 2)
+
+
+# ── the negative prompt → radiance's request ─────────────────────────────────
+
+
+def _stub_post(monkeypatch, payload):
+    """The gen client's post → captures the body, answers `payload`. `_gen_http`
+    is built in the lifespan, so a test never has a real one."""
+    sent = {}
+
+    class Resp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return payload
+
+    class Client:
+        @staticmethod
+        async def post(url, headers=None, json=None, **_kw):
+            sent["url"] = url
+            sent["body"] = json
+            return Resp()
+
+    monkeypatch.setattr(main, "_gen_http", Client())
+    return sent
+
+
+_PIC = base64.b64encode(b"png-bytes").decode()
+
+
+@pytest.mark.parametrize(
+    ("job", "want"),
+    [
+        ({}, None),  # a job that never asked for a negative
+        ({"negative_prompt": "blurry"}, "blurry"),
+        ({"negative_prompt": ""}, None),  # blank sends no field at all
+        ({"negative_prompt": None, "enhanced_negative": None}, None),
+        # the enhance phase's split wins — the typed text is the fallback
+        ({"negative_prompt": "blurry", "enhanced_negative": "text, watermark"}, "text, watermark"),
+        ({"enhanced_negative": "text"}, "text"),
+    ],
+)
+def test_gen_negative(job, want):
+    assert main._gen_negative(job) == want
+
+
+def test_negative_travels_with_the_image_request(monkeypatch):
+    sent = _stub_post(monkeypatch, {"data": [{"b64_json": _PIC}]})
+    job = {"model": "M", "params": {}, "negative_prompt": "blurry, text"}
+    assert asyncio.run(main._gen_image_call("http://slot:8000", job, "a fox")) == b"png-bytes"
+    assert sent["body"]["negative_prompt"] == "blurry, text"
+    asyncio.run(main._gen_image_call("http://slot:8000", {**job, "negative_prompt": None}, "a fox"))
+    assert "negative_prompt" not in sent["body"]  # a refused field must never be sent
+
+
+def test_negative_travels_with_the_edit_request(monkeypatch):
+    sent = _stub_post(monkeypatch, {"data": [{"b64_json": _PIC}]})
+    job = {"model": "M", "params": {}, "negative_prompt": "blurry", "edit": {"images": []}}
+    monkeypatch.setattr(main, "_gen_input_urls", lambda j: ["data:image/png;base64," + _PIC])
+    asyncio.run(main._gen_image_call("http://slot:8000", job, "a fox"))
+    assert sent["url"] == "http://slot:8000/v1/images/edits"
+    assert sent["body"]["negative_prompt"] == "blurry"
+
+
+def test_negative_travels_with_the_video_submit(monkeypatch):
+    sent = _stub_post(monkeypatch, {"id": "vid"})
+    job = {"model": "V", "params": {}, "enhanced_negative": "captions"}
+    assert asyncio.run(main._gen_video_submit("http://slot:8000", job, "a fox")) == "vid"
+    assert sent["body"]["negative_prompt"] == "captions"
+    asyncio.run(main._gen_video_submit("http://slot:8000", {**job, "enhanced_negative": None}, "a fox"))
+    assert "negative_prompt" not in sent["body"]
+
+
+def test_enhance_call_splits_the_json_reply(monkeypatch):
+    sent = _stub_post(monkeypatch, {"choices": [{"message": {"content": '{"positive": "a fox", "negative": "blurry"}'}}]})
+    got = asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "answer in JSON", None, True))
+    assert got == ("a fox", "blurry")
+    assert sent["body"]["messages"][0]["content"] == "answer in JSON"
+    plain = asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "rewrite", None, False))
+    assert plain == ('{"positive": "a fox", "negative": "blurry"}', None)  # no flag: the reply IS the prompt
+    _stub_post(monkeypatch, {"choices": [{"message": {"content": "a red fox, in prose"}}]})
+    with pytest.raises(main._GenError, match="not the"):
+        asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "x", None, True))
+
+
+# ── the negative on the read side: the card, the search, the manifest ────────
+
+
+class _NoEtagRequest:
+    """gen_jobs_list only reads if-none-match off the request."""
+
+    headers: dict = {}
+
+
+def test_card_clips_the_negative_like_the_prompt():
+    job = {
+        "id": "job-000001", "model": "M", "kind": "image", "prompt": "a fox",
+        "negative_prompt": "x" * 500, "enhance": False, "enhance_variant": None,
+        "user": "u", "state": "queued", "slot": None, "progress": None, "error": None,
+        "artifact": None, "edit": None, "created_at": 0.0, "started_at": None,
+        "finished_at": None, "params": {}, "radiance_video_id": None,
+        "enhanced_prompt": "ep", "enhanced_negative": "en",
+    }
+    card = main._gen_card(job)
+    assert card["negative_prompt"] == "x" * (main.GEN_CARD_TEXT_CHARS - 1) + "…"
+    assert "enhanced_negative" not in card  # the rewrite is the modal's, as before
+
+
+def test_search_matches_the_negatives(tmp_path, monkeypatch):
+    p = tmp_path / "gen-jobs.json"
+    monkeypatch.setattr(g, "JOBS_PATH", p)
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    typed = g.create_job("M", "image", "a fox", False, {}, "u", None, "blurry, watermark")["id"]
+    split = g.create_job("M", "image", "a fox, again", False, {}, "u")["id"]
+    # the split rides the FULL record only — the card never carries it
+    g.update_job(split, lambda j: j.update(state="completed", enhanced_negative="watermark, captions"))
+    plain = g.create_job("M", "image", "a fox, no negative", False, {}, "u")["id"]
+
+    def ids(q: str) -> list[str]:
+        page = json.loads(main.gen_jobs_list(_NoEtagRequest(), 50, 0, q, "all", "admin").body)
+        return [j["id"] for j in page["jobs"]]
+
+    assert set(ids("WATERMARK")) == {typed, split}  # either negative, any case
+    assert ids("blurry") == [typed]  # the typed one
+    assert ids("captions") == [split]  # the split one
+    assert ids("no negative") == [plain]  # the prompt still counts
+    assert ids("nothing matches this") == []
+
+
+def test_archive_manifest_carries_the_negatives(tmp_path, monkeypatch):
+    p = tmp_path / "gen-jobs.json"
+    monkeypatch.setattr(g, "JOBS_PATH", p)
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    art = tmp_path / "art"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+
+    def done(jid: str, **fields) -> None:
+        g.update_job(jid, lambda j: j.update(state="completed", **fields))
+        (art / f"{jid}.png").write_bytes(b"png")
+
+    typed = g.create_job("M", "image", "a fox", False, {}, "u", None, "blurry, text")["id"]
+    done(typed, enhanced_prompt="a better fox", enhanced_negative="watermark",
+         artifact={"url": f"/gen/{typed}.png", "mime": "image/png", "size": 4})
+    bare = g.create_job("M", "image", "a fox, bare", False, {}, "u")["id"]
+    done(bare, artifact={"url": f"/gen/{bare}.png", "mime": "image/png", "size": 4})
+
+    resp = main.gen_jobs_archive(main.GenBatchBody(ids=[typed, bare]), "admin")
+    with zipfile.ZipFile(resp.path) as zf:
+        manifest = zf.read("prompts.txt").decode()
+    typed_block = manifest.split(f"[{typed}]")[1].split("[")[0]
+    bare_block = manifest.split(f"[{bare}]")[1].split("[")[0]
+    assert "  prompt:   a fox\n" in typed_block
+    assert "  negative: blurry, text\n" in typed_block
+    assert "  enhanced: a better fox\n" in typed_block
+    assert "  enhanced negative: watermark\n" in typed_block
+    assert "negative" not in bare_block  # no field, no line

@@ -12,9 +12,9 @@
 // hands, no instance flapping) answers 304, headers only; the browser's
 // cache re-serves its stored body for the app (the wire is what shrinks), and
 // usePoll's NotModified path covers a 304 that reaches the app directly.
-// The page's records are CARD projections: the human prompt clipped (the
-// enhanced rewrite is dropped — it is machine text, not what was typed, and
-// it is the modal's), no params. The in-flight set is FULL and is merged
+// The page's records are CARD projections: the human prompts (positive + the
+// negative one) clipped — the enhanced rewrites are dropped, they are machine
+// text and the modal's — and no params. The in-flight set is FULL and is merged
 // into whatever page is showing (so a long video keeps its progress bar on
 // every page), and the modal + remix fetch the full record by id for a
 // TERMINAL job. Every mutation just re-polls.
@@ -39,8 +39,11 @@ import type {
   GenModelInfo,
   GenOverview,
   GenPage,
+  GenPrompt,
+  GenPrompts,
   GenSlot,
   GenState,
+  GenVariants,
 } from '../types'
 
 const IN_FLIGHT: ReadonlySet<GenState> = new Set(['queued', 'starting', 'enhancing', 'loading', 'running'])
@@ -58,6 +61,15 @@ function paramsOf(j: GenJob | GenJobCard): Record<string, unknown> {
  *  none). */
 function enhancedOf(j: GenJob | GenJobCard): string | null {
   return 'enhanced_prompt' in j ? ((j as GenJob).enhanced_prompt ?? null) : null
+}
+
+/** the typed negative — on the card shape (the rewrite is not) */
+function negativeOf(j: GenJob | GenJobCard): string | null {
+  return j.negative_prompt ?? null
+}
+
+function enhancedNegativeOf(j: GenJob | GenJobCard): string | null {
+  return 'enhanced_negative' in j ? ((j as GenJob).enhanced_negative ?? null) : null
 }
 
 const STATE: Record<GenState, { cls: string; label: string }> = {
@@ -328,6 +340,7 @@ function noteFor(
 interface Draft {
   model: string
   prompt: string
+  negative: string // '' = send none (draftPayload)
   size: string
   seed: string
   seconds: string
@@ -336,7 +349,7 @@ interface Draft {
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, variant: '', autoFit: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, variant: '', autoFit: false }
 
 function loadDraft(): Draft {
   try {
@@ -740,6 +753,8 @@ function Composer({
   // job's shape (pictures make it an edit), the variant the picked set
   const configured = !!resolved && !!pMode && promptSet(o, resolved, pMode, effVariant)
   const enhanceOn = draft.enhance ?? o.enhance.enabled
+  // this set's reply is the {positive, negative} JSON
+  const replyJson = enhanceOn && configured && !!resolved && !!pMode && promptJson(o, resolved, pMode, effVariant)
 
   const patch = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
 
@@ -1094,7 +1109,9 @@ function Composer({
             disabled={running || !configured}
             title={
               configured
-                ? `rewrite the prompt on ${o.enhance_target.model} before rendering`
+                ? `rewrite the prompt on ${o.enhance_target.model} before rendering${
+                    replyJson ? ' and split its {positive, negative} reply' : ''
+                  }`
                 : `off — no enhancement prompt configured for ${resolved || 'this model'}; the job would render as-is (set one in settings)`
             }
             onChange={v => patch({ enhance: v })}
@@ -1224,6 +1241,23 @@ function Composer({
           }
         }}
       />
+      <Field
+        label="negative"
+        className="neg"
+        title={
+          replyJson
+            ? 'radiance’s negative_prompt — the enhance step reads its own out of the JSON reply and replaces this when the reply carries one'
+            : 'radiance’s negative_prompt — what the model should steer away from (empty = send none; a guidance-distilled video model refuses a negative)'
+        }
+      >
+        <input
+          type="text"
+          value={draft.negative}
+          placeholder="blurry, extra fingers, captions, watermarks"
+          disabled={running}
+          onChange={e => patch({ negative: e.target.value })}
+        />
+      </Field>
       <div className="cfoot">
         {over ? (
           <span className="note warn" title={`${overLabel} (the frame is ${rows} rows, a reference picture ${rm.ref_rows}, the prompt allowance ${rm.prompt_rows}) — create refuses it instead of queueing a job that spends a slot start to fail`}>
@@ -1368,6 +1402,7 @@ function JobCard({
 }) {
   const st = STATE[job.state]
   const inf = IN_FLIGHT.has(job.state)
+  const negative = negativeOf(job)
   const ago = relTime(Date.now(), (inf ? job.created_at : (job.finished_at ?? job.created_at)) * 1000)
   return (
     <div
@@ -1412,10 +1447,11 @@ function JobCard({
           )}
           <span className={st.cls}>{st.label}</span>
         </div>
-        {/* the human prompt only — the rewrite (when there is one) is the
-            modal's: it is machine text, not what was typed */}
-        <p className="jprompt" title={job.prompt}>
+        {/* the human prompts only — the rewrites (when there are any) are the
+            modal's: they are machine text, not what was typed */}
+        <p className="jprompt" title={negative ? `${job.prompt}\n\nnegative: ${negative}` : job.prompt}>
           {job.prompt}
+          {negative && <span className="jneg"> · not {negative}</span>}
         </p>
         <div className="jfoot">
           <span className="muted">{job.model}</span>
@@ -1521,11 +1557,13 @@ function JobModal({
   const j: GenJob | GenJobCard = liveFull ? job : (full ?? job)
   const params = paramsOf(j)
   const enhanced = enhancedOf(j)
+  const negative = negativeOf(j)
+  const enhancedNegative = enhancedNegativeOf(j)
   const st = STATE[j.state]
   const jVariant = j.enhance_variant || 'default'
   const jMode = j.edit ? 'edit' : j.kind
   // the strict (model, variant, mode) the enhance step would have used
-  const instruction = o.enhance.prompts[j.model]?.[jVariant]?.[jMode] ?? ''
+  const instruction = o.enhance.prompts[j.model]?.[jVariant]?.[jMode] ?? null
   const queueS = j.started_at != null ? j.started_at - j.created_at : null
   const runS = j.started_at != null && j.finished_at != null ? j.finished_at - j.started_at : null
   // the before/after strip: the edit's stored pictures (the mask last — it
@@ -1618,13 +1656,20 @@ function JobModal({
           )}
           <PromptBlock label="prompt" text={j.prompt} hint={enhanced ? 'what you typed' : undefined} />
           {enhanced && <PromptBlock label="enhanced" text={enhanced} hint="what rendered" />}
+          {/* the negatives follow the same rule: typed, then what rendered */}
+          {negative && <PromptBlock label="negative" text={negative} hint={enhancedNegative ? 'what you typed' : undefined} />}
+          {enhancedNegative && <PromptBlock label="enhanced negative" text={enhancedNegative} hint="what rendered" />}
           {instruction && (
             <details className="pblock">
               <summary>
-                enhance instruction <span className="muted">{j.model} · {jVariant} · {jMode}</span>
+                enhance instruction{' '}
+                <span className="muted">
+                  {j.model} · {jVariant} · {jMode}
+                  {instruction.json ? ' · json reply' : ''}
+                </span>
               </summary>
-              <p className="pt muted">{instruction}</p>
-              <CopyBtn text={instruction} />
+              <p className="pt muted">{instruction.text}</p>
+              <CopyBtn text={instruction.text} />
             </details>
           )}
         </div>
@@ -1685,10 +1730,13 @@ function JobModal({
 
 // ── settings ────────────────────────────────────────────────────────────────
 
+/** the entry a text or json edit merges over when the mode has none yet */
+const BLANK_PROMPT: GenPrompt = { text: '', json: false }
+
 interface Form {
   purposes: Record<string, string>
   enhanceEnabled: boolean
-  prompts: Record<string, Record<string, Record<string, string>>>
+  prompts: GenPrompts
   enhanceInstance: string
   enhanceModel: string
   gcDays: string
@@ -1723,14 +1771,14 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const genModels = [...imageModels, ...videoModels]
   const stale = Object.keys(form.prompts).filter(n => !genModels.includes(n))
   // a model's prompt is "set" when any variant has text for any of its modes
-  const setOf = (p: Record<string, Record<string, string>> | undefined) =>
-    !!p && Object.values(p).some(mm => Object.values(mm).some(t => t.trim() !== ''))
-  const textsOf = (p: Record<string, Record<string, string>> | undefined) =>
+  const setOf = (p: GenVariants | undefined) =>
+    !!p && Object.values(p).some(mm => Object.values(mm).some(t => t.text.trim() !== ''))
+  const textsOf = (p: GenVariants | undefined) =>
     Object.entries(p ?? {})
       .flatMap(([v, mm]) =>
         Object.entries(mm)
-          .filter(([, t]) => t.trim() !== '')
-          .map(([mk, t]) => `[${v} · ${mk}] ${t}`),
+          .filter(([, t]) => t.text.trim() !== '')
+          .map(([mk, t]) => `[${v} · ${mk}]${t.json ? ' {json reply}' : ''} ${t.text}`),
       )
       .join('\n')
   const setCount = genModels.filter(n => setOf(form.prompts[n])).length
@@ -1753,7 +1801,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const coveredModes = (n: string): string[] => {
     const p = form.prompts[n]
     if (!p) return []
-    return modesOf(n).filter(mk => Object.values(p).some(mm => (mm[mk] ?? '').trim() !== ''))
+    return modesOf(n).filter(mk => Object.values(p).some(mm => (mm[mk]?.text ?? '').trim() !== ''))
   }
   const [variantSel, setVariantSel] = useState('default')
   const variantsOf = (n: string) => Object.keys(form.prompts[n] ?? {})
@@ -1771,7 +1819,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   for (const [m, entry] of Object.entries(form.prompts)) {
     for (const [v, mm] of Object.entries(entry)) {
       if (m === editing && v === variant) continue
-      if (Object.values(mm).some(t => t.trim() !== '')) sources.push({ model: m, variant: v })
+      if (Object.values(mm).some(t => t.text.trim() !== '')) sources.push({ model: m, variant: v })
     }
   }
   const copySrc = sources.find(s => `${s.model}\u0000${s.variant}` === copyFrom) ?? null
@@ -1779,13 +1827,14 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   // server refuses a "video" text on an image model) — the target's other
   // modes stay, and with no intersection there is nothing to copy
   const copyModes = copySrc
-    ? modesOf(editing).filter(mk => (form.prompts[copySrc.model]?.[copySrc.variant]?.[mk] ?? '').trim() !== '')
+    ? modesOf(editing).filter(mk => (form.prompts[copySrc.model]?.[copySrc.variant]?.[mk]?.text ?? '').trim() !== '')
     : []
   const target = o.instances.find((i: GenInstance) => i.name === form.enhanceInstance)
 
-  function setPrompt(m: string, v: string, mode: string, text: string) {
+  /** merge a text or json edit into the mode's entry (they belong to one prompt) */
+  function setPrompt(m: string, v: string, mode: string, patch: Partial<GenPrompt>) {
     const entry = { ...(form.prompts[m] ?? {}) }
-    entry[v] = { ...(entry[v] ?? {}), [mode]: text }
+    entry[v] = { ...(entry[v] ?? {}), [mode]: { ...(entry[v]?.[mode] ?? BLANK_PROMPT), ...patch } }
     setForm({ ...form, prompts: { ...form.prompts, [m]: entry } })
   }
 
@@ -1814,9 +1863,10 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     if (!copySrc || !copyModes.length) return
     const from = form.prompts[copySrc.model]?.[copySrc.variant] ?? {}
     const entry = { ...(form.prompts[editing] ?? {}) }
+    // the json flag comes with the text that asks for it (without it the engine reads JSON as prose)
     entry[variant] = {
       ...(entry[variant] ?? {}),
-      ...Object.fromEntries(copyModes.map(mk => [mk, from[mk] ?? ''])),
+      ...Object.fromEntries(copyModes.map(mk => [mk, from[mk] ?? BLANK_PROMPT])),
     }
     setForm({ ...form, prompts: { ...form.prompts, [editing]: entry } })
     setCopyFrom('')
@@ -1826,11 +1876,11 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     setErr(null)
     setSaving(true)
     // empties are "unset": drop the mode, then the variant, then the model
-    const clean: Record<string, Record<string, Record<string, string>>> = {}
+    const clean: GenPrompts = {}
     for (const [m, entry] of Object.entries(form.prompts)) {
-      const ve: Record<string, Record<string, string>> = {}
+      const ve: GenVariants = {}
       for (const [v, mm] of Object.entries(entry)) {
-        const modes = Object.fromEntries(Object.entries(mm).filter(([, t]) => t.trim() !== ''))
+        const modes = Object.fromEntries(Object.entries(mm).filter(([, t]) => t.text.trim() !== ''))
         if (Object.keys(modes).length) ve[v] = modes
       }
       if (Object.keys(ve).length) clean[m] = ve
@@ -2099,16 +2149,29 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
                         <em>reads no pictures — never runs</em>
                       )}
                     </span>
-                    <textarea
-                      rows={10}
-                      value={form.prompts[editing]?.[variant]?.[mk] ?? ''}
-                      placeholder={
-                        selStale
-                          ? '(stale entry — delete it, or copy its text into a current model)'
-                          : `(empty = no ${MODE_LABEL[mk]} enhancement for ${editing} · ${variant})`
-                      }
-                      onChange={e => setPrompt(editing, variant, mk, e.target.value)}
-                    />
+                    <div className="ped-body">
+                      <Toggle
+                        label="json reply"
+                        checked={form.prompts[editing]?.[variant]?.[mk]?.json === true}
+                        disabled={busy || saving}
+                        title={
+                          'this prompt answers with {"positive": "…", "negative": "…"} and the engine splits it '
+                            + '(write that ask into the instruction yourself). A reply that is not that object fails '
+                            + 'the job. Worth it where the generator steers with a negative — a guidance-distilled model refuses one'
+                        }
+                        onChange={v => setPrompt(editing, variant, mk, { json: v })}
+                      />
+                      <textarea
+                        rows={10}
+                        value={form.prompts[editing]?.[variant]?.[mk]?.text ?? ''}
+                        placeholder={
+                          selStale
+                            ? '(stale entry — delete it, or copy its text into a current model)'
+                            : `(empty = no ${MODE_LABEL[mk]} enhancement for ${editing} · ${variant})`
+                        }
+                        onChange={e => setPrompt(editing, variant, mk, { text: e.target.value })}
+                      />
+                    </div>
                   </div>
                 ))}
               </>
@@ -2142,7 +2205,9 @@ function pageMatches(j: GenJob, filter: Filter, q: string): boolean {
   if (filter === 'failed') return false
   const needle = q.trim().toLowerCase().slice(0, 200)
   if (needle) {
-    const hay = `${j.id} ${j.model} ${j.prompt} ${j.enhanced_prompt || ''}`.toLowerCase()
+    const hay = `${j.id} ${j.model} ${j.prompt} ${j.negative_prompt || ''} ${j.enhanced_prompt || ''} ${
+      j.enhanced_negative || ''
+    }`.toLowerCase()
     if (!hay.includes(needle)) return false
   }
   return true
@@ -2311,6 +2376,8 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
     setDraft({
       model: j.model,
       prompt: j.enhanced_prompt || j.prompt,
+      // the negative that actually rendered — the same rule as the positive above
+      negative: j.enhanced_negative || j.negative_prompt || '',
       size: p.size ?? BLANK.size,
       seed: p.seed != null ? String(p.seed) : BLANK.seed,
       seconds: p.seconds != null ? String(p.seconds) : BLANK.seconds,
@@ -2589,6 +2656,8 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   const refs = srcs.filter(s => !s.mask)
   const mask = srcs.find(s => s.mask)
   const body: Record<string, unknown> = { model: effective, prompt: draft.prompt.trim(), params }
+  // empty sends NO negative_prompt (a guidance-distilled model refuses one)
+  if (draft.negative.trim()) body.negative_prompt = draft.negative.trim()
   if (refs.length) body.images = refs.map(s => s.dataUrl)
   // a mask belongs to the first picture; without one the server refuses it
   if (refs.length && mask) body.mask = mask.dataUrl
@@ -2651,7 +2720,7 @@ function promptVariants(o: GenOverview, model: string, mode: string): string[] {
   const sets = o.enhance.prompts[model]
   if (!sets) return []
   const vs = Object.entries(sets)
-    .filter(([, mm]) => (mm[mode] ?? '').trim() !== '')
+    .filter(([, mm]) => (mm[mode]?.text ?? '').trim() !== '')
     .map(([v]) => v)
   return vs.sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)))
 }
@@ -2669,5 +2738,9 @@ function effVariantOf(variants: string[], picked: string): string {
  *  — create's own strict lookup, so the toggle and the payload can never
  *  claim a rewrite the server would refuse. */
 function promptSet(o: GenOverview, model: string, mode: string, variant: string): boolean {
-  return ((o.enhance.prompts[model] ?? {})[variant || 'default']?.[mode] ?? '').trim() !== ''
+  return ((o.enhance.prompts[model] ?? {})[variant || 'default']?.[mode]?.text ?? '').trim() !== ''
+}
+
+function promptJson(o: GenOverview, model: string, mode: string, variant: string): boolean {
+  return (o.enhance.prompts[model] ?? {})[variant || 'default']?.[mode]?.json === true
 }

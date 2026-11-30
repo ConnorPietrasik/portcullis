@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative)
 └── screens/      # the captured PNGs
 ```
 
@@ -62,6 +62,12 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-mask.json
 #             size, the stored bytes verified at that same size (the orientation was baked
 #             in at attach, so radiance and the mask-size door read what is shown), and a
 #             painted mask that passes the exact-size door
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
+#    gen-negative — the NEGATIVE prompt: typed in the composer (the enhance toggle then
+#             promises to split its {positive, negative} reply — Krea2's prompt set carries
+#             the `json` flag), `· not …` on the gallery card, the four blocks in the job
+#             modal (typed / rendered × positive / negative), and the settings' prompts tab
+#             with the per-mode `json reply` switch
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

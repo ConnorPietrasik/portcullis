@@ -2024,6 +2024,10 @@ textarea::placeholder {
   line-height: 1.5;
 }
 
+.gen-comp .fld.neg {
+  margin-top: 8px;
+}
+
 .cfoot {
   display: flex;
   align-items: center;
@@ -2790,6 +2794,10 @@ button.go:disabled {
   min-height: 2.84em;
 }
 
+.jprompt .jneg {
+  color: var(--muted);
+}
+
 .jfoot {
   display: flex;
   justify-content: space-between;
@@ -3219,6 +3227,19 @@ button.go:disabled {
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
+}
+
+.ped-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.ped-body textarea {
+  width: 100%;
 }
 
 .ped-model {

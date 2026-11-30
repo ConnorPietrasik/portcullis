@@ -385,7 +385,13 @@ def test_load_settings_coerces(tmp_path, monkeypatch):
         "purposes": {"image": "M", "bogus": 1, "video": ""},
         "enhance": {
             "enabled": "yes",
-            "prompts": {"M": {"bad!": {"image": "x"}, "default": {"image": "  ", "bogus": "x", "edit": "keep"}}},
+            "prompts": {"M": {"bad!": {"image": "x"}, "default": {
+                "image": "  ",
+                "bogus": "x",
+                "edit": "keep",
+                "video": {"text": "V", "json": True},
+                "nope": {"text": 7},
+            }}},
             "instance": "",
             "model": 7,
         },
@@ -395,7 +401,12 @@ def test_load_settings_coerces(tmp_path, monkeypatch):
     assert s["purposes"] == {"image": "M"}  # a non-str or blank value is dropped
     assert s["enhance"]["enabled"] is True  # a non-bool is dropped
     # load_settings keeps a blank prompt (the PUT path's validation is the door)
-    assert s["enhance"]["prompts"] == {"M": {"default": {"image": "  ", "edit": "keep"}}}
+    # and normalizes BOTH stored shapes: a bare string is the pre-split one
+    assert s["enhance"]["prompts"] == {"M": {"default": {
+        "image": {"text": "  ", "json": False},
+        "edit": {"text": "keep", "json": False},
+        "video": {"text": "V", "json": True},
+    }}}
     assert (s["enhance"]["instance"], s["enhance"]["model"]) == ("gpu-writer", "Writer")
     assert s["gc_days"] == 14  # a bool is not a day count
 
@@ -513,6 +524,20 @@ def test_card_field_census(monkeypatch):
     assert card | hidden == set(job)  # every record key is classified
     assert not (card & hidden)  # a key is on the card or hidden, not both
     assert set(g.MACHINE_CARD_DROP) <= card  # the machine drops card fields only
+    # the negative pair follows the positive one's rule: what was typed
+    # previews on the card, the rewrite is the modal's
+    assert "negative_prompt" in card and "enhanced_negative" in hidden
+
+
+def test_create_job_negative(monkeypatch):
+    """A blank/absent negative stores as None."""
+    monkeypatch.setattr(g, "load_jobs", lambda: {"seq": 0, "jobs": {}, "order": []})
+    monkeypatch.setattr(g, "save_jobs", lambda s: None)
+    assert g.create_job("M", "image", "p", False, {}, None)["negative_prompt"] is None
+    assert g.create_job("M", "image", "p", False, {}, None, None, "  ")["negative_prompt"] is None
+    job = g.create_job("M", "image", "p", False, {}, None, None, "blurry, text")
+    assert job["negative_prompt"] == "blurry, text"
+    assert job["enhanced_negative"] is None  # the enhance phase fills it in
 
 
 # ── config parsing ──────────────────────────────────────────────────────────
@@ -679,7 +704,7 @@ BASE_SETTINGS = {
     "purposes": {"image": "M", "video": "V"},
     "enhance": {
         "enabled": False,
-        "prompts": {"M": {"default": {"image": "rewrite it"}}},
+        "prompts": {"M": {"default": {"image": {"text": "rewrite it", "json": True}}}},
         "instance": "gpu-s",
         "model": "Writer",
     },
@@ -707,6 +732,10 @@ def validate(s, monkeypatch):
         (lambda s: s["enhance"]["prompts"]["M"].update({"bad!": {"image": "x"}}), "bad variant name"),
         (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"bogus": "x"}), "is not one of"),
         (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": "   "}), "non-blank string"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": {"text": "   "}}), "non-blank string"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": {"json": True}}), "text: must be a string"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": {"text": "x", "json": "yes"}}), "json: must be true or false"),
+        (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": 7}), "must be a non-blank string"),
         (lambda s: s["enhance"].__setitem__("instance", "gpu-x"), "is not a deployed gpu-* instance"),
         (lambda s: s["enhance"].__setitem__("model", "Nope"), "hosts no llm model 'Nope'"),
         (lambda s: s.__setitem__("gc_days", 0), "gc_days must be an integer 1-365"),
@@ -737,6 +766,18 @@ def test_validate_settings_edit_unprobed_allowed(monkeypatch):
     assert errors == []
 
 
+def test_validate_settings_legacy_prompt_strings(monkeypatch):
+    # the pre-split shape still validates: a bare string is the text, no JSON reply
+    s = {
+        "purposes": {},
+        "enhance": {"prompts": {"M": {"default": {"image": "rewrite it"}}}, "instance": "gpu-s", "model": "Writer"},
+        "gc_days": 14,
+    }
+    clean, errors = validate(s, monkeypatch)
+    assert errors == []
+    assert clean["enhance"]["prompts"] == {"M": {"default": {"image": {"text": "rewrite it", "json": False}}}}
+
+
 def test_validate_settings_shape_refusals(monkeypatch):
     monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
     for bad in ("nope", [], 7):
@@ -751,14 +792,17 @@ def test_validate_settings_shape_refusals(monkeypatch):
 
 # ── prompt + visibility basics ──────────────────────────────────────────────
 
-PROMPTS_SETTINGS = {"enhance": {"prompts": {"M": {"default": {"image": "A", "edit": "E"}, "x2": {"image": "B"}}}}}
+PROMPTS_SETTINGS = {"enhance": {"prompts": {"M": {
+    "default": {"image": {"text": "A", "json": True}, "edit": {"text": " E "}},
+    "x2": {"image": "B"},  # the pre-split shape reads as text only
+}}}}
 
 
 @pytest.mark.parametrize(
     ("variant", "mode", "want"),
     [
         (None, "image", "A"),  # None = the default variant
-        (None, "edit", "E"),
+        (None, "edit", "E"),  # the text is stripped
         ("x2", "image", "B"),
         ("nope", "image", ""),  # a miss is the caller's mark, never a swap
         (None, "video", ""),
@@ -770,9 +814,65 @@ def test_enhance_instruction(variant, mode, want):
     assert g.enhance_instruction(PROMPTS_SETTINGS, "N", variant, mode) == ""  # unknown model
 
 
+@pytest.mark.parametrize(
+    ("variant", "mode", "want"),
+    [
+        (None, "image", ("A", True)),
+        (None, "edit", ("E", False)),
+        ("x2", "image", ("B", False)),  # a bare string never means a JSON reply
+        ("nope", "image", ("", False)),
+        ("x2", "edit", ("", False)),  # a variant with no text for the mode
+    ],
+)
+def test_enhance_prompt(variant, mode, want):
+    assert g.enhance_prompt(PROMPTS_SETTINGS, "M", variant, mode) == want
+    assert g.enhance_prompt(PROMPTS_SETTINGS, "N", variant, mode) == ("", False)
+
+
 def test_enhance_instruction_strips():
     s = {"enhance": {"prompts": {"M": {"default": {"image": "  hi  "}}}}}
     assert g.enhance_instruction(s, "M", None, "image") == "hi"
+
+
+@pytest.mark.parametrize(
+    ("reply", "want"),
+    [
+        ('{"positive": "a fox", "negative": "blurry"}', ("a fox", "blurry")),
+        ('  \n{"positive":" a fox ","negative":" blurry, text "}  ', ("a fox", "blurry, text")),
+        ('{"positive": "a fox"}', ("a fox", None)),  # no negative: the job's own stands
+        ('{"positive": "a fox", "negative": ""}', ("a fox", None)),
+        ('{"positive": "a fox", "negative": null}', ("a fox", None)),
+        ('{"positive": "a fox", "negative": []}', ("a fox", None)),
+        ('{"positive": "a fox", "negative": ["blurry", "  ", "hands"]}', ("a fox", "blurry, hands")),
+        ('{"positive": "a fox", "shot": "wide"}', ("a fox", None)),  # extra keys are ignored
+        ('```json\n{"positive": "a fox", "negative": "blurry"}\n```', ("a fox", "blurry")),
+        ('Sure! Here you go:\n{"positive": "a fox"}\nHope that helps.', ("a fox", None)),
+    ],
+)
+def test_parse_enhance_reply(reply, want):
+    assert g.parse_enhance_reply(reply) == want
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "a red fox in the snow",  # plain prose: the prompt asked for an object
+        "",
+        "{}",
+        '{"negative": "blurry"}',  # the positive is the one thing it must carry
+        '{"positive": "  "}',
+        '{"positive": "a fox", "negative": 3}',
+        '{"positive": "a fox",',  # not parseable JSON
+    ],
+)
+def test_parse_enhance_reply_refuses(reply):
+    with pytest.raises(ValueError):
+        g.parse_enhance_reply(reply)
+
+
+def test_parse_enhance_reply_error_names_the_reply():
+    with pytest.raises(ValueError, match="a fox that is very nice"):
+        g.parse_enhance_reply('{"positive": "a fox that is very nice", oops')
 
 
 @pytest.mark.parametrize(

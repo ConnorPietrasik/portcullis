@@ -16,7 +16,7 @@ Three state files (next to this file; /opt/panel-api/ in production), the
 gpu_pool.py pattern:
 - ``gen-settings.json`` (0600) — admin-editable from the Gen tab: purposes
   (purpose key → model name), enhance (global toggle + the enhancement
-  prompts — model → variant → mode → instruction — + the enhance target:
+  prompts — model → variant → mode → {text, json} — + the enhance target:
   instance + model), gc_days.
 - ``gen-jobs.json`` (0600) — the FIFO: seq, jobs (id → record), order
   (oldest first).
@@ -31,6 +31,10 @@ completed (a job without enhance skips straight from the first queued to
 starting). `enhanced_prompt` set ⇒ the enhancement is done and only the gen
 phase remains. `enhancing` is OFF-SLOT: no slot is claimed or started, and
 the global enhance cap (not a slot's) gates it.
+
+A job's negative is `negative_prompt` (typed) + `enhanced_negative` (the
+enhance phase's JSON split — ``parse_enhance_reply``); the gen request omits
+the field when empty: a guidance-distilled video model REFUSES it.
 
 Admission — the tick's claim and the gen phase are each capped per slot at
 GEN_CAP; the gen-phase one is checked and applied in one critical section
@@ -200,8 +204,8 @@ def image_size(data: bytes) -> Optional[tuple[int, int]]:
 # differently per slot (NoctQ-V4: bound tighter on tp1 than on the tp2 pair), so a job's
 # row cost picks its slot (job_candidates). REF_ROWS is upstream's sizing
 # figure (MULTIMODEL §6.3; the KV cost is 4096, GUIDE §5.6 — RUNBOOK → Editing
-# pictures); PROMPT_ROWS is an allowance, not a measurement. Radiance stays the
-# authority: a pass it cannot hold 400s naming the rows needed.
+# pictures); PROMPT_ROWS is an allowance, not a measurement. Radiance stays
+# the authority: a pass it cannot hold 400s naming the rows needed.
 LATENT_ROW_PX = 16
 EDIT_REF_ROWS = 4600
 PROMPT_ROWS = 256
@@ -281,6 +285,30 @@ def _empty_settings() -> dict[str, Any]:
     }
 
 
+def coerce_prompt(mv: Any) -> Optional[dict[str, Any]]:
+    """A stored prompt entry → {"text", "json"}, or None when unreadable.
+    A bare string is the pre-split shape."""
+    if isinstance(mv, str):
+        return {"text": mv, "json": False}
+    if isinstance(mv, dict) and isinstance(mv.get("text"), str):
+        return {"text": mv["text"], "json": mv.get("json") is True}
+    return None
+
+
+def parse_prompt_entry(mv: Any, where: str) -> tuple[Optional[dict[str, Any]], str]:
+    """A PUT's prompt entry → (clean entry, error)."""
+    if isinstance(mv, dict) and not isinstance(mv.get("text"), str):
+        return None, f"{where}.text: must be a string"
+    if isinstance(mv, dict) and not isinstance(mv.get("json", False), bool):
+        return None, f"{where}.json: must be true or false"
+    p = coerce_prompt(mv)
+    if p is None:
+        return None, f"{where}: must be a non-blank string or a {{text, json}} object"
+    if not p["text"].strip():
+        return None, f"{where}: must be a non-blank string (clear the field to unset)"
+    return p, ""
+
+
 def load_settings() -> dict[str, Any]:
     """Settings, tolerating a missing/corrupt file (→ defaults). Shape is
     coerced, never trusted."""
@@ -308,15 +336,17 @@ def load_settings() -> dict[str, Any]:
                 # a hand-edited file's bad variant name or mode key is dropped,
                 # not carried (carried, it would read "configured" while no job
                 # could ever match it — the PUT path rejects both)
-                variants: dict[str, dict[str, str]] = {}
+                variants: dict[str, dict[str, dict[str, Any]]] = {}
                 for vn, vm in v.items():
                     if not isinstance(vn, str) or not VARIANT_RE.match(vn) or not isinstance(vm, dict):
                         continue
-                    modes = {
-                        mk: mv
-                        for mk, mv in vm.items()
-                        if mk in PROMPT_MODES and isinstance(mv, str)
-                    }
+                    modes = {}
+                    for mk, mv in vm.items():
+                        if mk not in PROMPT_MODES:
+                            continue
+                        p = coerce_prompt(mv)
+                        if p is not None:
+                            modes[mk] = p
                     if modes:
                         variants[vn] = modes
                 if variants:
@@ -471,11 +501,11 @@ def _next_id(state: dict[str, Any]) -> str:
 # field fails make test instead of riding every card (a drop list's failure)
 # or vanishing from one (an allowlist's).
 JOB_CARD_FIELDS = (
-    "id", "model", "kind", "prompt", "enhance", "enhance_variant",
+    "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
     "user", "state", "slot", "progress", "error", "artifact", "edit",
     "created_at", "started_at", "finished_at",
 )
-JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt")
+JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative")
 MACHINE_CARD_DROP = ()
 
 
@@ -487,6 +517,7 @@ def create_job(
     params: dict[str, Any],
     user: Optional[str],
     enhance_variant: Optional[str] = None,
+    negative: Optional[str] = None,
 ) -> dict[str, Any]:
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
     the artifact class ("image" for an edit too); ``enhance_variant`` the
@@ -499,6 +530,7 @@ def create_job(
         "model": model,
         "kind": kind,
         "prompt": prompt,
+        "negative_prompt": (negative or "").strip() or None,
         "enhance": enhance,
         "enhance_variant": enhance_variant,
         "params": params,
@@ -506,6 +538,7 @@ def create_job(
         "state": QUEUED,
         "slot": None,
         "enhanced_prompt": None,
+        "enhanced_negative": None,
         "progress": None,
         "error": None,
         "artifact": None,
@@ -828,17 +861,67 @@ def job_mode(job: dict[str, Any]) -> str:
     return "edit" if job.get("edit") else (job.get("kind") or "image")
 
 
+def enhance_prompt(
+    settings: dict[str, Any], model: str, variant: Optional[str], mode: str
+) -> tuple[str, bool]:
+    """(instruction, json) for (model, variant, mode) — ("", False) when
+    unset. Strict: the job's own variant (None = "default") and mode count; a
+    miss is the caller's "no prompt configured" mark, never a silent swap to
+    another set. Blank text reads as unset (a hand-edited file's whitespace is
+    no prompt).
+
+    `json` only says the reply is the {"positive","negative"} object to split
+    (parse_enhance_reply) — the text itself asks for it."""
+    v = variant or DEFAULT_VARIANT
+    m = ((settings.get("enhance") or {}).get("prompts") or {}).get(model) or {}
+    entry = m.get(v)
+    p = coerce_prompt(entry.get(mode) if isinstance(entry, dict) else None)
+    if not p:
+        return "", False
+    return p["text"].strip(), p["json"]
+
+
 def enhance_instruction(
     settings: dict[str, Any], model: str, variant: Optional[str], mode: str
 ) -> str:
-    """The enhancement prompt for (model, variant, mode) — "" when unset.
-    Strict: the job's own variant (None = "default") and mode are what count;
-    a miss is the caller's "no prompt configured" mark, never a silent swap
-    to another set. Blank text reads as unset (a hand-edited file's
-    whitespace is no prompt)."""
-    v = variant or DEFAULT_VARIANT
-    m = ((settings.get("enhance") or {}).get("prompts") or {}).get(model) or {}
-    return ((m.get(v) or {}).get(mode) or "").strip()
+    return enhance_prompt(settings, model, variant, mode)[0]
+
+
+# a chat model told "JSON only" still wraps the reply in a ``` fence
+_REPLY_FENCE_RE = re.compile(r"^\s*```[^\n]*\n?(.*?)\n?\s*```\s*$", re.S)
+
+
+def parse_enhance_reply(text: str) -> tuple[str, Optional[str]]:
+    """A JSON-mode reply → (positive, negative or None); a missing/blank
+    negative is None — the job's typed one then stands. A bad reply raises
+    ValueError (user-ready — it lands in the job's error) instead of rendering
+    as prose; tolerates a ``` fence, prose around the object, extra keys, a
+    list negative (joined ", ")."""
+    t = (text or "").strip()
+    fenced = _REPLY_FENCE_RE.match(t)
+    if fenced:
+        t = fenced.group(1).strip()
+    start, end = t.find("{"), t.rfind("}")
+    bad = 'enhancement reply is not the {"positive", "negative"} JSON the prompt asked for'
+    if start < 0 or end <= start:
+        raise ValueError(f"{bad} (reply: {t[:120]!r})")
+    try:
+        obj = json.loads(t[start : end + 1])
+    except json.JSONDecodeError:
+        raise ValueError(f"{bad} (reply: {t[:120]!r})") from None
+    if not isinstance(obj, dict):
+        raise ValueError(f"{bad} (reply: {t[:120]!r})")
+    positive = obj.get("positive")
+    if not isinstance(positive, str) or not positive.strip():
+        raise ValueError(f'enhancement reply has no "positive" text (reply: {t[:120]!r})')
+    negative = obj.get("negative")
+    if isinstance(negative, list) and all(isinstance(x, str) for x in negative):
+        negative = ", ".join(x.strip() for x in negative if x.strip())
+    if negative is None or (isinstance(negative, str) and not negative.strip()):
+        return positive.strip(), None
+    if not isinstance(negative, str):
+        raise ValueError(f'enhancement reply: "negative" is not text (reply: {t[:120]!r})')
+    return positive.strip(), negative.strip()
 
 
 def validate_settings(
@@ -912,7 +995,7 @@ def validate_settings(
                     errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
                 modes_ok = PROMPT_MODES[:2] if known[k]["kind"] == "image" else ("video",)
-                variants: dict[str, dict[str, str]] = {}
+                variants: dict[str, dict[str, dict[str, Any]]] = {}
                 for vn, vm in v.items():
                     if not isinstance(vn, str) or not VARIANT_RE.match(vn):
                         errors.append(f"enhance.prompts.{k}: bad variant name {vn!r} (letters, digits, hyphens; ≤32)")
@@ -920,7 +1003,7 @@ def validate_settings(
                     if not isinstance(vm, dict):
                         errors.append(f"enhance.prompts.{k}.{vn}: must be an object (mode → instruction)")
                         continue
-                    modes: dict[str, str] = {}
+                    modes: dict[str, dict[str, Any]] = {}
                     for mk, mv in vm.items():
                         if mk not in modes_ok:
                             errors.append(
@@ -928,12 +1011,11 @@ def validate_settings(
                                 f"model's modes ({', '.join(modes_ok)})"
                             )
                             continue
-                        if not isinstance(mv, str) or not mv.strip():
-                            errors.append(
-                                f"enhance.prompts.{k}.{vn}.{mk}: must be a non-blank string (clear the field to unset)"
-                            )
+                        p, err = parse_prompt_entry(mv, f"enhance.prompts.{k}.{vn}.{mk}")
+                        if err:
+                            errors.append(err)
                             continue
-                        modes[mk] = mv
+                        modes[mk] = p
                     if modes:  # no surviving mode is "unset" (a blank one errored above)
                         variants[vn] = modes
                 if variants:  # a model with no set prompt is "unset"

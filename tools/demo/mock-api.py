@@ -362,6 +362,11 @@ def llm_settings() -> dict:
 # finished one owns a generated artifact (SVG — the mock has no encoder) served
 # under /gen/, the same URL space panel-web serves on the server.
 
+def _P(text: str, json_reply: bool = False) -> dict:
+    """One enhancement prompt entry — the settings file's shape (gen_jobs.coerce_prompt)."""
+    return {"text": text, "json": json_reply}
+
+
 GEN_SETTINGS: dict = {
     "purposes": {"image": "Krea2", "edit": "NoctQ-V4", "video": "Minimax-H3-T2V"},
     "enhance": {
@@ -373,18 +378,27 @@ GEN_SETTINGS: dict = {
         "prompts": {
             "Minimax-H3-T2V": {
                 "default": {
-                    "video": "Rewrite as a cinematic video prompt: name the subject, its motion and the environment; add camera move, lens and framing, lighting and time of day, and the soundscape (ambient + foley). Keep the user's intent and subject exactly; expand only detail the 24 fps timeline can show. Plain prose, no lists, no negative phrasing.",
+                    "video": _P("Rewrite as a cinematic video prompt: name the subject, its motion and the environment; add camera move, lens and framing, lighting and time of day, and the soundscape (ambient + foley). Keep the user's intent and subject exactly; expand only detail the 24 fps timeline can show. Plain prose, no lists, no negative phrasing."),
                 },
             },
             # a model that was undeployed — the settings view must still show it
             # (a PUT is all-or-nothing, so a stale key blocks the save until the
             # operator copies it somewhere or drops it)
             "SDXL-Turbo": {
-                "default": {"image": "Expand into a photoreal image prompt: subject, lens, light, grade."},
+                "default": {"image": _P("Expand into a photoreal image prompt: subject, lens, light, grade.")},
             },
+            # Krea2's set asks for the {positive, negative} reply (flag on) —
+            # the demo's split path
             "Krea2": {
                 "default": {
-                    "image": "Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade, and one mood word. Keep the user's subject; add craft, not new objects. One sentence, no lists, no negative phrasing.",
+                    "image": _P(
+                        'Expand into a photographic image prompt: subject and its material detail, framing and '
+                        'lens, lighting and time of day, colour grade, and one mood word. Keep the user\'s '
+                        'subject; add craft, not new objects. Answer with ONLY a JSON object: {"positive": '
+                        '"<the prompt, one sentence>", "negative": "<what this subject must not show: extra '
+                        'limbs, text, watermark, oversaturation>"}',
+                        True,
+                    ),
                 },
             },
             # an EDIT model gets an INSTRUCTION for its edit mode, not a scene
@@ -392,12 +406,12 @@ GEN_SETTINGS: dict = {
             # says what changes) — and its own prompt as an IMAGE model
             "NoctQ-V4": {
                 "default": {
-                    "image": "Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade. Keep the user's subject; add craft, not new objects. One sentence, no lists.",
-                    "edit": "Rewrite as one editing instruction for a single picture: name the part to change and what it becomes in the picture's own terms (material, colour, light, position), and leave the rest untouched. Keep the user's intent exactly; invent no new subjects. One imperative sentence, no lists, no negative phrasing.",
+                    "image": _P("Expand into a photographic image prompt: subject and its material detail, framing and lens, lighting and time of day, colour grade. Keep the user's subject; add craft, not new objects. One sentence, no lists."),
+                    "edit": _P("Rewrite as one editing instruction for a single picture: name the part to change and what it becomes in the picture's own terms (material, colour, light, position), and leave the rest untouched. Keep the user's intent exactly; invent no new subjects. One imperative sentence, no lists, no negative phrasing."),
                 },
                 "uncensored": {
-                    "image": "Expand into a photographic image prompt, keeping the user's subject and wording unfiltered and unsoftened; add material detail, framing, lens, lighting and grade only. One sentence, no lists.",
-                    "edit": "Rewrite as one direct editing instruction: name the part to change and what it becomes, keep the user's wording unfiltered, leave the rest untouched. One imperative sentence, no lists.",
+                    "image": _P("Expand into a photographic image prompt, keeping the user's subject and wording unfiltered and unsoftened; add material detail, framing, lens, lighting and grade only. One sentence, no lists."),
+                    "edit": _P("Rewrite as one direct editing instruction: name the part to change and what it becomes, keep the user's wording unfiltered, leave the rest untouched. One imperative sentence, no lists."),
                 },
             },
         },
@@ -628,6 +642,8 @@ def mkjob(
     state: str,
     ago: float,
     enhanced: str | None = None,
+    negative: str | None = None,
+    enhanced_negative: str | None = None,
     params: dict | None = None,
     slot: str | None = None,
     error: str | None = None,
@@ -649,6 +665,7 @@ def mkjob(
         "model": model,
         "kind": kind,
         "prompt": prompt,
+        "negative_prompt": negative,
         "enhance": enhance,
         "enhance_variant": enhance_variant,
         "params": params if params is not None else {"size": "1344x768", "seed": 1234},
@@ -659,6 +676,7 @@ def mkjob(
         "state": state,
         "slot": slot,
         "enhanced_prompt": enhanced,
+        "enhanced_negative": enhanced_negative,
         "progress": progress,
         "error": error,
         "artifact": None,
@@ -799,11 +817,20 @@ def gen_models() -> dict:
     return out
 
 
-def mock_enhance_instruction(model: str, variant: str | None, mode: str) -> str:
-    """gen_jobs.enhance_instruction against the mock settings (strict, blank
-    = unset)."""
+def mock_enhance_prompt(model: str, variant: str | None, mode: str) -> tuple[str, bool]:
+    """gen_jobs.enhance_prompt against the mock settings (strict, blank =
+    unset) — (the instruction, its reply is the {positive, negative} JSON)."""
     sets = (GEN_SETTINGS["enhance"].get("prompts") or {}).get(model) or {}
-    return ((sets.get(variant or DEFAULT_VARIANT) or {}).get(mode) or "").strip()
+    p = (sets.get(variant or DEFAULT_VARIANT) or {}).get(mode)
+    if isinstance(p, str):  # the pre-split shape
+        return p.strip(), False
+    if not isinstance(p, dict):
+        return "", False
+    return (p.get("text") or "").strip(), p.get("json") is True
+
+
+def mock_enhance_instruction(model: str, variant: str | None, mode: str) -> str:
+    return mock_enhance_prompt(model, variant, mode)[0]
 
 
 def mock_resolve_model(model: str) -> tuple[str, str, str | None]:
@@ -914,7 +941,7 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
                     errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
                 modes_ok = PROMPT_MODES[:2] if KNOWN_MODELS[k] == "image" else ("video",)
-                variants: dict[str, dict[str, str]] = {}
+                variants: dict[str, dict[str, dict]] = {}
                 for vn, vm in v.items():
                     if not isinstance(vn, str) or not VARIANT_RE.match(vn):
                         errors.append(f"enhance.prompts.{k}: bad variant name {vn!r} (letters, digits, hyphens; ≤32)")
@@ -922,17 +949,28 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
                     if not isinstance(vm, dict):
                         errors.append(f"enhance.prompts.{k}.{vn}: must be an object (mode → instruction)")
                         continue
-                    modes: dict[str, str] = {}
+                    modes: dict[str, dict] = {}
                     for mk, mv in vm.items():
                         if mk not in modes_ok:
                             errors.append(
                                 f"enhance.prompts.{k}.{vn}: mode {mk!r} is not one of a {KNOWN_MODELS[k]} model's modes ({', '.join(modes_ok)})"
                             )
                             continue
-                        if not isinstance(mv, str) or not mv.strip():
+                        # both stored shapes (gen_jobs.parse_prompt_entry): a bare string is the pre-split one
+                        if isinstance(mv, dict) and not isinstance(mv.get("text"), str):
+                            errors.append(f"enhance.prompts.{k}.{vn}.{mk}.text: must be a string")
+                            continue
+                        if isinstance(mv, dict) and not isinstance(mv.get("json", False), bool):
+                            errors.append(f"enhance.prompts.{k}.{vn}.{mk}.json: must be true or false")
+                            continue
+                        text = mv["text"] if isinstance(mv, dict) else mv
+                        if not isinstance(text, str):
+                            errors.append(f"enhance.prompts.{k}.{vn}.{mk}: must be a non-blank string or a {{text, json}} object")
+                            continue
+                        if not text.strip():
                             errors.append(f"enhance.prompts.{k}.{vn}.{mk}: must be a non-blank string (clear the field to unset)")
                             continue
-                        modes[mk] = mv
+                        modes[mk] = {"text": text, "json": isinstance(mv, dict) and mv.get("json") is True}
                     if modes:
                         variants[vn] = modes
                 if variants:
@@ -1010,6 +1048,8 @@ def gen_seed() -> None:
           params={"size": "1344x768", "seed": -1}, edit=(1, False))
     mkjob(IMAGE, "a robot barista mid-pour, cinematic", state="completed", ago=3600 * 3,
           enhanced="a robot barista mid-pour in a small café, steam curling over the cup, 85 mm macro, rim light, shallow depth of field, cinematic teal grade, cosy",
+          # Krea2's set replies {positive, negative} — the rendered negative is the rewrite's, not the typed one
+          negative="cartoonish, clutter", enhanced_negative="extra limbs, text, watermark, oversaturated colour",
           params={"size": "1024x1024", "seed": 2024})
     mkjob(VIDEO, "a paper boat drifting down a rain-filled gutter", state="completed", ago=3600 * 2,
           enhanced="a paper boat drifts down a rain-filled gutter past fallen leaves, low water-level follow shot, 50 mm, overcast light, grey city bokeh; soundscape: steady rain, traffic hum, a passing bicycle",
@@ -1020,6 +1060,7 @@ def gen_seed() -> None:
           params={"size": "1344x768", "seconds": 8, "seed": 77},
           slot="gpu-gentp2", progress=57)
     mkjob(IMAGE, "a bowl of blood oranges on marble", state="queued", ago=70,
+          negative="mould, flies, plastic fruit",
           params={"size": "1024x1024", "seed": 900})
     enh = mkjob(IMAGE, "a crow on a snow-covered fence, winter morning", state="enhancing", ago=25,
                 params={"size": "1344x768", "seed": -1})
@@ -1049,6 +1090,18 @@ def enhance_of(j: dict) -> str:
         f"{j['prompt'].rstrip('.')}, editorial product photography, 90 mm macro, single soft window light, "
         "shallow depth of field, muted natural palette"
     )
+
+
+def enhance_negative_of(j: dict) -> str | None:
+    """The negative the JSON-mode rewrite brings back — only for a prompt set
+    whose flag is on (gen_jobs.parse_enhance_reply's split, canned here)."""
+    if not mock_enhance_prompt(j["model"], j.get("enhance_variant"), j_mode_of(j))[1]:
+        return None
+    return "extra limbs, warped paws, text, watermark, oversaturated colour, HDR halo"
+
+
+def j_mode_of(j: dict) -> str:
+    return "edit" if j.get("edit") else j["kind"]
 
 
 def _claim(j: dict) -> None:
@@ -1096,6 +1149,8 @@ def gen_advance() -> None:
             if now - t < 6:
                 continue
             j["enhanced_prompt"] = enhance_of(j)
+            # the JSON-mode rewrite splits a negative out of the reply
+            j["enhanced_negative"] = enhance_negative_of(j)
             _claim(j)
         elif st == "starting":
             if now - t < 4:
@@ -1194,7 +1249,8 @@ def gen_view() -> dict:
 
 class HttpError(ValueError):
     """A ValueError carrying the real endpoint's status (413 for the picture
-    size door, 400 for the rest) — the demo shows the real code."""
+    size door, 422 for a body field of the wrong type, 400 for the rest) —
+    the demo shows the real code."""
 
     def __init__(self, detail: str, status: int = 400) -> None:
         super().__init__(detail)
@@ -1291,11 +1347,20 @@ SLOT_DISPLAY = {"gpu-gentp1a": "Gen TP1-A", "gpu-gentp1b": "Gen TP1-B", "gpu-gen
 
 def gen_create(body: dict) -> dict:
     """Like the real POST /api/gen/jobs: everything validated before anything
-    is queued (same 400s, same messages); an EDIT (a request that brings
-    `images`) is gated the same way."""
-    prompt = (body.get("prompt") or "").strip()
+    is queued (the real endpoint's statuses and messages — a body field of
+    the wrong type is its Pydantic door's 422, the rest 400s); an EDIT (a
+    request that brings `images`) is gated the same way."""
+    prompt_in = body.get("prompt")
+    if prompt_in is not None and not isinstance(prompt_in, str):
+        raise HttpError("prompt: must be a string", 422)
+    prompt = (prompt_in or "").strip()
     if not prompt:
         raise ValueError("prompt is required")
+    # blank/absent stores None, like the real API
+    neg_in = body.get("negative_prompt")
+    if neg_in is not None and not isinstance(neg_in, str):
+        raise HttpError("negative_prompt: must be a string", 422)
+    negative = (neg_in or "").strip() or None
     model, kind, purpose = mock_resolve_model(body.get("model"))
     enhance_in = body.get("enhance")
     enhance = bool(enhance_in) if enhance_in is not None else bool(GEN_SETTINGS["enhance"]["enabled"])
@@ -1455,6 +1520,7 @@ def gen_create(body: dict) -> dict:
             prompt,
             state="queued",
             ago=0,
+            negative=negative,
             params=params,
             enhance=enhance,
             enhance_variant=variant,
@@ -1515,7 +1581,13 @@ def gen_archive(ids: list[str]) -> bytes:
                 manifest.append(
                     f"[{jid}] {j.get('model')} ({'edit' if nsrc else j.get('kind')}) — {when}\n"
                     f"  prompt:   {j.get('prompt')}\n"
+                    + (f"  negative: {j.get('negative_prompt')}\n" if j.get("negative_prompt") else "")
                     + (f"  enhanced: {j['enhanced_prompt']}\n" if j.get("enhanced_prompt") else "")
+                    + (
+                        f"  enhanced negative: {j.get('enhanced_negative')}\n"
+                        if j.get("enhanced_negative")
+                        else ""
+                    )
                     + (
                         f"  sources:  {nsrc} picture(s){' + mask' if ed.get('mask') else ''} "
                         f"({', '.join((r or {}).get('url', '').rsplit('/', 1)[-1] for r in ed.get('images') or [])})\n"
@@ -1531,18 +1603,18 @@ def gen_archive(ids: list[str]) -> bytes:
 
 
 GEN_CARD_TEXT_CHARS = 200
-GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt")
+GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative")
 
 
 def gen_card(j: dict) -> dict:
     """The page projection — mirrors the real _gen_card: the modal-only fields
-    out (params, the radiance video id, the enhanced prompt — the card
-    previews the human prompt only), the remaining long text clipped. The
+    out (params, the radiance video id, the enhanced prompts — the card
+    previews what was typed), the remaining long text clipped. The
     modal and the remix fetch the full record by id for a terminal job (the
     single-job GET stays full here, like there).
     """
     c = {k: v for k, v in j.items() if k not in GEN_CARD_DROP}
-    for k in ("prompt", "error"):
+    for k in ("prompt", "negative_prompt", "error"):
         v = c.get(k)
         if isinstance(v, str) and len(v) > GEN_CARD_TEXT_CHARS:
             c[k] = v[: GEN_CARD_TEXT_CHARS - 1] + "…"
@@ -1570,7 +1642,10 @@ def gen_page(limit: int, cursor: int, q: str, flt: str) -> dict:
         if flt == "failed" and j["state"] not in ("failed", "canceled"):
             return False
         if needle:
-            hay = f"{j['id']} {j['model']} {j['prompt']} {j.get('enhanced_prompt') or ''}".lower()
+            hay = (
+                f"{j['id']} {j['model']} {j['prompt']} {j.get('negative_prompt') or ''} "
+                f"{j.get('enhanced_prompt') or ''} {j.get('enhanced_negative') or ''}"
+            ).lower()
             if needle not in hay:
                 return False
         return True

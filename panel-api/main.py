@@ -2048,6 +2048,10 @@ def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(requi
 # synchronous calls. Auth: Bearer LLM_API_KEY (the slots' and the writer's
 # RADIANCE_API_KEY is the same fleet key).
 #
+# `negative_prompt` is sent only when the job has one (_gen_negative): a
+# guidance-distilled video model REFUSES the field (a guided image model falls
+# back to its card's own negative when it is absent).
+#
 # Admission (the caps + the one-model rule — see gen_jobs). Enhancement runs
 # BEFORE the slot phase and OFF-SLOT (a different card): a queued job enhances
 # as soon as there is enhance headroom, without a slot being claimed or
@@ -2509,13 +2513,16 @@ async def _gen_enhance_call(
     user_prompt: str,
     instruction: str,
     images: Optional[list[str]] = None,
-) -> str:
+    want_json: bool = False,
+) -> tuple[str, Optional[str]]:
     """One non-streaming chat completion against the enhance target (the
     settings' instance + model). The per-gen-model ``instruction`` is the
-    admin's enhancement prompt; the result replaces the user prompt for the
-    gen request. ``images`` (an edit job's source pictures, data: URLs) ride
-    along as vision parts beside the prompt text — the target's LLMs always
-    read pictures."""
+    admin's enhancement prompt; the positive comes back to replace the user
+    prompt for the gen request. ``images`` (an edit job's source pictures,
+    data: URLs) ride along as vision parts beside the prompt text — the
+    target's LLMs always read pictures. ``want_json`` (the prompt's flag)
+    splits the reply with gen_jobs.parse_enhance_reply — a reply that is not
+    that object fails the job."""
     if not model:
         raise _GenError("no enhance model configured (Gen settings)")
     if images:
@@ -2542,7 +2549,18 @@ async def _gen_enhance_call(
         raise _GenError("enhancement: unexpected response shape") from None
     if not out:
         raise _GenError("enhancement: empty response")
-    return out
+    if not want_json:
+        return out, None
+    try:
+        return gen_jobs.parse_enhance_reply(out)
+    except ValueError as e:
+        raise _GenError(str(e)) from None
+
+
+def _gen_negative(job: dict[str, Any]) -> Optional[str]:
+    """The negative the gen request sends: the enhance phase's split, else
+    what the user typed; None sends no `negative_prompt` field at all."""
+    return job.get("enhanced_negative") or job.get("negative_prompt") or None
 
 
 async def _gen_image_call(base: str, job: dict[str, Any], final_prompt: str) -> bytes:
@@ -2556,6 +2574,8 @@ async def _gen_image_call(base: str, job: dict[str, Any], final_prompt: str) -> 
         "prompt": final_prompt,
         "response_format": "b64_json",
     }
+    if (neg := _gen_negative(job)):
+        body["negative_prompt"] = neg
     if job["params"].get("size"):
         body["size"] = job["params"]["size"]
     if job["params"].get("seed") is not None:
@@ -2579,6 +2599,8 @@ async def _gen_edit_call(base: str, job: dict[str, Any], final_prompt: str) -> b
     mask = await asyncio.to_thread(_gen_input_url, job["edit"].get("mask"))
     if mask:
         body["mask"] = {"image_url": mask}
+    if (neg := _gen_negative(job)):
+        body["negative_prompt"] = neg
     if job["params"].get("size"):
         body["size"] = job["params"]["size"]
     if job["params"].get("seed") is not None:
@@ -2605,6 +2627,8 @@ def _gen_b64_picture(r: httpx.Response) -> bytes:
 
 async def _gen_video_submit(base: str, job: dict[str, Any], final_prompt: str) -> str:
     body: dict[str, Any] = {"model": job["model"], "prompt": final_prompt}
+    if (neg := _gen_negative(job)):
+        body["negative_prompt"] = neg
     p = job["params"]
     if p.get("seconds") is not None:
         body["seconds"] = str(p["seconds"])
@@ -2866,8 +2890,9 @@ async def _gen_video_tail(jid: str, base: str, final_prompt: str) -> None:
 async def _gen_enhance_phase(jid: str) -> None:
     """One job's ENHANCEMENT — off-slot, on the settings' enhance target:
     bring the target up if needed (part of this phase) → the rewrite → back
-    to QUEUED with enhanced_prompt set (the gen phase then claims its slot in
-    the next tick, in the job's own FIFO position). No slot is claimed or
+    to QUEUED with enhanced_prompt (and the split negative, when the prompt
+    asked for the JSON reply) set — the gen phase then claims its slot in
+    the next tick, in the job's own FIFO position. No slot is claimed or
     started: the target is a different card, so the enhancement neither waits
     for the lane nor holds one. A target lane condition (its card held, docker
     down) or a settings drift re-queues with the reason (the tick's structural
@@ -2879,7 +2904,7 @@ async def _gen_enhance_phase(jid: str) -> None:
             return
         settings = await asyncio.to_thread(gen_jobs.load_settings)
         mode = gen_jobs.job_mode(job)
-        instruction = gen_jobs.enhance_instruction(
+        instruction, want_json = gen_jobs.enhance_prompt(
             settings, job["model"], job.get("enhance_variant"), mode
         )
         if not instruction:
@@ -2922,8 +2947,10 @@ async def _gen_enhance_phase(jid: str) -> None:
         # to the slot)
         user_prompt = _gen_video_prompt(job, job["prompt"])
         images = await asyncio.to_thread(_gen_input_urls, job) if job.get("edit") else None
-        final_prompt = await _gen_await_request(
-            _gen_enhance_call(f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images),
+        final_prompt, final_negative = await _gen_await_request(
+            _gen_enhance_call(
+                f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images, want_json
+            ),
             jid,
         )
 
@@ -2933,6 +2960,7 @@ async def _gen_enhance_phase(jid: str) -> None:
             job2["state"] = gen_jobs.QUEUED
             job2["slot"] = None  # the gen phase re-picks its slot
             job2["enhanced_prompt"] = final_prompt
+            job2["enhanced_negative"] = final_negative
             job2["error"] = None  # any wait reason (a re-queue, a structural mark) is stale now
 
         try:
@@ -3269,6 +3297,7 @@ async def _gen_engine_loop() -> None:
 class GenJobBody(BaseModel):
     model: str  # a purpose key ("image"/"video"/"edit") or an exact model name
     prompt: str
+    negative_prompt: Optional[str] = None
     enhance: Optional[bool] = None  # None → the settings' global toggle
     # The named prompt set the enhance phase rewrites with (None = the
     # settings' "default" set). Validated against the model's prompts for
@@ -3336,9 +3365,9 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
 # used to carry whole records whose prompt length is unbounded.
 #
 # (1) The gallery page carries CARD records, not full ones: the card renders
-# a status chip, a line or two of the HUMAN prompt and a progress bar — the
+# a status chip, a line or two of the HUMAN prompts and a progress bar — the
 # full text belongs to the single-job GET, which the modal and the remix
-# fetch on demand for a terminal job. The ENHANCED prompt is dropped from
+# fetch on demand for a terminal job. The ENHANCED prompts are dropped from
 # the card outright, not clipped: the card previews what was typed, and the
 # rewrites are usually machine text rather than prose (the Minimax ones read
 # "integrated_multimodal_description: [Shot 1]…") — the modal shows them on
@@ -3367,7 +3396,7 @@ def _gen_card(j: dict[str, Any], keep: tuple[str, ...] = _GEN_CARD_KEEP) -> dict
     modal-only ones out — see the note above), the remaining long text fields
     clipped (the full record is one GET away, by id)."""
     c = {k: v for k, v in j.items() if k in keep}
-    for k in ("prompt", "error"):
+    for k in ("prompt", "negative_prompt", "error"):
         v = c.get(k)
         if isinstance(v, str) and len(v) > GEN_CARD_TEXT_CHARS:
             c[k] = v[: GEN_CARD_TEXT_CHARS - 1] + "…"
@@ -3671,7 +3700,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
                 f"a smaller frame or one fewer picture fits{fix}",
             )
     with gen_jobs.gen_lock():
-        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant)
+        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant, body.negative_prompt)
         if images or mask:
             try:
                 edit = _gen_write_inputs(job["id"], images, mask)
@@ -3720,18 +3749,18 @@ def gen_jobs_list(
 ) -> Response:
     """One window of the job history, newest first — the gallery's page.
     `cursor` resumes BEFORE the record with that seq (the previous page's
-    `next`); `q` is a case-insensitive substring over id/model/prompt/
-    enhanced prompt; `filter` is one of GEN_JOB_FILTERS (active = anything
-    not terminal, failed includes canceled — the UI's tab semantics). The
-    scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
+    `next`); `q` is a case-insensitive substring over id/model/prompt (typed and
+    rewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =
+    anything not terminal, failed includes canceled — the UI's tab semantics).
+    The scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
     search is a few hundred dict checks.
 
     The records are CARD projections (`_gen_card`, the note above; the
     machine door its subset — gen_jobs.MACHINE_CARD_DROP): the page is the
     gallery's window and the card its unit — the search still matches
     the FULL text (it runs against the store, before the projection), but
-    the wire carries the clipped one, and the enhanced prompt is dropped
-    outright (the card previews the human one; the rewrite is the modal's);
+    the wire carries the clipped one, and the enhanced prompts are dropped
+    outright (the card previews the human ones; the rewrites are the modal's);
     the modal and the remix take the full record from the single-job GET,
     per id, for a terminal job. The reply is
     ETag/304'd — an unchanged store (the idle ticks) costs headers only."""
@@ -3755,7 +3784,10 @@ def gen_jobs_list(
         if filter == "failed" and j["state"] not in (gen_jobs.FAILED, gen_jobs.CANCELED):
             return False
         if needle:
-            hay = f"{j['id']} {j['model']} {j['prompt']} {j.get('enhanced_prompt') or ''}".lower()
+            hay = (
+                f"{j['id']} {j['model']} {j['prompt']} {j.get('negative_prompt') or ''} "
+                f"{j.get('enhanced_prompt') or ''} {j.get('enhanced_negative') or ''}"
+            ).lower()
             if needle not in hay:
                 return False
         return True
@@ -3939,7 +3971,13 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
                 manifest.append(
                     f"[{job['id']}] {job['model']} ({'edit' if edit else job['kind']}) — {when}\n"
                     f"  prompt:   {job['prompt']}\n"
+                    + (f"  negative: {job['negative_prompt']}\n" if job.get("negative_prompt") else "")
                     + (f"  enhanced: {job['enhanced_prompt']}\n" if job.get("enhanced_prompt") else "")
+                    + (
+                        f"  enhanced negative: {job['enhanced_negative']}\n"
+                        if job.get("enhanced_negative")
+                        else ""
+                    )
                     + (
                         f"  sources:  {n_src} picture(s){' + mask' if edit.get('mask') else ''} "
                         f"({', '.join(str((r or {}).get('url', '')).rsplit('/', 1)[-1] for r in edit.get('images') or [])})\n"
