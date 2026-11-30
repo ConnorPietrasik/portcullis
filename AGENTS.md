@@ -13,7 +13,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
 
 - `setup/`: Idempotent bash scripts, run in numerical order (11-autoupdate.sh installs a timer that runs the update command daily but is disabled by default)
 - `compose/`: The edge stack (docker-compose.yml, traefik/dynamic routes, authelia config, GPU fleet configs in gpu-configs/, frontend) deployed to `/opt/panel`
-  * Radiance instances are started with `radiance --config`, so all instance settings are YAML config files in compose/gpu-configs/ named after the instance
+  * Radiance instances are started with `radiance --config`, so all instance settings are YAML config files in compose/gpu-configs/ — one per seat shape (`gpu-27b.yaml` serves gpu-27b/-1/-2, `gpu-gentp1.yaml` serves gentp1a/b); the compose block's mount is the service→config mapping (panel-do's gpu-fleet reports it to panel-api, doctor reads it — there is no name convention); fork a file when an instance diverges from its seat
 - `panel-api/`: FastAPI host service (systemd, user: panel; 172.17.0.1:8010 — the docker0 gateway IP, so containers on the edge network can connect directly by IP). Deployed to `/opt/panel-api` by `make api` (panel-api.service)
   * `main.py`: Metrics, container list, actions, LLM router (fallback to first instance that's up, order configurable in the Settings UI), job engine for image/video gen (`/api/gen` + `/machine/gen`)
   * `gen_jobs.py`: Image/video gen job queue + settings logic: the per-slot claim + gen-phase caps + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), artifact GC
@@ -44,8 +44,8 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * Machine-oriented apps (no Authelia; LLM_API_KEY as bearer) are gated via the SearXNG pattern (forwardAuth checker on panel-api, not a data path proxy)
 - **Add a privileged action**: Go function + registry entry in panel-do/main.go; `make panel-do`
   * Details in RUNBOOK → Add a privileged action
-- **Add a GPU fleet instance**: copy the block + radiance config of an existing instance into compose/docker-compose.yml + compose/gpu-configs/ (keep `gpu.cards` == `tp` in the config; non-LLM model classes get their own `panel.category`), router pair in `compose/traefik/dynamic/gpu.yml` + the `Host(...)` clause in the `fleet-open` router — six references to the name that must match (`make doctor` checks; also fails the v2-style `Host(a, b)` syntax that's a parse error silently discarded by Traefik v3)
-  * private slots (no router — `gpu.private=true`) only have four references (the compose block, config, `gpu.cards` and `tp` label); `make doctor` fails when they have a router
+- **Add a GPU fleet instance**: copy the block into compose/docker-compose.yml (mount the seat's config in compose/gpu-configs/ — a new seat shape forks its own file — and keep `gpu.cards` == `tp` in the config; non-LLM model classes get their own `panel.category`), router pair in `compose/traefik/dynamic/gpu.yml` + the `Host(...)` clause in the `fleet-open` router — six references that must match (five name the instance, the mount names the seat file — `make doctor` checks; also fails the v2-style `Host(a, b)` syntax that's a parse error silently discarded by Traefik v3)
+  * private slots (no router — `gpu.private=true`) only have four references (the compose block, the seat-file mount, `gpu.cards` and `tp` label); `make doctor` fails when they have a router
   * Details in RUNBOOK → GPU fleet
 - **Servitor** (RUNBOOK → Servitor)
 - After editing `compose/traefik/dynamic/*`: `tools/panel-hosts.sh` (on client machines — the server does it itself when `make update`)

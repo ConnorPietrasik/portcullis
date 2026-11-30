@@ -129,7 +129,7 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-27b-1.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-27b.yaml:/etc/radiance/radiance.yaml:ro
     labels:
       - panel.manage=Qwen 27B IQ6R-S-V4 1
       - panel.category=LLM
@@ -142,7 +142,7 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-27b-2.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-27b.yaml:/etc/radiance/radiance.yaml:ro
     labels:
       - panel.manage=Qwen 27B IQ6R-S-V4 2
       - panel.category=LLM
@@ -183,7 +183,7 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/image:/models/image:ro
-      - ./gpu-configs/gpu-gentp1a.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-gentp1.yaml:/etc/radiance/radiance.yaml:ro
     labels:
       - panel.manage=Gen TP1-A
       - gpu.cards=1
@@ -197,7 +197,7 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/image:/models/image:ro
-      - ./gpu-configs/gpu-gentp1b.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-gentp1.yaml:/etc/radiance/radiance.yaml:ro
     labels:
       - panel.manage=Gen TP1-B
       - gpu.cards=1

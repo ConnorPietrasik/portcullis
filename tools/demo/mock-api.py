@@ -410,16 +410,17 @@ GEN_SETTINGS: dict = {
 VIDEO = "Minimax-H3-T2V"
 IMAGE = "Krea2"
 EDIT = "NoctQ-V4"
+MOSS = "Moss"
 # model name → kind, the mock's deployment (the real gen_jobs' known_models).
-# The two image models are PARKING PARTNERS on each tp1 card.
-KNOWN_MODELS = {IMAGE: "image", EDIT: "image", VIDEO: "video"}
+# The image models are PARKING PARTNERS on each tp1 card.
+KNOWN_MODELS = {IMAGE: "image", EDIT: "image", MOSS: "image", VIDEO: "video"}
 # radiance's /v1/models capabilities answer for each (the mock ships the
 # answer the real panel would probe).
 PURPOSE_KEYS = ("image", "video", "edit")
-EDITS = {IMAGE: False, EDIT: True, VIDEO: None}
+EDITS = {IMAGE: False, EDIT: True, MOSS: False, VIDEO: None}
 # the slot configs' image-gen-max-pixels (the real gen_jobs.known_models'
 # max_px): each model file's own largest image, in pixels
-MAX_PX = {IMAGE: 4194304, EDIT: 4300800, VIDEO: 0}
+MAX_PX = {IMAGE: 4194304, EDIT: 4300800, MOSS: 4194304, VIDEO: 0}
 # THE ROW MODEL — gen_jobs' constants, mirrored.
 ROW_PX = 16
 REF_ROWS = 4600
@@ -428,11 +429,11 @@ PROMPT_ROWS = 256
 # served (tighter on the tp1 cards), so a job's row cost picks its slot — the
 # routing the tab shows.
 SLOT_MLEN = {
-    "gpu-gentp1a": {IMAGE: 0, EDIT: 9500},
-    "gpu-gentp1b": {IMAGE: 0, EDIT: 9500},
+    "gpu-gentp1a": {IMAGE: 0, EDIT: 9500, MOSS: 20480},
+    "gpu-gentp1b": {IMAGE: 0, EDIT: 9500, MOSS: 20480},
     "gpu-gentp2": {VIDEO: 0, EDIT: 30000},
 }
-# which entry lives on which slot (a parking pair on each)
+# which entry lives on which slot (the parking partners on each)
 SLOT_MODELS = {s: {n: KNOWN_MODELS[n] for n in b} for s, b in SLOT_MLEN.items()}
 
 

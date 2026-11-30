@@ -10,7 +10,7 @@ scheduler:
   drain-timeout: 30s
   warm-up: true
 models:
-  # One model per card at a time (a parking pair; gen_jobs.admission).
+  # One model per card at a time (parking partners; gen_jobs.admission).
   # NoctQ-V4's 9500 sits at the one-card ceiling measured on this box
   # (upstream's own value is 8192 — radiance docs/GUIDE §5.6); passes past it
   # route to the tp2 pair (gpu-gentp2.yaml). Re-try the bound after a radiance
@@ -31,4 +31,17 @@ models:
     # panel's edit fit clamps to it (absent: the fit stands down and
     # radiance's submit 400 is the mark). See RUNBOOK → Editing pictures.
     image-gen-max-pixels: 4300800
+    park: {ram: never}
+  Moss:
+    model: /models/image/moss-image-sft-iq8r.rad
+    tp: 1
+    # The model's own largest pass, not a measured card ceiling: mossimage
+    # keeps no state between denoise steps, so mlen costs nothing at load —
+    # the probe held 18.49 GiB flat across mlen, 13 GiB free at settle.
+    # 16384 latent tokens (2048x2048) + 4096 prompt rows, the pass the
+    # startup arena is sized for. Re-verify after a radiance update
+    # (tools/gpu-mlen-test.sh).
+    max-model-len: 20480
+    # mossimage's own largest image (16384 latent tokens = 2048 x 2048)
+    image-gen-max-pixels: 4194304
     park: {ram: never}

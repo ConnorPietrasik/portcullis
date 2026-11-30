@@ -193,7 +193,7 @@ fi
 # A fleet instance is reachable only through its router pair in
 # traefik/dynamic/gpu.yml: router <name> (rule Host(<sub>.pietrasik.top)) +
 # service <name> (url http://<name>:8000), and it runs only through its
-# radiance config (compose/gpu-configs/<name>.yaml — radiance 2.x takes no
+# radiance config (the gpu-configs file its block mounts — radiance 2.x takes no
 # command-line flags, only --config). Those name references come from a
 # hand-copied block, and one wrong one leaves the container up but the
 # subdomain dead — silently — or the block red at panel-do gpu-fleet.
@@ -255,20 +255,20 @@ fleet_routes() { # <compose.yml> <gpu.yml> <label>
     cards="$(printf '%s\n' "$block" | grep -oE 'gpu\.cards=[0-9]+' | head -n1 | cut -d= -f2)"
     if ! [[ "${cards:-0}" =~ ^[1-9][0-9]*$ ]]; then
       bad "$label: $svc (compose) has no positive gpu.cards label (the GPU pool's card need)"
-      hint "add '- gpu.cards=N' to the block — N == tp in compose/gpu-configs/${svc}.yaml (radiance 2.x has no --tp to fall back to)"
+      hint "add '- gpu.cards=N' to the block — N == tp in the config the block mounts (radiance 2.x has no --tp to fall back to)"
     fi
-    # The radiance config (2.x's ONLY settings surface) — mounted per block,
-    # named after the service. EVERY entry's tp is checked (a config is a
+    # The radiance config (2.x's ONLY settings surface) — mounted per block;
+    # the mount IS the service→config mapping (one config per seat shape). EVERY entry's tp is checked (a config is a
     # parking pair — "the config's tp" is a set): no entry may want more cards
     # than the container holds (radiance cannot shard an entry wider than its
     # placement), and the widest entry should fill it.
     cfg="$(printf '%s\n' "$block" | grep -oE '\./gpu-configs/[a-z0-9._-]+\.yaml' | head -n1)"
     if [[ -z "$cfg" ]]; then
       bad "$label: $svc (compose) mounts no radiance config (2.x runs on --config only)"
-      hint "add '- ./gpu-configs/${svc}.yaml:/etc/radiance/radiance.yaml:ro' to the block's volumes"
+      hint "add a radiance config mount to the block's volumes (an existing seat's file, or a new one named after the seat)"
     elif [[ ! -f "$(dirname "$comp")/$cfg" ]]; then
       bad "$label: $svc (compose) mounts $cfg, which does not exist"
-      hint "create compose/gpu-configs/${svc}.yaml (copy a sibling; rename its model entry as needed)"
+      hint "create the mounted file (copy a sibling; adapt its entries) or point the mount at an existing seat file"
     else
       tps="$(grep -oE '^[[:space:]]*tp:[[:space:]]*[0-9]+' "$(dirname "$comp")/$cfg" | grep -oE '[0-9]+' | sort -un)"
       if [[ -z "$tps" ]]; then
@@ -1089,9 +1089,16 @@ if [[ -f /opt/panel/docker-compose.yml ]]; then
     skip "gen slots (none deployed yet — GPU fleet phase)"
   else
     while IFS= read -r gs; do
-      cfg="/opt/panel/gpu-configs/${gs}.yaml"
+      # The config the block mounts (the service→config mapping — a seat's
+      # config may serve several instances), not a service-name file.
+      block="$(awk -v start="  ${gs}:" 'index($0, start) == 1 {f=1; next} f && /^  [a-z0-9]/ {f=0} f' /opt/panel/docker-compose.yml)"
+      rel="$(printf '%s\n' "$block" | grep -oE '\./gpu-configs/[a-z0-9._-]+\.yaml' | head -n1)"
+      if [[ -z $rel ]]; then
+        bad "gen slot $gs: its compose block mounts no radiance config — panel-api would never see it"; continue
+      fi
+      cfg="/opt/panel/$rel"
       if [[ ! -f $cfg ]]; then
-        bad "gen slot $gs: config ${cfg##*/} missing"; continue
+        bad "gen slot $gs: mounted config ${cfg##*/} missing"; continue
       fi
       # Anchored to the active line: a COMMENTED-OUT gen model must not pass
       # (the engine's parser strips comments — such a config is not a slot,

@@ -517,13 +517,13 @@ def test_card_field_census(monkeypatch):
 
 # ── config parsing ──────────────────────────────────────────────────────────
 
-# shaped like the shipped configs (compose/gpu-configs/gpu-gentp1a.yaml)
+# shaped like the shipped configs (compose/gpu-configs/gpu-gentp1.yaml)
 CFG = """\
 server:
   host: 0.0.0.0
   port: 8000
 models:
-  # One model per card at a time (a parking pair; gen_jobs.admission).
+  # One model per card at a time (parking partners; gen_jobs.admission).
   Krea2:
     model: /models/image/krea-2-raw-iq8r.rad
     tp: 1
@@ -565,6 +565,21 @@ def test_parse_slot_config_section_boundaries():
     m = g.parse_slot_config(text)
     assert set(m) == {"A"}
     assert g.parse_slot_config("server:\n  port: 8000\n") == {}
+
+
+def test_slot_models_reads_the_mounted_config(monkeypatch, tmp_path):
+    # the config is the file the block mounts (panel-do's gpu-fleet `config`
+    # field) — a seat file shared by several instances, so usually NOT named
+    # after the service; without the field (an older panel-do), the
+    # service-name file is the fallback
+    (tmp_path / "gpu-gentp1.yaml").write_text(CFG)
+    (tmp_path / "gpu-27b-1.yaml").write_text("models:\n  A:\n    model: /models/image/a.rad\n")
+    monkeypatch.setattr(g, "CONFIG_DIR", tmp_path)
+    m = g.slot_models({"name": "gpu-gentp1b", "config": "gpu-gentp1.yaml"})
+    assert "Krea2" in m  # the seat file under a name that isn't the service's
+    assert set(g.slot_models({"name": "gpu-27b-1"})) == {"A"}  # fallback path
+    assert g.slot_models({"name": "gpu-gentp1b"}) == {}  # no fallback file
+    assert g.slot_models({"name": "gpu-x", "config": "gone.yaml"}) == {}
 
 
 # ── discovered capabilities ─────────────────────────────────────────────────

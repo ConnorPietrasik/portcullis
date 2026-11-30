@@ -147,6 +147,20 @@ stack_sync_configs() { # <target-dir>
     fi
   done <<<"$target_list"
 
+  # gpu-configs/ — pruned like traefik/ (the tar overwrites but never deletes;
+  # a renamed/deleted config is dead weight the deployed tree shouldn't carry).
+  # Tolerates a missing dir (pre-fleet servers).
+  target_list="$(cd "$target/gpu-configs" 2>/dev/null && find . -type f | sed 's|^\./||' | sort || true)"
+  repo_list="$(cd "$REPO_ROOT/compose/gpu-configs" && find . -type f | sed 's|^\./||' | sort)"
+  [[ -n "$repo_list" ]] || die "repo gpu-configs tree unexpectedly empty — aborting before touching $target"
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    if ! grep -Fxq -- "$f" <<<"$repo_list"; then
+      info "Removing stale managed config: gpu-configs/$f"
+      sudo rm -f "$target/gpu-configs/$f"
+    fi
+  done <<<"$target_list"
+
   # searxng/ — the deployed dir is a config ROOT, not a single file: SearXNG
   # reads settings.yml from it AND, if present, optional favicons.toml
   # (loaded at import by favicons.init()) and limiter.toml (lazy-loaded via

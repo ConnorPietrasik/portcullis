@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -255,7 +256,11 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 	}
 	var cfg struct {
 		Services map[string]struct {
-			Labels json.RawMessage `json:"labels"`
+			Labels  json.RawMessage `json:"labels"`
+			Volumes []struct {
+				Source string `json:"source"`
+				Target string `json:"target"`
+			} `json:"volumes"`
 		} `json:"services"`
 	}
 	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
@@ -265,6 +270,7 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 		Name    string `json:"name"`
 		Display string `json:"display"`
 		Cards   int    `json:"cards"`
+		Config  string `json:"config"` // the radiance config the block mounts (basename)
 	}
 	res := []inst{}
 	for name, s := range cfg.Services {
@@ -282,7 +288,17 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 		if err != nil || cards <= 0 {
 			return fmt.Errorf("gpu-fleet: %s has no positive gpu.cards label — add it to the compose block (== tp in its radiance config)", name)
 		}
-		res = append(res, inst{name, display, cards})
+		// The radiance config the block mounts — the service→config mapping
+		// (panel-api reads the instance's models from it). Empty when the
+		// block mounts none (doctor fails that at update time).
+		config := ""
+		for _, v := range s.Volumes {
+			if v.Target == "/etc/radiance/radiance.yaml" {
+				config = path.Base(v.Source)
+				break
+			}
+		}
+		res = append(res, inst{name, display, cards, config})
 	}
 	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 	enc, err := json.Marshal(res)

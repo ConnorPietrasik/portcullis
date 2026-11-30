@@ -94,8 +94,8 @@ CAPS_PATH = Path(
     os.environ.get("GEN_CAPS_PATH")
     or ("gen-capabilities.json" if DEV_MODE else "/opt/panel-api/gen-capabilities.json")
 )
-# The radiance configs (one per gpu-* service, named after it) — the deployed
-# copy is the running truth; dev reads the repo's.
+# The radiance configs — the deployed copy is the running truth; dev reads
+# the repo's.
 CONFIG_DIR = Path(
     os.environ.get("GEN_CONFIG_DIR")
     or ("/opt/panel/gpu-configs" if not DEV_MODE else "compose/gpu-configs")
@@ -648,10 +648,15 @@ def parse_slot_config(text: str) -> dict[str, dict[str, Any]]:
     return {n: m for n, m in out.items() if m["path"]}
 
 
-def slot_models(service: str) -> dict[str, dict[str, Any]]:
-    """A service's models from its config file ({} when absent/unreadable)."""
+def slot_models(defn: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A service's models from its radiance config ({} when absent/unreadable).
+    The config is the file the block mounts — reported by panel-do's
+    gpu-fleet; a def that names none falls back to the service-name file."""
+    cfg = defn.get("config")
+    if not isinstance(cfg, str) or not cfg:
+        cfg = f"{defn['name']}.yaml"
     try:
-        return parse_slot_config((CONFIG_DIR / f"{service}.yaml").read_text())
+        return parse_slot_config((CONFIG_DIR / cfg).read_text())
     except OSError:
         return {}
 
@@ -675,7 +680,7 @@ def build_instances(
         name = d.get("name")
         if not isinstance(name, str) or not name.startswith("gpu-"):
             continue
-        models = slot_models(name)
+        models = slot_models(d)
         running = any(
             r.get("service") == name and r.get("state") in gpu_pool.HOLDING_STATES for r in live
         )

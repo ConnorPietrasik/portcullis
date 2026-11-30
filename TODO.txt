@@ -1,5 +1,6 @@
-Add MOSS
+Change the panel UI load thing to not have a scary red marker when a thread is blocked on IO
 Add Minimax upscaler
+Add SeedVR2 for image/video upscaling
 Add LoRA support?
 Add video edit stuff
 Make an actual portfolio site

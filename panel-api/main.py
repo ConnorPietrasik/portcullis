@@ -1638,10 +1638,10 @@ def _panel_do_json(action: str, timeout: float) -> Any:
 
 
 def _fleet_defs() -> list[dict[str, Any]]:
-    """The fleet's static half (panel-do gpu-fleet): {name, display, cards}.
-    Fresh, not cached — it feeds the override PRUNE, and a stale fleet set
-    would let a removed service's entry linger in the override (a phantom
-    service with no image would break every compose render)."""
+    """The fleet's static half (panel-do gpu-fleet). Fresh, not cached —
+    it feeds the override PRUNE, and a stale fleet set would let a removed
+    service's entry linger in the override (a phantom service with no image
+    would break every compose render)."""
     data = _panel_do_json("gpu-fleet", 25.0)
     if not isinstance(data, list):
         raise HTTPException(502, "gpu-fleet: expected a JSON array")
@@ -2192,8 +2192,8 @@ def _gen_world() -> dict[str, Any]:
     asyncio.to_thread.
 
     DEV_MODE has no panel-do: defs come from the repo's compose file (the
-    same gpu.cards/labels panel-do gpu-fleet reads on the server), live and
-    ips are empty — slots show down/unreachable and the engine stays off,
+    same gpu.cards/labels/config panel-do gpu-fleet reads on the server),
+    live and ips are empty — slots show down/unreachable and the engine stays off,
     so the endpoints + state files are fully exercisable locally."""
     if DEV_MODE:
         defs, live, ips = _fleet_defs_dev(), [], {}
@@ -2250,8 +2250,8 @@ def _gen_enhance_target(settings: dict[str, Any], instances: dict[str, Any]) -> 
 
 def _fleet_defs_dev() -> list[dict[str, Any]]:
     """DEV_MODE fleet defs from the repo's compose file (name + gpu.cards +
-    panel.manage) — the local stand-in for panel-do gpu-fleet (which needs
-    the server's sudo)."""
+    panel.manage + the mounted config) — the local stand-in for panel-do
+    gpu-fleet (which needs the server's sudo)."""
     import re as _re
 
     try:
@@ -2263,11 +2263,13 @@ def _fleet_defs_dev() -> list[dict[str, Any]]:
         name, block = m.group(1), m.group(2)
         cards = _re.search(r"gpu\.cards=(\d+)", block)
         manage = _re.search(r"panel\.manage=([^\n#]+)", block)
+        cfg = _re.search(r"\./gpu-configs/([a-z0-9._-]+\.yaml)", block)
         out.append(
             {
                 "name": name,
                 "cards": int(cards.group(1)) if cards else 1,
                 "display": manage.group(1).strip() if manage else name,
+                "config": cfg.group(1) if cfg else "",
             }
         )
     return out

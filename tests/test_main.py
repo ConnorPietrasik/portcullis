@@ -155,3 +155,27 @@ def test_overview_key_census():
     m, a = set(main.MACHINE_OVERVIEW_KEYS), set(main.ADMIN_ONLY_OVERVIEW_KEYS)
     assert set(payload) == m | a  # every payload key is classified
     assert not (m & a)  # a key is machine-visible or admin-only, not both
+
+
+def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
+    # the dev defs carry the mounted config's basename (the service→config
+    # mapping panel-do's gpu-fleet reports on the server) — slot discovery
+    # reads it, and the service-name fallback is dead for seat-shared files.
+    (tmp_path / "compose").mkdir()
+    (tmp_path / "compose" / "docker-compose.yml").write_text(
+        "services:\n"
+        "  gpu-a:\n"
+        "    labels:\n"
+        "      - panel.manage=A\n"
+        "      - gpu.cards=1\n"
+        "    volumes:\n"
+        "      - ./gpu-configs/seat.yaml:/etc/radiance/radiance.yaml:ro\n"
+        "  gpu-b:\n"
+        "    labels:\n"
+        "      - gpu.cards=2\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    defs = {d["name"]: d for d in main._fleet_defs_dev()}
+    assert defs["gpu-a"]["config"] == "seat.yaml"  # a seat file, not the service name
+    assert defs["gpu-b"]["config"] == ""  # no mount → the fallback upstream
+    assert (defs["gpu-a"]["display"], defs["gpu-b"]["cards"]) == ("A", 2)
