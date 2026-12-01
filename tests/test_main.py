@@ -74,6 +74,32 @@ def test_validate_params_seconds_refuses_non_finite():
     assert main._gen_validate_params("video", {"seconds": 12})["seconds"] == 12.0
 
 
+def test_validate_params_latent_upscale():
+    """Shape only, as with seconds: a positive finite factor stands (2 = the
+    toggle's), the model's own max factor is radiance's submit 400 — and the
+    field is video-only (the image's allowed set refuses it by name)."""
+    assert main._gen_validate_params("video", {"latent_upscale": 2})["latent_upscale"] == 2.0
+    assert main._gen_validate_params("video", {"latent_upscale": 2.0})["latent_upscale"] == 2.0
+    for v in (True, 0, -1, "2", float("nan"), float("inf")):
+        with pytest.raises(HTTPException):
+            main._gen_validate_params("video", {"latent_upscale": v})
+    with pytest.raises(HTTPException):
+        main._gen_validate_params("image", {"latent_upscale": 2})
+
+
+def test_latent_upscale_travels_with_the_video_submit(monkeypatch):
+    """The factor > 1 rides the radiance body; absent or 1 (the absence)
+    sends no field at all — a model without an upscaler would 400 it."""
+    sent = _stub_post(monkeypatch, {"id": "vid"})
+    job = {"model": "V", "params": {"latent_upscale": 2.0}, "size": "1344x768"}
+    asyncio.run(main._gen_video_submit("http://slot:8000", job, "a fox"))
+    assert sent["body"]["latent_upscale"] == 2.0
+    asyncio.run(main._gen_video_submit("http://slot:8000", {"model": "V", "params": {"latent_upscale": 1.0}}, "a fox"))
+    assert "latent_upscale" not in sent["body"]
+    asyncio.run(main._gen_video_submit("http://slot:8000", {"model": "V", "params": {}}, "a fox"))
+    assert "latent_upscale" not in sent["body"]
+
+
 def _seed_orphan(monkeypatch, tmp_path, state, **fields):
     """A store with one in-flight record and no live task — the orphan the
     boot reaper used to be the only healer of."""

@@ -99,6 +99,14 @@ const MODEL_NOTES: Record<string, string> = {
     '5.17–14.38 s (24 fps, request rounds up to a ≈0.71 s chunk) · with sound · sides ×32, ≥256 px, ≤1344×768 area, aspect ≤4:1 · prompt ≤8192 tokens',
 }
 
+// The models whose container carries a LATENT UPSCALER (read off radiance's
+// implementation — ref/radiance's minimaxh3: the container's latent_upscaler/
+// folder), by the largest factor radiance takes (2 for minimax-h3). Same
+// posture as MODEL_NOTES: no discovery (radiance's /v1/models caps say
+// nothing of it) and no enforcement — an unlisted model gets no toggle, and
+// radiance's submit-time 400 stays the authority for a hand-built request.
+const LATENT_UPSCALES: Record<string, number> = { 'Minimax-H3-T2V': 2 }
+
 // ── an edit's row budget (why the frames change with the model) ────────────
 // max-model-len is the rows ONE pass gets: prompt + every reference picture +
 // the frame. A reference resamples to the model's 1024x1024 reference area,
@@ -344,12 +352,13 @@ interface Draft {
   size: string
   seed: string
   seconds: string
+  upscale: boolean // latent upscaler on (video models with one — LATENT_UPSCALES)
   enhance: boolean | null // null → the settings' default
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', enhance: null, variant: '', autoFit: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', upscale: false, enhance: null, variant: '', autoFit: false }
 
 function loadDraft(): Draft {
   try {
@@ -1101,6 +1110,17 @@ function Composer({
         )}
 
         <span className="railtail">
+          {kind === 'video' && resolved && LATENT_UPSCALES[resolved] != null && (
+            <Toggle
+              label="2× upscale"
+              checked={draft.upscale}
+              disabled={running}
+              title={
+                'radiance’s latent upscaler: the early steps run at half the size (a quarter of the pixels per step) and the last steps refine at full size — 5 s at 1344×768 went 8.8 → 3.4 min on the 2× R9700 pair'
+              }
+              onChange={v => patch({ upscale: v })}
+            />
+          )}
           <Toggle
             label="enhance"
             // honest state: with no prompt configured the job renders as-is
@@ -2466,7 +2486,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
     // what the composer wants out of a full record: the prompt the modal
     // shows (the rewrite, when there is one — that is what rendered) + the
     // params, as the draft's string fields
-    const p = j.params as { size?: string; seed?: number; seconds?: number }
+    const p = j.params as { size?: string; seed?: number; seconds?: number; latent_upscale?: number }
     setDraft({
       model: j.model,
       prompt: j.enhanced_prompt || j.prompt,
@@ -2475,6 +2495,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       size: p.size ?? BLANK.size,
       seed: p.seed != null ? String(p.seed) : BLANK.seed,
       seconds: p.seconds != null ? String(p.seconds) : BLANK.seconds,
+      upscale: (p.latent_upscale ?? 0) > 1,
       enhance: j.enhance,
       variant: j.enhance_variant ?? '',
       autoFit: false,
@@ -2747,6 +2768,10 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // an emptied field omits seconds (radiance's default length applies) —
   // the same rule as seed; sending Number('') would 400 on 0
   if (kind === 'video' && draft.seconds.trim() !== '' && Number.isFinite(seconds)) params.seconds = seconds
+  // the latent upscaler — only models with one (the draft's flag can outlive
+  // a model switch, so the payload mirrors the gate); 1 is the absence
+  const up = kind === 'video' && draft.upscale && resolved ? (LATENT_UPSCALES[resolved] ?? 0) : 0
+  if (up > 1) params.latent_upscale = up
   const refs = srcs.filter(s => !s.mask)
   const mask = srcs.find(s => s.mask)
   const body: Record<string, unknown> = { model: effective, prompt: draft.prompt.trim(), params }

@@ -2636,6 +2636,10 @@ async def _gen_video_submit(base: str, job: dict[str, Any], final_prompt: str) -
         body["size"] = p["size"]
     if p.get("seed") is not None:
         body["seed"] = p["seed"]
+    # the latent upscaler: the early steps at size/factor, the last steps
+    # refine at full size. 1 is the absence — omit it, not send it.
+    if (up := p.get("latent_upscale")) is not None and up > 1:
+        body["latent_upscale"] = up
     r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), json=body)
     if r.status_code >= 400:
         raise _GenError(f"video submit failed: HTTP {r.status_code}: {r.text[:300]}")
@@ -3303,8 +3307,8 @@ class GenJobBody(BaseModel):
     # settings' "default" set). Validated against the model's prompts for
     # THIS job's mode at the door.
     enhance_variant: Optional[str] = None
-    # image: size, seed · video: seconds, size, seed (a size-less edit
-    # defaults to the first picture's size — THE EDIT PATH)
+    # image: size, seed · video: seconds, size, seed, latent_upscale
+    # (a size-less edit defaults to the first picture's size — THE EDIT PATH)
     params: dict[str, Any] = {}
     # An EDIT's source pictures: `data:` URLs as the images API takes them.
     # Non-empty ⇒ this job is an edit (so is the "edit" purpose key, which then
@@ -3324,7 +3328,7 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     Malformed values are refused HERE, at submission, because a job that can
     never be valid would still cost a slot start the user didn't expect."""
     out: dict[str, Any] = {}
-    allowed = {"size", "seed"} if kind == "image" else {"seconds", "size", "seed"}
+    allowed = {"size", "seed"} if kind == "image" else {"latent_upscale", "seconds", "size", "seed"}
     for k, v in (params or {}).items():
         if k not in allowed:
             raise HTTPException(
@@ -3354,6 +3358,13 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < float(v) < math.inf:
                 raise HTTPException(400, "params.seconds: want a positive number of seconds")
             out["seconds"] = float(v)
+        elif k == "latent_upscale":
+            # Shape only — the model's own largest factor (its container's
+            # upscaler) is radiance's: its 400 "expected a factor from 1 to 2"
+            # is the failure the job records, as with seconds.
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < float(v) < math.inf:
+                raise HTTPException(400, "params.latent_upscale: want a positive number (the upscale factor)")
+            out["latent_upscale"] = float(v)
     return out
 
 

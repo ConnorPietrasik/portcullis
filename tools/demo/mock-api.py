@@ -862,7 +862,7 @@ def mock_validate_params(kind: str, params: dict) -> dict:
     """The real _gen_validate_params, shape-only: radiance stays the authority
     on ranges (an out-of-range seconds lands in the job record, not here)."""
     out: dict = {}
-    allowed = {"size", "seed"} if kind == "image" else {"seconds", "size", "seed"}
+    allowed = {"size", "seed"} if kind == "image" else {"latent_upscale", "seconds", "size", "seed"}
     for k, v in (params or {}).items():
         if k not in allowed:
             raise ValueError(f"params.{k}: not a field for a {kind} job (allowed: {', '.join(sorted(allowed))})")
@@ -884,6 +884,10 @@ def mock_validate_params(kind: str, params: dict) -> dict:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v) > 0:
                 raise ValueError("params.seconds: want a positive number of seconds")
             out["seconds"] = float(v)
+        elif k == "latent_upscale":
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v) > 0:
+                raise ValueError("params.latent_upscale: want a positive number (the upscale factor)")
+            out["latent_upscale"] = float(v)
     return out
 
 
