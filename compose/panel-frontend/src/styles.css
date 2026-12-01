@@ -3114,7 +3114,7 @@ button.go:disabled {
   background: var(--amber);
 }
 
-.ped-list .stale {
+:is(.ped-list, .fset) .stale {
   margin-top: 10px;
   border-top: 1px dashed var(--line);
   padding-top: 7px;
@@ -3123,7 +3123,11 @@ button.go:disabled {
   min-width: 0;
 }
 
-.ped-list .stale-h {
+.fset .stale {
+  flex-basis: 100%;
+}
+
+:is(.ped-list, .fset) .stale-h {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3134,11 +3138,11 @@ button.go:disabled {
   color: var(--dim);
 }
 
-.ped-list .stale-h .mini {
+:is(.ped-list, .fset) .stale-h .mini {
   margin-left: auto;
 }
 
-.ped-list .stale-r {
+:is(.ped-list, .fset) .stale-r {
   display: flex;
   align-items: center;
   gap: 2px;

@@ -418,6 +418,11 @@ GEN_SETTINGS: dict = {
         "instance": "gpu-writer",
         "model": "Uncensored",
     },
+    # the demo's NoctQ-V4 is unguided (a Qwen-Image 2.1 finetune) — the
+    # composer's negative field stays hidden for it; SDXL-Turbo left the
+    # fleet (like its stale prompt entry) — its flag shows as stale and
+    # blocks the save until copied over or dropped
+    "negative": {"NoctQ-V4": False, "SDXL-Turbo": False},
     "gc_days": 14,
 }
 
@@ -891,6 +896,7 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
     out = {
         "purposes": {},
         "enhance": {"enabled": True, "prompts": {}, "instance": "gpu-writer", "model": "Writer"},
+        "negative": {},
         "gc_days": 14,
     }
     if not isinstance(s, dict):
@@ -987,6 +993,18 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
         else:
             out["enhance"]["instance"] = inst
             out["enhance"]["model"] = mdl
+    neg_in = s.get("negative", out["negative"])
+    if not isinstance(neg_in, dict):
+        errors.append("negative must be an object (model name → true/false)")
+    else:
+        for k, v in neg_in.items():
+            if k not in KNOWN_MODELS:
+                errors.append(f"negative: unknown gen model {k!r} (matches no deployed gen model)")
+                continue
+            if not isinstance(v, bool):
+                errors.append(f"negative.{k}: must be a boolean")
+                continue
+            out["negative"][k] = v
     gc = s.get("gc_days", out["gc_days"])
     if not isinstance(gc, int) or isinstance(gc, bool) or not 1 <= gc <= 365:
         errors.append("gc_days must be an integer 1-365")
@@ -1243,6 +1261,7 @@ def gen_view() -> dict:
         "row_model": {"row_px": ROW_PX, "ref_rows": REF_ROWS, "prompt_rows": PROMPT_ROWS},
         "purposes": GEN_SETTINGS["purposes"],
         "enhance": GEN_SETTINGS["enhance"],
+        "negative": GEN_SETTINGS["negative"],
         "gc_days": GEN_SETTINGS["gc_days"],
     }
 

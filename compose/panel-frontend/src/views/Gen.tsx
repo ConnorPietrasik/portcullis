@@ -1241,23 +1241,25 @@ function Composer({
           }
         }}
       />
-      <Field
-        label="negative"
-        className="neg"
-        title={
-          replyJson
-            ? 'radiance’s negative_prompt — the enhance step reads its own out of the JSON reply and replaces this when the reply carries one'
-            : 'radiance’s negative_prompt — what the model should steer away from (empty = send none; a guidance-distilled video model refuses a negative)'
-        }
-      >
-        <input
-          type="text"
-          value={draft.negative}
-          placeholder="blurry, extra fingers, captions, watermarks"
-          disabled={running}
-          onChange={e => patch({ negative: e.target.value })}
-        />
-      </Field>
+      {negativeOn(o, resolved || null, kind) && (
+        <Field
+          label="negative"
+          className="neg"
+          title={
+            replyJson
+              ? 'radiance’s negative_prompt — the enhance step reads its own out of the JSON reply and replaces this when the reply carries one'
+              : 'radiance’s negative_prompt — what the model should steer away from (empty = send none)'
+          }
+        >
+          <input
+            type="text"
+            value={draft.negative}
+            placeholder="blurry, extra fingers, captions, watermarks"
+            disabled={running}
+            onChange={e => patch({ negative: e.target.value })}
+          />
+        </Field>
+      )}
       <div className="cfoot">
         {over ? (
           <span className="note warn" title={`${overLabel} (the frame is ${rows} rows, a reference picture ${rm.ref_rows}, the prompt allowance ${rm.prompt_rows}) — create refuses it instead of queueing a job that spends a slot start to fail`}>
@@ -1739,6 +1741,7 @@ interface Form {
   prompts: GenPrompts
   enhanceInstance: string
   enhanceModel: string
+  negative: Record<string, boolean>
   gcDays: string
 }
 
@@ -1771,6 +1774,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     prompts: pruneNoEditPrompts(o, o.enhance.prompts),
     enhanceInstance: o.enhance.instance,
     enhanceModel: o.enhance.model,
+    negative: { ...o.negative },
     gcDays: String(o.gc_days),
   })
   const [err, setErr] = useState<string | null>(null)
@@ -1787,6 +1791,9 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   const editModels = imageModels.filter(n => o.models[n].edits !== false)
   const genModels = [...imageModels, ...videoModels]
   const stale = Object.keys(form.prompts).filter(n => !genModels.includes(n))
+  // stale negative flags (models that left the fleet) — named in the negative
+  // row, the save stays blocked until they are copied over or dropped
+  const staleNeg = Object.keys(form.negative).filter(n => !genModels.includes(n))
   // a model's prompt is "set" when any variant has text for any of its modes
   const setOf = (p: GenVariants | undefined) =>
     !!p && Object.values(p).some(mm => Object.values(mm).some(t => t.text.trim() !== ''))
@@ -1914,6 +1921,17 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
         instance: form.enhanceInstance,
         model: form.enhanceModel,
       },
+      // only the overrides (absent = the kind's default): the flag that
+      // DIFFERS from the kind's default — false for an image model (offered
+      // by default), true for a video model (hidden by default). A stale key
+      // is dropped too (the save is blocked while one exists — the filter
+      // keeps the body clean regardless)
+      negative: Object.fromEntries(
+        Object.entries(form.negative).filter(([m, v]) => {
+          const mi = o.models[m]
+          return !!mi && v === (mi.kind === 'video')
+        }),
+      ),
       gc_days: Number(form.gcDays),
     }
     try {
@@ -1929,7 +1947,11 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     }
   }
 
-  const blocked = stale.length > 0
+  const blocked = stale.length > 0 || staleNeg.length > 0
+  const staleParts = [
+    stale.length ? `${stale.length} stale prompt ${stale.length === 1 ? 'entry' : 'entries'}` : '',
+    staleNeg.length ? `${staleNeg.length} stale negative ${staleNeg.length === 1 ? 'flag' : 'flags'}` : '',
+  ].filter(Boolean)
 
   return (
     <Modal
@@ -1951,8 +1973,11 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
       footer={
         <>
           {blocked && (
-            <span className="muted blocknote" title="the server rejects the save while any prompt key matches no deployed model">
-              {stale.length} stale prompt {stale.length === 1 ? 'entry' : 'entries'} — copy or delete {stale.length === 1 ? 'it' : 'them'} first
+            <span
+              className="muted blocknote"
+              title="the server rejects the save while any key matches no deployed model — to carry a value over, set the live control to the same one, then delete the stale entry"
+            >
+              {staleParts.join(' + ')} — copy or delete {staleParts.length === 1 ? 'it' : 'them'} first
             </span>
           )}
           <button onClick={onClose}>close</button>
@@ -2006,6 +2031,61 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
                 </option>
               ))}
             </select>
+          </FRow>
+          <FRow label="negative prompt">
+            {genModels.map(n => (
+              <Toggle
+                key={n}
+                label={n}
+                checked={o.models[n].kind === 'video' ? form.negative[n] === true : form.negative[n] !== false}
+                title={
+                  o.models[n].kind === 'video'
+                    ? 'the composer’s negative field for this model — hidden by default; radiance takes a negative only when the model guides'
+                    : 'the composer’s negative field for this model — hide it where the model ignores a negative (unguided)'
+                }
+                onChange={v => setForm({ ...form, negative: { ...form.negative, [n]: v } })}
+              />
+            ))}
+            {genModels.length === 0 && <span className="muted">no gen models deployed</span>}
+            {staleNeg.length > 0 && (
+              <div className="stale">
+                <div className="stale-h">
+                  <span className="muted">stale</span>
+                  <button
+                    className="mini danger"
+                    onClick={() =>
+                      setForm({
+                        ...form,
+                        negative: Object.fromEntries(Object.entries(form.negative).filter(([k]) => !staleNeg.includes(k))),
+                      })
+                    }
+                  >
+                    delete all
+                  </button>
+                </div>
+                {staleNeg.map(n => (
+                  <div key={n} className="stale-r">
+                    <span
+                      className="muted"
+                      title="no deployed model by this name — set a live toggle to the same value to carry the flag over (a rename or a version bump), then drop this entry"
+                    >
+                      {n} · {form.negative[n] ? 'on' : 'off'}
+                    </span>
+                    <button
+                      className="mini danger"
+                      title="drop this flag"
+                      onClick={() => {
+                        const next = { ...form.negative }
+                        delete next[n]
+                        setForm({ ...form, negative: next })
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </FRow>
           <FRow label="enhance by default">
             <Toggle label="on" checked={form.enhanceEnabled} onChange={v => setForm({ ...form, enhanceEnabled: v })} />
@@ -2670,8 +2750,10 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   const refs = srcs.filter(s => !s.mask)
   const mask = srcs.find(s => s.mask)
   const body: Record<string, unknown> = { model: effective, prompt: draft.prompt.trim(), params }
-  // empty sends NO negative_prompt (a guidance-distilled model refuses one)
-  if (draft.negative.trim()) body.negative_prompt = draft.negative.trim()
+  // empty sends NO negative_prompt (a guidance-distilled model refuses one),
+  // and so does a model the settings hide the field for — draft text can
+  // outlive a model switch, so the payload mirrors the gate
+  if (draft.negative.trim() && negativeOn(o, resolved || null, kind)) body.negative_prompt = draft.negative.trim()
   if (refs.length) body.images = refs.map(s => s.dataUrl)
   // a mask belongs to the first picture; without one the server refuses it
   if (refs.length && mask) body.mask = mask.dataUrl
@@ -2720,6 +2802,16 @@ function resolveModel(o: GenOverview, model: string) {
   const kind = purpose ? PURPOSE_KIND[purpose] ?? null : o.models[effective]?.kind ?? null
   const resolved = purpose ? o.purposes[purpose] : effective
   return { imageModels, videoModels, editModels, effective, kind, resolved, purpose }
+}
+
+/** The negative field's gate (gen settings' `negative`, per model): an image
+ *  model is offered it unless the flag is false, a video model only when the
+ *  flag is true (radiance takes a negative only when the model guides). */
+function negativeOn(o: GenOverview, model: string | null, kind: string | null): boolean {
+  if (!model) return true
+  const neg = o.negative ?? {}
+  if (kind === 'video') return neg[model] === true
+  return neg[model] !== false
 }
 
 // ── the enhancement prompt's axes (gen settings: prompts[model][variant][mode])

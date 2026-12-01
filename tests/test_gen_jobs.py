@@ -395,6 +395,7 @@ def test_load_settings_coerces(tmp_path, monkeypatch):
             "instance": "",
             "model": 7,
         },
+        "negative": {"M": False, "V": True, "bad": 7, "x": "yes"},
         "gc_days": True,
     }))
     s = g.load_settings()
@@ -408,6 +409,7 @@ def test_load_settings_coerces(tmp_path, monkeypatch):
         "video": {"text": "V", "json": True},
     }}}
     assert (s["enhance"]["instance"], s["enhance"]["model"]) == ("gpu-writer", "Writer")
+    assert s["negative"] == {"M": False, "V": True}  # non-bool values are dropped
     assert s["gc_days"] == 14  # a bool is not a day count
 
 
@@ -708,6 +710,7 @@ BASE_SETTINGS = {
         "instance": "gpu-s",
         "model": "Writer",
     },
+    "negative": {"M": False},
     "gc_days": 14,
 }
 
@@ -738,6 +741,9 @@ def validate(s, monkeypatch):
         (lambda s: s["enhance"]["prompts"]["M"]["default"].update({"image": 7}), "must be a non-blank string"),
         (lambda s: s["enhance"].__setitem__("instance", "gpu-x"), "is not a deployed gpu-* instance"),
         (lambda s: s["enhance"].__setitem__("model", "Nope"), "hosts no llm model 'Nope'"),
+        (lambda s: s.__setitem__("negative", "nope"), "negative must be an object"),
+        (lambda s: s.__setitem__("negative", {"Q": False}), "unknown gen model 'Q'"),
+        (lambda s: s.__setitem__("negative", {"M": "nope"}), "negative.M: must be a boolean"),
         (lambda s: s.__setitem__("gc_days", 0), "gc_days must be an integer 1-365"),
         (lambda s: s.__setitem__("gc_days", True), "gc_days must be an integer 1-365"),  # bool is not a day count
     ],
@@ -746,6 +752,7 @@ def test_validate_settings_refuses(monkeypatch, mutate, want):
     s = {"purposes": dict(BASE_SETTINGS["purposes"]),
          "enhance": {**BASE_SETTINGS["enhance"], "prompts": {
              k: {vn: dict(m)} for k, v in BASE_SETTINGS["enhance"]["prompts"].items() for vn, m in v.items()}},
+         "negative": dict(BASE_SETTINGS["negative"]),
          "gc_days": BASE_SETTINGS["gc_days"]}
     mutate(s)
     clean, errors = validate(s, monkeypatch)

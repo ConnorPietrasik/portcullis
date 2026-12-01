@@ -451,6 +451,10 @@ export interface GenOverview {
   /** model name → info (the address space: purposes must point here) */
   models: Record<string, GenModelInfo>
   purposes: Record<string, string>
+  /** model name → the composer's negative field is offered (absent = the
+   *  kind's default: an image model is offered it, a video model is not —
+   *  radiance takes a negative only when the model guides) */
+  negative: Record<string, boolean>
   /** instance + model = where prompt enhancement runs. prompts[model]
    *  [variant][mode] — the mode is how the job runs (image | edit for an
    *  image model, video otherwise), the variant the named prompt set the job

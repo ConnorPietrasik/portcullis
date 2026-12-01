@@ -17,7 +17,9 @@ gpu_pool.py pattern:
 - ``gen-settings.json`` (0600) — admin-editable from the Gen tab: purposes
   (purpose key → model name), enhance (global toggle + the enhancement
   prompts — model → variant → mode → {text, json} — + the enhance target:
-  instance + model), gc_days.
+  instance + model), negative (model → bool, the composer's negative field:
+  an image model is offered it unless false, a video model only when true),
+  gc_days.
 - ``gen-jobs.json`` (0600) — the FIFO: seq, jobs (id → record), order
   (oldest first).
 - ``gen-capabilities.json`` (0600) — per-model capabilities DISCOVERED from
@@ -281,6 +283,10 @@ def _empty_settings() -> dict[str, Any]:
         # Enhance target: where prompt enhancement runs (defaults to the
         # shipped writer instance; repointable in Gen settings).
         "enhance": {"enabled": True, "prompts": {}, "instance": "gpu-writer", "model": "Writer"},
+        # The composer's negative field, per model (absent = the kind's
+        # default: image offered, video not — radiance takes a negative only
+        # when the model guides).
+        "negative": {},
         "gc_days": 14,
     }
 
@@ -355,6 +361,11 @@ def load_settings() -> dict[str, Any]:
             out["enhance"]["instance"] = enh["instance"]
         if isinstance(enh.get("model"), str) and enh["model"]:
             out["enhance"]["model"] = enh["model"]
+    neg = data.get("negative")
+    if isinstance(neg, dict):
+        for k, v in neg.items():
+            if isinstance(k, str) and isinstance(v, bool):
+                out["negative"][k] = v
     if isinstance(data.get("gc_days"), int) and not isinstance(data.get("gc_days"), bool):
         out["gc_days"] = max(1, min(365, data["gc_days"]))
     return out
@@ -1032,6 +1043,20 @@ def validate_settings(
         else:
             out["enhance"]["instance"] = inst
             out["enhance"]["model"] = mdl
+    # negative: model → bool — the composer's negative field (absent = the
+    # kind's default, so only overrides are stored)
+    neg_in = s.get("negative", out["negative"])
+    if not isinstance(neg_in, dict):
+        errors.append("negative must be an object (model name → true/false)")
+    else:
+        for k, v in neg_in.items():
+            if k not in known:
+                errors.append(f"negative: unknown gen model {k!r} (matches no deployed gen model)")
+                continue
+            if not isinstance(v, bool):
+                errors.append(f"negative.{k}: must be a boolean")
+                continue
+            out["negative"][k] = v
     # gc_days
     gc = s.get("gc_days", out["gc_days"])
     if not isinstance(gc, int) or isinstance(gc, bool) or not 1 <= gc <= 365:

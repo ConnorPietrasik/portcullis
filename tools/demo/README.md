@@ -66,8 +66,12 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
 #    gen-negative — the NEGATIVE prompt: typed in the composer (the enhance toggle then
 #             promises to split its {positive, negative} reply — Krea2's prompt set carries
 #             the `json` flag), `· not …` on the gallery card, the four blocks in the job
-#             modal (typed / rendered × positive / negative), and the settings' prompts tab
-#             with the per-mode `json reply` switch
+#             modal (typed / rendered × positive / negative), the field's per-model gate
+#             (hidden for NoctQ-V4, the demo's unguided image model — the draft text survives
+#             the switch), the stale flag (the undeployed SDXL-Turbo — named with its stored
+#             value, dropped before the save), and the settings' round trip (the video model's
+#             opt-in and the image override both survive a save) + the prompts tab's per-mode
+#             `json reply` switch
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

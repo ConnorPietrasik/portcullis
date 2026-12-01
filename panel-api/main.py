@@ -3433,7 +3433,7 @@ def _gen_conditional(request: Request, payload: dict[str, Any]) -> Response:
 # STATE (the purpose map, the enhance prompts, the GC age) and the fleet's
 # llm-instance view (the enhance-target's pick) stay admin-only.
 MACHINE_OVERVIEW_KEYS = ("slots", "active", "counts", "models", "row_model")
-ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "gc_days", "instances", "enhance_target")
+ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "negative", "gc_days", "instances", "enhance_target")
 
 
 def _gen_overview_payload(
@@ -3479,6 +3479,7 @@ def _gen_overview_payload(
         },
         "purposes": settings["purposes"],
         "enhance": settings["enhance"],
+        "negative": settings["negative"],
         "gc_days": settings["gc_days"],
     }
 
@@ -4046,6 +4047,10 @@ if DEV_MODE:
 class GenSettingsBody(BaseModel):
     purposes: dict[str, str] = {}
     enhance: dict[str, Any] = {}
+    # The per-model negative field (validated in gen_jobs) — declared here so
+    # the parse keeps it: Pydantic drops undeclared keys, and the
+    # rebuild-from-body PUT would wipe it from the file.
+    negative: dict[str, Any] = {}
     gc_days: int = 14
 
 

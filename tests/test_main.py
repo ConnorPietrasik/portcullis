@@ -152,11 +152,27 @@ def test_overview_key_census():
         "status": {},
         "enhance_target": {},
     }
-    settings = {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "gc_days": 14}
+    settings = {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "negative": {}, "gc_days": 14}
     payload = main._gen_overview_payload(w, settings, None)
     m, a = set(main.MACHINE_OVERVIEW_KEYS), set(main.ADMIN_ONLY_OVERVIEW_KEYS)
     assert set(payload) == m | a  # every payload key is classified
     assert not (m & a)  # a key is machine-visible or admin-only, not both
+
+
+def test_settings_body_carries_negative():
+    """The endpoint's body model must forward every settings key to
+    validate_settings — Pydantic drops undeclared keys, and the
+    rebuild-from-body PUT would then silently wipe them from the file."""
+    parsed = main.GenSettingsBody.model_validate(
+        {"purposes": {"image": "M"}, "enhance": {"enabled": False},
+         "negative": {"M": False, "V": True}, "gc_days": 14})
+    clean, errors = g.validate_settings(
+        parsed.model_dump(),
+        {"s1": {"name": "s1", "models": {"M": "image", "V": "video"},
+                "mlens": {"M": 8000, "V": 8000}, "running": True, "ip": "10.0.0.1"}},
+        {"gpu-writer": {"llms": ["Writer"]}})
+    assert errors == []
+    assert clean["negative"] == {"M": False, "V": True}
 
 
 def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):

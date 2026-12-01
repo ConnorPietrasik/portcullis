@@ -40,9 +40,54 @@
     "then": "(() => JSON.stringify([...document.querySelectorAll('.modal .pblock')].filter(b=>b.querySelector('.ph')).map(b=>({ block: b.querySelector('.ph span')?.textContent, hint: b.querySelector('.ph .muted')?.textContent || '', text: (b.querySelector('.pt')?.textContent||'').slice(0,46) }))) )()"
   },
   {
+    "name": "neg-hidden",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'NoctQ-V4'); sel.dispatchEvent(new Event('change',{bubbles:true})); return JSON.stringify({ field: !!document.querySelector('.gen-comp .fld.neg'), draftKept: (document.querySelector('.gen-comp textarea')?.value||'').length > 0 }) })()",
+    "wait": 600
+  },
+  {
     "name": "neg-settings",
     "then": "(() => { document.querySelector('.modal .modal-x')?.click(); document.querySelector('.bar > button:last-child')?.click(); return 'ok' })()",
     "wait": 1500
+  },
+  {
+    "name": "neg-toggle",
+    "then": "(() => { const t=[...document.querySelectorAll('.fset .tgl')].find(x => x.textContent.includes('Minimax-H3-T2V')); if(!t) return 'no video toggle'; if(!t.classList.contains('on')) t.click(); return 'video toggle on: ' + t.classList.contains('on') })()",
+    "wait": 400
+  },
+  {
+    "name": "neg-stale-neg",
+    "then": "(() => { const b=document.querySelector('.stale-h button'); if(!b) return 'no stale flag'; b.click(); return 'stale flag dropped' })()",
+    "wait": 500
+  },
+  {
+    "name": "neg-stale",
+    "then": "(() => { document.querySelectorAll('.modal h3 .seg button')[1]?.click(); return 'ok' })()",
+    "wait": 700
+  },
+  {
+    "name": "neg-stale-drop",
+    "then": "(() => { const b=document.querySelector('.stale-h button'); if(!b) return 'no stale'; b.click(); return 'stale dropped' })()",
+    "wait": 500
+  },
+  {
+    "name": "neg-general",
+    "then": "(() => { document.querySelectorAll('.modal h3 .seg button')[0]?.click(); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "neg-save",
+    "then": "(() => { const b=[...document.querySelectorAll('.modal button')].find(x => x.textContent.trim() === 'save'); if(!b || b.disabled) return 'save disabled'; b.click(); return 'saved' })()",
+    "wait": 1200
+  },
+  {
+    "name": "neg-reopen",
+    "then": "(() => { document.querySelector('.bar > button:last-child')?.click(); return 'ok' })()",
+    "wait": 900
+  },
+  {
+    "name": "neg-roundtrip",
+    "then": "(() => { const t=[...document.querySelectorAll('.fset .tgl')].find(x => x.textContent.includes('Minimax-H3-T2V')); const n=[...document.querySelectorAll('.fset .tgl')].find(x => x.textContent.includes('NoctQ-V4')); return JSON.stringify({ videoOverrideSurvived: !!t?.classList.contains('on'), imageOverrideSurvived: !!n && !n.classList.contains('on'), composerFieldStillHidden: !document.querySelector('.gen-comp .fld.neg') }) })()",
+    "wait": 400
   },
   {
     "name": "neg-prompts",
