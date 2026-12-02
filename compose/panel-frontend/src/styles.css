@@ -1986,7 +1986,8 @@ textarea::placeholder {
 }
 
 /* the chips size themselves; no fixed width, they are the label's control */
-.gen-comp .w-aspect {
+.gen-comp .w-aspect,
+.gen-comp .w-mode {
   flex: 0 0 auto;
 }
 
@@ -2099,7 +2100,8 @@ textarea::placeholder {
   justify-items: center;
 }
 
-.srcs .src img {
+.srcs .src img,
+.srcs .src video {
   width: 76px;
   height: 57px;
   object-fit: cover;
@@ -2636,7 +2638,8 @@ button.go:disabled {
   opacity: 0.88;
 }
 
-.jsrc img {
+.jsrc img,
+.jsrc video {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2845,6 +2848,11 @@ button.go:disabled {
   display: block;
 }
 
+/* a clip's letterboxing is part of watching it; a picture keeps the panel bg */
+.jm-media video.media {
+  background: #000;
+}
+
 .jm-media .noimg {
   color: var(--dim);
   font-size: 13px;
@@ -2894,7 +2902,8 @@ button.go:disabled {
   border-color: var(--accent);
 }
 
-.b4 button img {
+.b4 button img,
+.b4 button video {
   width: 60px;
   height: 45px;
   object-fit: cover;
@@ -3228,7 +3237,8 @@ button.go:disabled {
 
 .ped-mode {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  /* the mode labels ("fl2v first + last") are longer than "edit" */
+  grid-template-columns: 86px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
 }

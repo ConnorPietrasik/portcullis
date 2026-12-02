@@ -242,9 +242,11 @@ def _stub_post(monkeypatch, payload):
 
     class Client:
         @staticmethod
-        async def post(url, headers=None, json=None, **_kw):
+        async def post(url, headers=None, json=None, **kw):
             sent["url"] = url
             sent["body"] = json
+            sent["data"] = kw.get("data")  # a form post (a conditioned video)
+            sent["files"] = kw.get("files")
             return Resp()
 
     monkeypatch.setattr(main, "_gen_http", Client())
@@ -295,6 +297,125 @@ def test_negative_travels_with_the_video_submit(monkeypatch):
     assert sent["body"]["negative_prompt"] == "captions"
     asyncio.run(main._gen_video_submit("http://slot:8000", {**job, "enhanced_negative": None}, "a fox"))
     assert "negative_prompt" not in sent["body"]
+
+
+def test_plain_video_submit_is_json_with_no_task(monkeypatch):
+    """t2v (no cond block) keeps the JSON request: no `task`, no file parts."""
+    sent = _stub_post(monkeypatch, {"id": "vid"})
+    asyncio.run(main._gen_video_submit("http://slot:8000", {"model": "V", "params": {"seconds": 5}}, "a fox"))
+    assert sent["body"]["seconds"] == "5" and "task" not in sent["body"]
+    assert sent["data"] is None and sent["files"] is None
+
+
+def test_conditioned_video_posts_a_form_named_by_the_record(monkeypatch, tmp_path):
+    """The media forces a form: the mode's radiance task and the scalar fields
+    ride as form values, every file under the part its record names, in the
+    record's order."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    (art / "job-1-in0.png").write_bytes(b"png-bytes")
+    (art / "job-1-in1.mp4").write_bytes(b"mp4-bytes")
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    sent = _stub_post(monkeypatch, {"id": "vid"})
+    job = {
+        "model": "V",
+        "params": {"seconds": 5.0, "size": "1344x768", "seed": 3, "latent_upscale": 2.0},
+        "negative_prompt": "text",
+        "cond": {
+            "mode": "v2v",
+            "parts": [
+                {"part": "ref_image_1", "url": "/gen/job-1-in0.png", "mime": "image/png", "size": 9},
+                {"part": "ref_video_1", "url": "/gen/job-1-in1.mp4", "mime": "video/mp4", "size": 9},
+            ],
+        },
+    }
+    assert asyncio.run(main._gen_video_submit("http://slot:8000", job, "a fox")) == "vid"
+    assert sent["body"] is None and sent["data"]["task"] == "ref2va"
+    assert sent["data"]["model"] == "V" and sent["data"]["negative_prompt"] == "text"
+    assert sent["data"]["seconds"] == "5.0" and sent["data"]["seed"] == 3
+    assert sent["data"]["latent_upscale"] == 2.0  # the factor > 1 still rides (the absence never does)
+    assert [p[0] for p in sent["files"]] == ["ref_image_1", "ref_video_1"]
+    assert sent["files"][1][1] == ("job-1-in1.mp4", b"mp4-bytes", "video/mp4")
+
+
+def test_media_door_reads_images_by_the_kind(tmp_path):
+    """The same `images` field means two things: an image model's pictures are
+    its edit's sources (the mode table never gates them), a video model's are
+    its conditioning. A mode, clip or mask on the wrong kind is refused."""
+    pic = "data:image/png;base64," + _PIC
+    clip = "data:video/mp4;base64," + base64.b64encode(b"\0\0\0 ftypmp42").decode()
+    body = lambda **kw: main.GenJobBody(model="m", prompt="a fox", **kw)  # noqa: E731
+    # an edit's pictures are not video conditioning: no parts, no refusal
+    assert main._gen_media_door("image", "NoctQ-V4", body(images=[pic] * 3)) == ("t2v", [])
+    assert main._gen_media_door("video", "Minimax", body()) == ("t2v", [])
+    assert main._gen_media_door("video", "Minimax", body(mode="v2v", images=[pic], clips=[clip])) == (
+        "v2v",
+        ["ref_image_1", "ref_video_1"],
+    )
+    # up to three source clips, in order
+    assert main._gen_media_door("video", "Minimax", body(mode="v2v", clips=[clip] * 3)) == (
+        "v2v",
+        ["ref_video_1", "ref_video_2", "ref_video_3"],
+    )
+    with pytest.raises(ValueError, match="a mode conditions a video"):
+        main._gen_media_door("image", "NoctQ-V4", body(mode="i2v", images=[pic]))
+    with pytest.raises(ValueError, match="a source clip goes to a video"):
+        main._gen_media_door("image", "NoctQ-V4", body(images=[pic], clips=[clip]))
+    with pytest.raises(ValueError, match="image edit.s first picture"):
+        main._gen_media_door("video", "Minimax", body(mode="i2v", images=[pic], mask=pic))
+    with pytest.raises(ValueError, match="not a video mode"):
+        main._gen_media_door("video", "Minimax", body(mode="l2v"))
+    with pytest.raises(ValueError, match="takes no pictures"):
+        main._gen_media_door("video", "Minimax", body(images=[pic]))  # the mode left at t2v
+    with pytest.raises(ValueError, match="1–3 clips"):
+        main._gen_media_door("video", "Minimax", body(mode="v2v", clips=[clip] * 4))  # past radiance's kMaxRefVideos
+
+
+def test_missing_video_media_fails_rather_than_drops_it(monkeypatch, tmp_path):
+    """A cond file the age GC took fails the job — the request must not go out
+    without it."""
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", tmp_path)
+    job = {
+        "cond": {
+            "mode": "i2v",
+            "parts": [{"part": "first_frame", "url": "/gen/job-9-in0.png", "mime": "image/png"}],
+        }
+    }
+    with pytest.raises(main._GenError, match="job-9-in0.png is gone"):
+        main._gen_cond_parts(job)
+
+
+def test_conditioning_pictures_exclude_the_clip():
+    """The media that rides to the enhance rewriter (the vision parts) is the
+    job's pictures — never its clip."""
+    pic, clip = {"part": "ref_image_1", "mime": "image/png"}, {"part": "ref_video_1", "mime": "video/mp4"}
+    assert main._gen_pics({"cond": {"mode": "v2v", "parts": [pic, clip]}}) == [pic]
+    assert main._gen_pics({"edit": {"images": [pic]}}) == [pic]
+    assert main._gen_pics({}) == []
+
+
+def test_delete_takes_the_conditioning_files(tmp_path, monkeypatch):
+    """One rule drops a job's files: the record's delete reaches the mode's
+    media exactly like an edit's pictures (they share the -inN naming)."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    for name in ("job-2.png", "job-2-in0.png", "job-2-in1.mp4", "job-2-in2.png"):
+        (art / name).write_bytes(b"x")
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    main._gen_delete_artifacts(
+        {
+            "artifact": {"url": "/gen/job-2.png"},
+            "cond": {
+                "mode": "v2v",
+                "parts": [
+                    {"part": "ref_image_1", "url": "/gen/job-2-in0.png"},
+                    {"part": "ref_video_1", "url": "/gen/job-2-in1.mp4"},
+                    {"part": "ref_image_2", "url": "/gen/job-2-in2.png"},
+                ],
+            },
+        }
+    )
+    assert sorted(p.name for p in art.iterdir()) == []
 
 
 def test_enhance_call_splits_the_json_reply(monkeypatch):

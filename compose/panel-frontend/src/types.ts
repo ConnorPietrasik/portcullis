@@ -278,6 +278,22 @@ export interface GenEdit {
   size_origin?: 'fit'
 }
 
+/** A video job's conditioning mode (t2v is the absence: no cond block). */
+export type GenVideoMode = 't2v' | 'i2v' | 'fl2v' | 'ref2v' | 'v2v'
+
+/** One stored conditioning file, with the radiance part it was sent as. */
+export interface GenCondInput extends GenEditInput {
+  part: string
+}
+
+/** The COND block: set on a video job that conditioned on media, null on a
+ *  plain text→video. */
+export interface GenCond {
+  mode: GenVideoMode
+  /** the media in the order its parts were sent (a v2v clip last) */
+  parts: GenCondInput[]
+}
+
 export type GenState =
   | 'queued'
   | 'starting'
@@ -311,6 +327,8 @@ export interface GenJob {
   /** the edit's source pictures + mask (null = a plain generation). Optional:
    *  records written before the edit path shipped simply have no field. */
   edit?: GenEdit | null
+  /** the video's conditioning mode + the media it read (null = plain t2v) */
+  cond?: GenCond | null
   radiance_video_id: string | null
   created_at: number
   started_at: number | null

@@ -374,11 +374,21 @@ GEN_SETTINGS: dict = {
         # the real prompt sets (the settings file's shape: model → variant →
         # mode); the rewrite the simulation produces is canned, not modelled.
         # NoctQ-V4 carries the demo's named variant (uncensored) for both of
-        # its modes — the composer's variant picker shows it.
+        # its modes — the composer's variant picker shows it. Minimax-H3-T2V
+        # has one instruction per conditioning mode plus a second set that
+        # covers only two of them — the picker appears for i2v and v2v only.
         "prompts": {
             "Minimax-H3-T2V": {
                 "default": {
                     "video": _P("Rewrite as a cinematic video prompt: name the subject, its motion and the environment; add camera move, lens and framing, lighting and time of day, and the soundscape (ambient + foley). Keep the user's intent and subject exactly; expand only detail the 24 fps timeline can show. Plain prose, no lists, no negative phrasing."),
+                    "i2v": _P("The clip STARTS on the given picture: plan the motion that leaves it, not a new opening frame. Keep everything the picture already fixes (subject, framing, light, palette) and add only what can change over the timeline — the subject's movement, the camera's move off its current position, what the light does — plus the soundscape. Say nothing about the picture's own composition. Plain prose, no lists."),
+                    "fl2v": _P("The clip runs FROM the first picture TO the last: plan the path between them and nothing else. Name what the subject does to get from one composition to the other, the camera move that connects the two positions, and what stays fixed; do not invent a third state or move past the second picture. Add the soundscape. Plain prose, no lists."),
+                    "ref2v": _P("The pictures are REFERENCE only — the clip borrows the subject, its materials and the look, and pins no frame. Name what to take from them once, then plan a clip the references do not contain: the action, the camera move, the environment around the subject, the soundscape. Never say 'as shown in the picture'. Plain prose, no lists."),
+                    "v2v": _P("This is a RE-RENDER of the given clip: keep its shot, its motion and its timing, and change only what the user's words name. Say what stays (framing, movement, pacing) in one clause, then what becomes otherwise — material, weather, light, the subject's appearance — and add the soundscape. Plain prose, no lists."),
+                },
+                "documentary": {
+                    "i2v": _P("From the given picture, plan one continuous observational take: the subject's own movement, a handheld camera that follows it slightly late, available light only, real room tone and foley. No flourishes, no cuts, no new geography. Keep what the picture fixes. Plain prose, one sentence."),
+                    "v2v": _P("Re-render the given clip as documentary: keep its framing, motion and timing exactly, and strip everything stylised — replace graded light with available light, replace staged motion with the subject's own, keep the soundscape diegetic. Plain prose, one sentence."),
                 },
             },
             # a model that was undeployed — the settings view must still show it
@@ -537,7 +547,9 @@ SIZE_SIDE_MAX = 9999
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")
 DEFAULT_VARIANT = "default"
 VARIANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
-PROMPT_MODES = ("image", "edit", "video")
+PROMPT_MODES = ("image", "edit", "video", "i2v", "fl2v", "ref2v", "v2v")
+IMAGE_PROMPT_MODES = ("image", "edit")
+VIDEO_PROMPT_MODES = ("video", "i2v", "fl2v", "ref2v", "v2v")
 # an edit's inputs — the real EDIT_INPUT_MIMES / EDIT_MAX_IMAGES / size caps
 EDIT_MIME_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 # a mask is the alpha-having subset (a jpeg mask would repaint nothing)
@@ -546,6 +558,37 @@ EDIT_MAX_IMAGES = 10
 EDIT_MAX_BYTES = 16 * 1024 * 1024
 # radiance's decoded-source cap, the real gen_jobs.EDIT_MAX_SOURCE_PIXELS
 EDIT_MAX_SOURCE_PIXELS = 1 << 26
+# mime → the extension the bytes are stored under (the magic decides both)
+MIME_EXT = {**EDIT_MIME_EXT, "video/mp4": "mp4", "video/webm": "webm"}
+# the real gen_jobs.VIDEO_MODES / VIDEO_MODE_MEDIA / VIDEO_TASK, mirrored whole
+VIDEO_MODES = ("t2v", "i2v", "fl2v", "ref2v", "v2v")
+VIDEO_TASK = {"i2v": "i2va", "fl2v": "fl2va", "ref2v": "ref2va", "v2v": "ref2va"}
+VIDEO_MODE_MEDIA = {
+    "t2v": ((0, 0), (0, 0)),
+    "i2v": ((1, 1), (0, 0)),
+    "fl2v": ((2, 2), (0, 0)),
+    "ref2v": ((1, 9), (0, 0)),
+    "v2v": ((0, 9), (1, 3)),
+}
+# a source clip (v2v): the real CLIP_MIMES / CLIP_MAX_BYTES
+CLIP_MIMES = ("video/mp4", "video/webm")
+CLIP_MAX_BYTES = 32 * 1024 * 1024
+
+
+def video_parts(mode: str, pictures: int, clips: int) -> list[str]:
+    """The real gen_jobs.video_parts: the radiance part of each media item, and
+    the refusal of media the mode does not read."""
+    if mode not in VIDEO_MODE_MEDIA:
+        raise ValueError(f"mode: {mode!r} is not a video mode ({', '.join(VIDEO_MODES)})")
+    (p_lo, p_hi), (c_lo, c_hi) = VIDEO_MODE_MEDIA[mode]
+    if not p_lo <= pictures <= p_hi or not c_lo <= clips <= c_hi:
+        want = f"{p_lo}–{p_hi} pictures" if p_lo != p_hi else f"{p_lo} picture" if p_lo else "no pictures"
+        want += ", and "
+        want += f"{c_lo}–{c_hi} clips" if c_lo != c_hi else f"{c_lo} clip" if c_lo else "no clip"
+        raise ValueError(f"mode {mode!r} takes {want} — got {pictures} picture(s) and {clips} clip(s)")
+    if mode in ("i2v", "fl2v"):
+        return ["first_frame", "last_frame"][: pictures or 1]
+    return [f"ref_image_{i + 1}" for i in range(pictures)] + [f"ref_video_{i + 1}" for i in range(clips)]
 
 
 def image_size(data: bytes):
@@ -657,6 +700,7 @@ def mkjob(
     enhance_variant: str | None = None,
     user: str = "piet",
     edit: tuple[int, bool] | None = None,
+    cond: tuple[str, int] | tuple[str, int, int] | None = None,
 ) -> dict:
     global SEQ
     SEQ += 1
@@ -675,8 +719,9 @@ def mkjob(
         "enhance_variant": enhance_variant,
         "params": params if params is not None else {"size": "1344x768", "seed": 1234},
         # set for an edit: (pictures, mask) — the source files are written
-        # beside the result below
+        # beside the result below; a conditioned video gets (mode, pictures)
         "edit": None,
+        "cond": None,
         "user": user,
         "state": state,
         "slot": slot,
@@ -692,6 +737,8 @@ def mkjob(
     }
     if edit:
         j["edit"] = put_inputs(jid, edit[0], edit[1], seed=SEQ)
+    if cond:
+        j["cond"] = put_cond(jid, cond[0], cond[1], cond[2] if len(cond) > 2 else None, seed=SEQ)
     if state == "completed":
         j["artifact"] = put_artifact(j)
     # a seeded live job keeps its wall-clock position — the progress bar
@@ -773,6 +820,24 @@ def put_inputs(jid: str, n: int = 1, mask: bool = False, seed: int = 0, w: int =
         ARTS[f"{jid}-mask.png"] = (blob, "image/png")
         m = {"url": f"/gen/{jid}-mask.png", "mime": "image/png", "size": len(blob)}
     return {"images": images, "mask": m}
+
+
+def put_cond(jid: str, mode: str, npics: int, nclips: int | None = None, seed: int = 0, w: int = 1024, h: int = 1024) -> dict:
+    """A conditioned video's media, the way the real create stores it: job-named
+    files, one row per radiance part (the pictures, then the clips in v2v)."""
+    parts = video_parts(mode, npics, 1 if (nclips is None and mode == "v2v") else (nclips or 0))
+    rows = []
+    for i, part in enumerate(parts):
+        if part.startswith("ref_video"):
+            # not decodable (see mp4_bytes) — the demo's <video> takes the same
+            # error path a GC'd artifact does, with sizes the record can show
+            blob, mime = mp4_bytes(seed + i), "video/mp4"
+        else:
+            blob, mime = _png(w, h, seed + i), "image/png"
+        fname = f"{jid}-in{i}.{MIME_EXT[mime]}"
+        ARTS[fname] = (blob, mime)
+        rows.append({"part": part, "url": f"/gen/{fname}", "mime": mime, "size": len(blob)})
+    return {"mode": mode, "parts": rows}
 
 
 def put_artifact(j: dict) -> dict:
@@ -950,7 +1015,7 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
                 if not isinstance(v, dict):
                     errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
-                modes_ok = PROMPT_MODES[:2] if KNOWN_MODELS[k] == "image" else ("video",)
+                modes_ok = IMAGE_PROMPT_MODES if KNOWN_MODELS[k] == "image" else VIDEO_PROMPT_MODES
                 variants: dict[str, dict[str, dict]] = {}
                 for vn, vm in v.items():
                     if not isinstance(vn, str) or not VARIANT_RE.match(vn):
@@ -1062,6 +1127,20 @@ def gen_seed() -> None:
     mkjob(EDIT, "swap the teapot for a copper one", state="failed", ago=3600 * 2,
           error="image edit failed: HTTP 500: vae decode on gpu-gentp2 died mid-pass (the slot restarted) — queue it again",
           params={"size": "1536x1024", "seed": 88}, edit=(1, False), slot="gpu-gentp2")
+    # a conditioned video: the record carries the media its mode read under the
+    # real part names
+    mkjob(VIDEO, "same fox, now trotting toward the camera through the drifts", state="completed",
+          ago=3600 * 1 + 900,
+          enhanced="the red fox trots toward the camera through knee-deep drifts, snow spraying with each step, "
+                   "low tracking shot, 50 mm, morning light raking the fur; soundscape: crunching snow, breath, wind",
+          params={"size": "1344x768", "seconds": 5, "seed": 21}, cond=("i2v", 1))
+    mkjob(VIDEO, "the fox reaches the pine at the end of the clearing and looks up", state="completed",
+          ago=3600 * 1 + 300,
+          enhanced="the fox reaches a snow-laden pine at the end of the clearing and tilts its head up, snow "
+                   "shaking loose from the branch; 35 mm, golden hour; soundscape: branch creak, snow falling, birds",
+          params={"size": "1344x768", "seconds": 6, "seed": 5}, cond=("fl2v", 2))
+    mkjob(VIDEO, "the same fox, re-rendered in a blizzard", state="completed", ago=3600 * 1 + 120,
+          params={"size": "1344x768", "seconds": 5, "seed": 99}, cond=("v2v", 1), slot="gpu-gentp2")
     # the machine-namespace job: the servitor queued it through /machine/gen —
     # the card carries the machine badge (the machine door sees only this job;
     # the operator's view sees everything, including it)
@@ -1076,6 +1155,26 @@ def gen_seed() -> None:
     mkjob(VIDEO, "a paper boat drifting down a rain-filled gutter", state="completed", ago=3600 * 2,
           enhanced="a paper boat drifts down a rain-filled gutter past fallen leaves, low water-level follow shot, 50 mm, overcast light, grey city bokeh; soundscape: steady rain, traffic hum, a passing bicycle",
           params={"size": "1344x768", "seconds": 5, "seed": 6})
+    # more conditioned videos: a pinned frame, a pair of them, a source clip
+    # beside a reference picture
+    mkjob(VIDEO, "same fox, now trotting toward the camera through the drifts", state="completed",
+          ago=3600 * 2 - 600,
+          enhanced="the red fox trots toward the camera through knee-deep drifts, snow spraying with each step, "
+                   "low tracking shot, 50 mm, morning light raking the fur; soundscape: crunching snow, breath, wind",
+          params={"size": "1344x768", "seconds": 5, "seed": 21}, cond=("i2v", 1))
+    mkjob(VIDEO, "the fox reaches the pine at the end of the clearing and looks up", state="completed",
+          ago=3600 * 2 - 1200,
+          enhanced="the fox reaches a snow-laden pine at the end of the clearing and tilts its head up, snow shaking "
+                   "loose from the branch; 35 mm, golden hour; soundscape: branch creak, falling snow, distant birds",
+          params={"size": "1344x768", "seconds": 6, "seed": 5}, cond=("fl2v", 2))
+    mkjob(VIDEO, "the same clip re-rendered as a paper cutout animation", state="completed",
+          ago=3600 * 2 - 1800,
+          enhanced="the same walk re-rendered as layered paper cutouts, joints of folded card, hard shadows from a "
+                   "single bulb; soundscape: card rustling, stop-motion clicks",
+          params={"size": "1344x768", "seconds": 5, "seed": 99}, cond=("v2v", 1, 2), slot="gpu-gentp2")
+    # a queued i2v: the mode's frame is already attached and waiting for a slot
+    mkjob(VIDEO, "the camera follows the fox to the frozen lake", state="queued", ago=4,
+          params={"size": "1344x768", "seconds": 5, "seed": -1}, cond=("i2v", 1))
     # — the live end: one rendering, one enhancing, two queued
     mkjob(VIDEO, "a train of cargo containers climbing a mountain pass at dawn", state="running", ago=90,
           enhanced="a freight train of stacked cargo containers climbs a mountain pass at dawn, slow aerial parallel tracking shot, 70 mm, low golden sun along the viaduct, mist in the valley; soundscape: diesel rhythm, rail joints, wind",
@@ -1122,8 +1221,19 @@ def enhance_negative_of(j: dict) -> str | None:
     return "extra limbs, warped paws, text, watermark, oversaturated colour, HDR halo"
 
 
+def prompt_mode_of(kind: str, editing: bool, vmode: str = "t2v") -> str:
+    """gen_jobs.prompt_mode: a video job IS its conditioning mode (t2v spells it
+    `video`); an image job that reads pictures is an `edit`."""
+    if kind == "video":
+        return "video" if vmode == "t2v" else vmode
+    return "edit" if editing else kind
+
+
 def j_mode_of(j: dict) -> str:
-    return "edit" if j.get("edit") else j["kind"]
+    """gen_jobs.job_mode — the prompt mode off the record."""
+    if j.get("edit"):
+        return "edit"
+    return prompt_mode_of(j["kind"], False, (j.get("cond") or {}).get("mode") or "t2v")
 
 
 def _claim(j: dict) -> None:
@@ -1292,35 +1402,57 @@ def picture_magic(data: bytes):
     return None
 
 
-def mock_edit_parse(images, mask):
-    """The real create endpoint's input doors, in the real order (a bad picture
-    is reported before an over-budget pass). Nothing is stored yet — the real
-    endpoint writes the files only once every check has passed. Same limits,
-    same messages. Returns (pictures, mask) as (bytes, sniffed-mime) pairs."""
-    # the transport bound first (a backstop — the real endpoint reads the whole
-    # body anyway): a payload that cannot be one picture of the allowed size
-    # never reaches the decoder. (+512 = data: prefix slack.)
-    pairs = [(f"images[{i}]", ref) for i, ref in enumerate(images or [])]
-    if mask:
-        pairs.append(("mask", mask))
-    for field, ref in pairs:
-        if not isinstance(ref, str) or len(ref) > 4 * ((EDIT_MAX_BYTES + 2) // 3) + 512:
-            raise HttpError(f"{field}: a picture is at most {EDIT_MAX_BYTES // 1048576} MiB", 413)
+def clip_magic(data: bytes):
+    """The real _clip_magic: matroska/webm or an ISO base-media `ftyp` box."""
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "video/webm"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "video/mp4"
+    return None
 
-    def one(ref, field, want_mask):
-        # the real _gen_read_data_url, step for step and message for message —
-        # including the FIELD it names the error by. A mask gets the smaller
-        # allowed set.
+
+# The doors' wording per media kind: (allowed mimes, magic, format phrase,
+# over-cap phrase, wrong-bytes phrase) — mirrors the real endpoint's
+PIC_OVER = (
+    f"an edit's picture is at most {EDIT_MAX_BYTES // 1048576} MiB "
+    "(the model resamples it to its 1024x1024 reference area anyway)"
+)
+PIC_WRONG = "a png, jpeg or webp picture"
+MEDIA_DOORS = {
+    "pic": (frozenset(EDIT_MIME_EXT), picture_magic, "an edit format", PIC_OVER, PIC_WRONG),
+    "mask": (EDIT_MASK_MIMES, picture_magic, "a mask format", PIC_OVER, PIC_WRONG),
+    "clip": (
+        frozenset({"video/mp4", "video/webm"}),
+        clip_magic,
+        "a clip format",
+        f"a source clip is at most {CLIP_MAX_BYTES // 1048576} MiB (the model resamples it to 256 px and 289 frames anyway)",
+        "an mp4 or webm clip",
+    ),
+}
+
+
+def mock_media_parse(images, mask, clips=None):
+    """The real create endpoint's media doors, in its order (a bad picture is
+    reported before an over-budget pass). Nothing is stored yet — the real
+    endpoint writes the files only once every check has passed. Returns
+    (pictures, mask, clips) as (bytes, sniffed-mime) pairs."""
+    pairs = [(f"images[{i}]", ref, "pic") for i, ref in enumerate(images or [])]
+    if mask:
+        pairs.append(("mask", mask, "mask"))
+    for i, ref in enumerate(clips or []):
+        pairs.append((f"clips[{i}]", ref, "clip"))
+
+    def one(ref, field, kind_of):
+        # the real _gen_read_data_url / _gen_read_clip's wording, field name included
+        allowed, magic, kind_word, over, wrong = MEDIA_DOORS[kind_of]
         if not isinstance(ref, str) or not ref:
             raise ValueError(f"{field}: want a data: URL")
         m = DATA_URL_RE.match(ref)
         if not m:
             raise ValueError(f"{field}: want a data:image/…;base64,… URL")
         mime = (m.group(1) or "").lower()
-        allowed = EDIT_MASK_MIMES if want_mask else EDIT_MIME_EXT
-        kind = "a mask format" if want_mask else "an edit format"
         if mime not in allowed:
-            raise ValueError(f"{field}: {mime or 'no mime'} is not {kind} (want: {', '.join(sorted(allowed))})")
+            raise ValueError(f"{field}: {mime or 'no mime'} is not {kind_word} (want: {', '.join(sorted(allowed))})")
         if not m.group(2):
             raise ValueError(f"{field}: the data URL must be base64")
         try:
@@ -1328,41 +1460,52 @@ def mock_edit_parse(images, mask):
         except Exception:  # bad base64 is one user-facing error
             raise ValueError(f"{field}: bad base64") from None
         if not raw:
-            raise ValueError(f"{field}: empty picture")
-        if len(raw) > EDIT_MAX_BYTES:
-            raise HttpError(
-                f"{field}: {len(raw) / 1048576:.1f} MiB — an edit's picture is at most "
-                f"{EDIT_MAX_BYTES // 1048576} MiB (the model resamples it to its "
-                "1024x1024 reference area anyway)",
-                413,
-            )
-        stored = picture_magic(raw)
+            raise ValueError(f"{field}: empty file")
+        if len(raw) > (CLIP_MAX_BYTES if kind_of == "clip" else EDIT_MAX_BYTES):
+            raise HttpError(f"{field}: {len(raw) / 1048576:.1f} MiB — {over}", 413)
+        stored = magic(raw)
         if stored is None:
-            raise ValueError(f"{field}: these bytes are not a png, jpeg or webp picture")
+            raise ValueError(f"{field}: these bytes are not {wrong}")
         # the stored mime/extension come from the bytes' magic, like the real door
         return raw, stored
 
-    imgs = [one(ref, f"images[{i}]", False) for i, ref in enumerate(images or [])]
-    m = one(mask, "mask", True) if mask else None
-    return imgs, m
+    imgs = [one(ref, f"images[{i}]", "pic") for i, ref in enumerate(images or [])]
+    m = one(mask, "mask", "mask") if mask else None
+    c = [one(ref, f"clips[{i}]", "clip") for i, ref in enumerate(clips or [])]
+    return imgs, m, c
+
+
+def mock_media_store(jid: str, block: str, parsed, parts: list[str]) -> dict:
+    """The real create endpoint's store step — after every check has passed, the
+    bytes land beside the queued job under the job's own names (a refused job
+    never leaves files behind). An edit gets {images, mask}; a video mode gets
+    {mode, parts}, each row naming the radiance part it is sent as."""
+    imgs_parsed, mask_parsed, clips_parsed = parsed
+
+    def put(name: str, raw_mime) -> dict:
+        raw, mime = raw_mime
+        fname = f"{name}.{MIME_EXT[mime]}"
+        ARTS[fname] = (raw, mime)
+        return {"url": f"/gen/{fname}", "mime": mime, "size": len(raw)}
+
+    if block == "edit":
+        return {
+            "images": [put(f"{jid}-in{i}", p) for i, p in enumerate(imgs_parsed)],
+            "mask": put(f"{jid}-mask", mask_parsed) if mask_parsed else None,
+        }
+    files = [*imgs_parsed, *clips_parsed]
+    return {
+        "mode": block,
+        "parts": [
+            {**put(f"{jid}-in{i}", p), "part": part}
+            for i, (p, part) in enumerate(zip(files, parts, strict=True))
+        ],
+    }
 
 
 def mock_edit_store(jid: str, parsed) -> dict:
-    """The real create endpoint's store step — after every check has passed:
-    the bytes land beside the queued job under the job's own names (a refused
-    job never leaves files behind, like the real one)."""
-    imgs_parsed, mask_parsed = parsed
-    out = {"images": [], "mask": None}
-    for i, (raw, stored) in enumerate(imgs_parsed):
-        fname = f"{jid}-in{i}.{EDIT_MIME_EXT[stored]}"
-        ARTS[fname] = (raw, stored)
-        out["images"].append({"url": f"/gen/{fname}", "mime": stored, "size": len(raw)})
-    if mask_parsed:
-        raw, stored = mask_parsed
-        fname = f"{jid}-mask.{EDIT_MIME_EXT[stored]}"
-        ARTS[fname] = (raw, stored)
-        out["mask"] = {"url": f"/gen/{fname}", "mime": stored, "size": len(raw)}
-    return out
+    """The edit block's store step."""
+    return mock_media_store(jid, "edit", parsed, [])
 
 
 SLOT_DISPLAY = {"gpu-gentp1a": "Gen TP1-A", "gpu-gentp1b": "Gen TP1-B", "gpu-gentp2": "Gen TP2"}
@@ -1390,8 +1533,33 @@ def gen_create(body: dict) -> dict:
     variant = (body.get("enhance_variant") or "").strip() or None
     if variant and not VARIANT_RE.match(variant):
         raise ValueError(f"enhance_variant: bad name {variant!r} (letters, digits, hyphens; ≤32)")
-    # the job's prompt mode: pictures make it an edit, the rest run their kind
-    mode = "edit" if (body.get("images") or []) else kind
+    # the media door, in the real endpoint's order (cond_parts is stored on the record)
+    vmode = (body.get("mode") or "t2v").strip().lower()
+    if vmode not in VIDEO_MODES:
+        raise ValueError(f"mode: not a video mode ({', '.join(VIDEO_MODES)}); omit it for t2v")
+    if vmode != "t2v" and kind != "video":
+        raise ValueError(f"mode {vmode!r}: {model!r} is an image model — a mode conditions a video")
+    clips_in = body.get("clips") or []
+    if not isinstance(clips_in, list):
+        raise ValueError("clips: must be a list")
+    if clips_in and kind != "video":
+        raise ValueError(f"clips: a source clip goes to a video model ({model!r} is {kind})")
+    if body.get("mask") is not None and kind != "image":
+        raise ValueError(f"mask: it belongs to an image edit's first picture ({model!r} is {kind})")
+    imgs_in, mask_in = body.get("images") or [], body.get("mask")
+    if not isinstance(imgs_in, list):
+        raise ValueError("images: must be a list")
+    # an image model's pictures are its edit's sources — the mode table gates a
+    # video job's conditioning only
+    try:
+        cond_parts = (
+            video_parts(vmode, len(imgs_in), len(clips_in)) if kind == "video" else []
+        )
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+    cond = bool(cond_parts)
+    editing = kind == "image" and (bool(imgs_in) or purpose == "edit")
+    mode = prompt_mode_of(kind, editing, vmode)
     if enhance and not mock_enhance_instruction(model, variant, mode):
         if enhance_in is True:
             raise ValueError(
@@ -1399,26 +1567,23 @@ def gen_create(body: dict) -> dict:
             )
         enhance = False  # the settings' default is on, no prompt: skip (the plan's rule)
     params = mock_validate_params(kind, body.get("params") or {})
-    imgs_in, mask_in = body.get("images") or [], body.get("mask")
     # the real create endpoint's order and wording: count, then the mask's
-    # anchor, then the purpose, then the model's class, then its capability
-    if not isinstance(imgs_in, list) or len(imgs_in) > EDIT_MAX_IMAGES:
-        raise ValueError(f"images: an edit takes at most {EDIT_MAX_IMAGES} pictures")
+    # anchor, then the purpose, then its capability
+    if len(imgs_in) > EDIT_MAX_IMAGES:
+        raise ValueError(f"images: a job takes at most {EDIT_MAX_IMAGES} pictures")
     if mask_in is not None and not imgs_in:
         raise ValueError("mask: a mask belongs to the first picture — send that picture too")
     if purpose == "edit" and not imgs_in:
         raise ValueError(f"purpose 'edit' needs at least one source picture (model {model!r})")
-    if imgs_in and kind != "image":
-        raise ValueError(f"{model!r} is a {kind} model — an edit's pictures go to an image model")
-    if imgs_in and EDITS.get(model) is False:
+    if editing and imgs_in and EDITS.get(model) is False:
         raise ValueError(f"{model!r} reads no pictures — radiance answers 501 on /v1/images/edits for it")
-    # the real endpoint decodes the pictures here, before the routing check:
-    # a bad picture is named before an over-budget pass
-    parsed = mock_edit_parse(imgs_in, mask_in) if imgs_in else None
+    # the real endpoint decodes the media here, before the routing check: a bad
+    # picture is named before an over-budget pass
+    parsed = mock_media_parse(imgs_in, mask_in, clips_in) if (imgs_in or mask_in or clips_in) else None
     # the two doors radiance would only answer at submit (on the decoded
     # bytes): the mask-vs-first-picture size, and the 64 MP decode budget
     if parsed:
-        imgs_parsed, mask_parsed = parsed
+        imgs_parsed, mask_parsed, _clips_parsed = parsed
         door_items = [(f"images[{i}]", p) for i, p in enumerate(imgs_parsed)]
         if mask_parsed is not None:
             m_dims, f_dims = image_size(mask_parsed[0]), image_size(imgs_parsed[0][0])
@@ -1437,11 +1602,11 @@ def gen_create(body: dict) -> dict:
                 )
     # params.size "fit" — the real endpoint's resolution to a literal
     # (the routing check and the record price it like a typed size)
-    first_dims = image_size(imgs_parsed[0][0]) if parsed else None
+    first_dims = image_size(imgs_parsed[0][0]) if imgs_in else None
     size_origin = "explicit" if "size" in params else "source"
     if params.get("size") == "fit":
-        if not parsed:
-            raise ValueError('params.size "fit" needs a source picture (an edit)')
+        if not editing:
+            raise ValueError('params.size "fit" needs a source picture (an image edit)')
         if mask_in is not None:
             raise ValueError(
                 "params.size \"fit\" and a mask don't mix: a masked edit resizes the picture to the "
@@ -1471,7 +1636,7 @@ def gen_create(body: dict) -> dict:
     # at the door when no seat takes it — never DROPPED: a size-less job
     # would slip past that check and spend a slot start on a radiance 400).
     # With a mask the fit stands down (any other size stretches the picture).
-    if parsed and "size" not in params:
+    if editing and parsed and "size" not in params:
         size, origin = None, "source"
         if first_dims:
             cand = f"{first_dims[0]}x{first_dims[1]}"
@@ -1549,11 +1714,15 @@ def gen_create(body: dict) -> dict:
             enhance_variant=variant,
         )
         if parsed:
-            j["edit"] = mock_edit_store(f"job-{seq:06d}", parsed)
-            if first_dims is not None:
-                j["edit"]["source_size"] = [first_dims[0], first_dims[1]]
-            if size_origin == "fit":
-                j["edit"]["size_origin"] = "fit"
+            j["edit" if not cond else "cond"] = mock_media_store(
+                f"job-{seq:06d}", "edit" if not cond else vmode, parsed, cond_parts
+            )
+            block = j["edit" if not cond else "cond"]
+            if not cond:
+                if first_dims is not None:
+                    block["source_size"] = [first_dims[0], first_dims[1]]
+                if size_origin == "fit":
+                    block["size_origin"] = "fit"
         j["created_at"] = time.time()
         STAGE[j["id"]] = time.time()
         return j
@@ -1590,19 +1759,23 @@ def gen_archive(ids: list[str]) -> bytes:
             name = url.rsplit("/", 1)[-1]
             if name in ARTS:
                 zf.writestr(name, ARTS[name][0])
-                # an edit's source pictures too
-                edit = j.get("edit") or {}
-                for ref in [*(edit.get("images") or []), edit.get("mask")]:
+                # the job's own inputs ride along too (an edit's pictures, a
+                # conditioned video's media)
+                edit, cond = j.get("edit") or {}, j.get("cond") or {}
+                for ref in [
+                    *(edit.get("images") or []),
+                    edit.get("mask"),
+                    *(cond.get("parts") or []),
+                ]:
                     n2 = ((ref or {}).get("url") or "").rsplit("/", 1)[-1]
                     if n2 in ARTS:
                         zf.writestr(n2, ARTS[n2][0])
                 # the real manifest, line for line (the prompts.txt a folder of
                 # pictures carries with it)
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(j.get("created_at") or 0))
-                ed = j.get("edit") or {}
-                nsrc = len(ed.get("images") or [])
+                nsrc = len(edit.get("images") or [])
                 manifest.append(
-                    f"[{jid}] {j.get('model')} ({'edit' if nsrc else j.get('kind')}) — {when}\n"
+                    f"[{jid}] {j.get('model')} ({cond.get('mode') or ('edit' if nsrc else j.get('kind'))}) — {when}\n"
                     f"  prompt:   {j.get('prompt')}\n"
                     + (f"  negative: {j.get('negative_prompt')}\n" if j.get("negative_prompt") else "")
                     + (f"  enhanced: {j['enhanced_prompt']}\n" if j.get("enhanced_prompt") else "")
@@ -1612,9 +1785,15 @@ def gen_archive(ids: list[str]) -> bytes:
                         else ""
                     )
                     + (
-                        f"  sources:  {nsrc} picture(s){' + mask' if ed.get('mask') else ''} "
-                        f"({', '.join((r or {}).get('url', '').rsplit('/', 1)[-1] for r in ed.get('images') or [])})\n"
+                        f"  sources:  {nsrc} picture(s){' + mask' if edit.get('mask') else ''} "
+                        f"({', '.join((r or {}).get('url', '').rsplit('/', 1)[-1] for r in edit.get('images') or [])})\n"
                         if nsrc
+                        else ""
+                    )
+                    + (
+                        f"  media:    {len(cond.get('parts') or [])} file(s) "
+                        f"({', '.join(f"{p.get('part')}={str(p.get('url', '')).rsplit('/', 1)[-1]}" for p in cond.get('parts') or [])})\n"
+                        if cond.get("parts")
                         else ""
                     )
                     + f"  params:   {json.dumps(j.get('params') or {}, sort_keys=True)}\n"

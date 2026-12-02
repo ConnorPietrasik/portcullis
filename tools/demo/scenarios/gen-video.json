@@ -1,0 +1,137 @@
+[
+  {
+    "name": "gen-video",
+    "tab": "Gen",
+    "wait": 2600
+  },
+  {
+    "name": "gen-video-t2v",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); const v=[...sel.options].map(o=>o.value).find(x=>/minimax/i.test(x)); if (v && sel.value!==v) { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,v); sel.dispatchEvent(new Event('change',{bubbles:true})); } return 'model=' + sel.value + ' mode=' + [...document.querySelectorAll('.w-mode .mini.on')].map(b=>b.textContent.trim()).join(',') })()",
+    "wait": 800
+  },
+  {
+    "name": "gen-video-i2v",
+    "then": "(() => { [...document.querySelectorAll('.w-mode .mini')].find(b=>b.textContent.trim()==='i2v')?.click(); return 'modes=' + [...document.querySelectorAll('.w-mode .mini')].map(b=>b.textContent.trim()).join(',') })()",
+    "wait": 600
+  },
+  {
+    "name": "gen-video-i2v-attach",
+    "then": "(() => { const png=(w,h,fn)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');fn(g,w,h);const b=atob(c.toDataURL('image/png').split(',')[1]);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}; const frame=(c1,c2)=>(g,w,h)=>{const s=g.createLinearGradient(0,0,0,h);s.addColorStop(0,c1);s.addColorStop(1,c2);g.fillStyle=s;g.fillRect(0,0,w,h);g.fillStyle='#e07a3f';g.beginPath();g.arc(w*.5,h*.5,Math.min(w,h)*.3,0,7);g.fill()}; const dt=new DataTransfer(); dt.items.add(new File([png(640,360,frame('#2b4a6f','#c9d8e8'))],'first.png',{type:'image/png'})); const i=document.querySelector('.srcs input[multiple]'); i.files=dt.files; i.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' + ' variants=' + (document.querySelector('.w-num select') ? [...document.querySelector('.w-num select').options].map(o=>o.value).join('+') : 'no picker') })()",
+    "wait": 1600
+  },
+  {
+    "name": "gen-video-fl2v",
+    "then": "(() => { [...document.querySelectorAll('.w-mode .mini')].find(b=>b.textContent.trim()==='fl2v')?.click(); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "gen-video-fl2v-read",
+    "then": "(() => 'captions=' + [...document.querySelectorAll('.srcs .src figcaption')].map(c=>c.textContent).join(',') + ' hint=' + document.querySelector('.srcs .hint')?.textContent + ' variants=' + (document.querySelector('.w-num select') ? [...document.querySelector('.w-num select').options].map(o=>o.value).join('+') : 'no picker'))()",
+    "wait": 300
+  },
+  {
+    "name": "gen-video-fl2v-attach",
+    "then": "(() => { const png=(w,h,fn)=>{const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');fn(g,w,h);const b=atob(c.toDataURL('image/png').split(',')[1]);const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}; const dt=new DataTransfer(); dt.items.add(new File([png(640,360,(g,w,h)=>{const s=g.createLinearGradient(0,0,0,h);s.addColorStop(0,'#1d6b4f');s.addColorStop(1,'#8fbf6a');g.fillStyle=s;g.fillRect(0,0,w,h);g.fillStyle='#20422c';g.beginPath();g.moveTo(w*.3,h);g.lineTo(w*.5,h*.3);g.lineTo(w*.7,h);g.closePath();g.fill()})],'last.png',{type:'image/png'})); const i=document.querySelector('.srcs input[multiple]'); i.files=dt.files; i.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' })()",
+    "wait": 1600
+  },
+  {
+    "name": "gen-video-ref2v",
+    "then": "(() => { [...document.querySelectorAll('.w-mode .mini')].find(b=>b.textContent.trim()==='ref2v')?.click(); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "gen-video-ref2v-read",
+    "then": "(() => 'captions=' + [...document.querySelectorAll('.srcs .src figcaption')].map(c=>c.textContent).join(',') + ' hint=' + document.querySelector('.srcs .hint')?.textContent + ' variants=' + (document.querySelector('.w-num select') ? [...document.querySelector('.w-num select').options].map(o=>o.value).join('+') : 'no picker'))()",
+    "wait": 300
+  },
+  {
+    "name": "gen-video-v2v",
+    "then": "(() => { [...document.querySelectorAll('.w-mode .mini')].find(b=>b.textContent.trim()==='v2v')?.click(); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "gen-video-v2v-picks",
+    "then": "(() => 'picks=' + [...document.querySelectorAll('.srcs .pick')].map(b=>b.textContent.trim()).join('|') + ' variants=' + (document.querySelector('.w-num select') ? [...document.querySelector('.w-num select').options].map(o=>o.value).join('+') : 'no picker'))()",
+    "wait": 300
+  },
+  {
+    "name": "gen-video-v2v-attach",
+    "then": "(() => { const f=new File([new Uint8Array([0,0,0,0x18,0x66,0x74,0x79,0x70,0x6d,0x70,0x34,0x32,0,0,0,0x0c,0x6d,0x70,0x34,0x32,0x69,0x73,0x6f,0x6d])],'walk.mp4',{type:'video/mp4'}); const dt=new DataTransfer(); dt.items.add(f); const p=[...document.querySelectorAll('.gen-comp input[type=file]')].find(x=>x.accept.includes('video')); p.files=dt.files; p.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' })()",
+    "wait": 1400
+  },
+  {
+    "name": "gen-video-v2v-attach-2",
+    "then": "(() => { const f=new File([new Uint8Array([0,0,0,0x1c,0x66,0x74,0x79,0x70,0x6d,0x70,0x34,0x32,0,0,0,0x10,0x6d,0x70,0x34,0x32,0x69,0x73,0x6f,0x6d,2])],'walk2.mp4',{type:'video/mp4'}); const dt=new DataTransfer(); dt.items.add(f); const p=[...document.querySelectorAll('.gen-comp input[type=file]')].find(x=>x.accept.includes('video')); p.files=dt.files; p.dispatchEvent(new Event('change',{bubbles:true})); return 'ok' })()",
+    "wait": 1200
+  },
+  {
+    "name": "gen-video-prompt",
+    "then": "(() => { const set=(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,v); el.dispatchEvent(new Event('input',{bubbles:true}))}; const ta=document.querySelector('.gen-comp textarea'); if(!ta) return 'no fields'; set(ta,'the same walk in a blizzard — heavier snow, colder light, the fox from the reference pictures'); return 'typed' })()",
+    "wait": 400
+  },
+  {
+    "name": "gen-video-submit-read",
+    "then": "(() => JSON.stringify({go: document.querySelector('button.go')?.textContent?.trim(), disabled: document.querySelector('button.go')?.disabled, title: document.querySelector('button.go')?.title, size: document.querySelector('.w-size input')?.value, hint: document.querySelector('.srcs .hint')?.textContent}))()"
+  },
+  {
+    "name": "gen-video-submit",
+    "then": "(() => { document.querySelector('button.go')?.click(); return 'clicked' })()",
+    "wait": 900
+  },
+  {
+    "name": "gen-video-queued",
+    "then": "(() => { const e=document.querySelector('.cfoot .gen-err'); const f=[...document.querySelectorAll('.flash')].map(x=>x.textContent); return JSON.stringify({err:e?.textContent||null, flash:f}) })()",
+    "wait": 1200
+  },
+  {
+    "name": "gen-video-gallery",
+    "then": "(() => { [...document.querySelectorAll('.gal .tabs button')].find(b=>/video/i.test(b.textContent))?.click(); return 'ok' })()",
+    "wait": 1200
+  },
+  {
+    "name": "gen-video-gallery-full",
+    "full": true,
+    "then": "(() => 'cards=' + document.querySelectorAll('.jc:not(.inf)').length + ' kinds=' + [...new Set([...document.querySelectorAll('.jc .jkind')].map(k=>k.textContent))].join(','))()",
+    "wait": 3000
+  },
+  {
+    "name": "gen-video-modal",
+    "then": "(() => { const c=[...document.querySelectorAll('.jc:not(.inf)')].find(x=>x.querySelector('.jkind')?.textContent==='fl2v' && x.querySelector('.jsrc')); c?.querySelector('.jbody')?.click(); return 'opened=' + !!c })()",
+    "wait": 1600
+  },
+  {
+    "name": "gen-video-modal-last",
+    "then": "(() => { [...document.querySelectorAll('.b4 button em')].find(e=>e.textContent.trim()==='last')?.closest('button')?.click(); return 'ok' })()",
+    "wait": 900
+  },
+  {
+    "name": "gen-video-modal-shown",
+    "then": "(() => 'strip=' + [...document.querySelectorAll('.b4 button em')].map(e=>e.textContent.trim()).join(',') + ' bigIsImg=' + !!document.querySelector('.jm-media img.media'))()",
+    "wait": 400
+  },
+  {
+    "name": "gen-video-remix",
+    "then": "(() => { [...document.querySelectorAll('.modal button')].find(b=>b.textContent.trim()==='remix')?.click(); return 'remixed' })()",
+    "wait": 1600
+  },
+  {
+    "name": "gen-video-remix-read",
+    "then": "(() => JSON.stringify({mode: [...document.querySelectorAll('.w-mode .mini.on')].map(b=>b.textContent.trim()), pics: [...document.querySelectorAll('.srcs .src figcaption')].map(c=>c.textContent)}))()",
+    "wait": 600
+  },
+  {
+    "name": "gen-video-clip-modal",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); const c=[...document.querySelectorAll('.jc:not(.inf)')].find(x=>x.querySelector('.jkind')?.textContent==='v2v' && x.querySelector('.jsrc')); c?.querySelector('.jbody')?.click(); return 'opened=' + !!c })()",
+    "wait": 1800
+  },
+  {
+    "name": "gen-video-clip-source",
+    "then": "(() => { const b=[...document.querySelectorAll('.b4 button em')].find(e=>e.textContent.trim()==='source'); b?.closest('button')?.click(); return 'strip=' + [...document.querySelectorAll('.b4 button em')].map(e=>e.textContent.trim()).join(',') })()",
+    "wait": 1000
+  },
+  {
+    "name": "gen-video-clip-shown",
+    "then": "(() => 'bigViewVideo=' + !!document.querySelector('.jm-media video') + ' back=' + !!document.querySelector('.jm-media .back'))()",
+    "wait": 600
+  }
+]

@@ -2640,7 +2640,15 @@ async def _gen_video_submit(base: str, job: dict[str, Any], final_prompt: str) -
     # refine at full size. 1 is the absence — omit it, not send it.
     if (up := p.get("latent_upscale")) is not None and up > 1:
         body["latent_upscale"] = up
-    r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), json=body)
+    cond = job.get("cond") or {}
+    if (task := gen_jobs.VIDEO_TASK.get(cond.get("mode") or "t2v")):
+        body["task"] = task
+    files = await asyncio.to_thread(_gen_cond_parts, job) if cond else []
+    if files:
+        # the media forces a form: radiance reads it as file parts only
+        r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), data=body, files=files)
+    else:
+        r = await _gen_http.post(f"{base}/v1/videos", headers=_gen_auth(), json=body)
     if r.status_code >= 400:
         raise _GenError(f"video submit failed: HTTP {r.status_code}: {r.text[:300]}")
     try:
@@ -2688,16 +2696,24 @@ async def _gen_video_cancel(base: str, vid: str) -> None:
 _DATA_URL_RE = re.compile(r"\Adata:([-.+a-zA-Z0-9]+/[-.+a-zA-Z0-9]+)?(;base64)?,(.*)\z", re.S)
 
 
-def _gen_read_data_url(
-    field: str,
-    value: Any,
-    mimes: frozenset[str] = gen_jobs.EDIT_INPUT_MIMES,
-    kind: str = "an edit format",
+def _picture_magic(data: bytes) -> bool:
+    """png / jpeg / webp magic — the formats an edit's pictures come in."""
+    return (
+        data[:4] == b"\x89PNG"
+        or data[:3] == b"\xff\xd8\xff"
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+    )
+
+
+def _clip_magic(data: bytes) -> bool:
+    """matroska (webm) or ISO base media (mp4) — sniff names an extension for both."""
+    return data[:4] == b"\x1a\x45\xdf\xa3" or (len(data) >= 12 and data[4:8] == b"ftyp")
+
+
+def _gen_data_bytes(
+    field: str, value: Any, mimes: frozenset[str], kind: str
 ) -> tuple[bytes, str]:
-    """One `data:` URL of an edit's source pictures → (bytes, mime). Refused
-    at submission: a bad or oversized picture would otherwise cost a slot start
-    before failing. Formats are radiance's edit set (the mask gets its
-    alpha-having subset); the size cap is gen_jobs.EDIT_INPUT_MAX_BYTES."""
+    """One `data:` URL → (bytes, mime from its magic) — the shared front of every upload."""
     if not isinstance(value, str) or not value:
         raise HTTPException(400, f"{field}: want a data: URL")
     m = _DATA_URL_RE.match(value)
@@ -2714,7 +2730,23 @@ def _gen_read_data_url(
     except Exception:  # one user-facing message is enough
         raise HTTPException(400, f"{field}: bad base64") from None
     if not data:
-        raise HTTPException(400, f"{field}: empty picture")
+        raise HTTPException(400, f"{field}: empty file")
+    # The stored extension comes from the bytes' magic, not the declared mime:
+    # panel-web's allowlist and the browser both read the name.
+    return data, gen_jobs.sniff(data)[1]
+
+
+def _gen_read_data_url(
+    field: str,
+    value: Any,
+    mimes: frozenset[str] = gen_jobs.EDIT_INPUT_MIMES,
+    kind: str = "an edit format",
+) -> tuple[bytes, str]:
+    """One `data:` URL of an edit's source pictures → (bytes, mime). Refused
+    at submission: a bad or oversized picture would otherwise cost a slot start
+    before failing. Formats are radiance's edit set (the mask gets its
+    alpha-having subset); the size cap is gen_jobs.EDIT_INPUT_MAX_BYTES."""
+    data, mime = _gen_data_bytes(field, value, mimes, kind)
     if len(data) > gen_jobs.EDIT_INPUT_MAX_BYTES:
         raise HTTPException(
             413,
@@ -2722,28 +2754,32 @@ def _gen_read_data_url(
             f"{gen_jobs.EDIT_INPUT_MAX_BYTES // 1048576} MiB (the model resamples it to its "
             "1024x1024 reference area anyway)",
         )
-    # The stored extension comes from the bytes' magic, not the declared mime:
-    # panel-web's allowlist and the browser both read the name.
     if not _picture_magic(data):
         raise HTTPException(400, f"{field}: these bytes are not a png, jpeg or webp picture")
-    return data, gen_jobs.sniff(data)[1]
+    return data, mime
 
 
-def _picture_magic(data: bytes) -> bool:
-    """png / jpeg / webp magic — the formats an edit's pictures come in."""
-    return (
-        data[:4] == b"\x89PNG"
-        or data[:3] == b"\xff\xd8\xff"
-        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
-    )
+def _gen_read_clip(field: str, value: Any) -> tuple[bytes, str]:
+    """One `data:` URL of a v2v job's source clip → (bytes, mime). Same door as
+    a picture's, its own cap (gen_jobs.CLIP_MAX_BYTES)."""
+    data, mime = _gen_data_bytes(field, value, gen_jobs.CLIP_MIMES, "a clip format")
+    if len(data) > gen_jobs.CLIP_MAX_BYTES:
+        raise HTTPException(
+            413,
+            f"{field}: {len(data) / 1048576:.1f} MiB — a source clip is at most "
+            f"{gen_jobs.CLIP_MAX_BYTES // 1048576} MiB (the model resamples it to 256 px and "
+            "289 frames anyway)",
+        )
+    if not _clip_magic(data):
+        raise HTTPException(400, f"{field}: these bytes are not an mp4 or webm clip")
+    return data, mime
 
 
-def _gen_write_inputs(jid: str, images: list[tuple[bytes, str]], mask: Optional[tuple[bytes, str]]) -> dict[str, Any]:
-    """Store an edit's source pictures next to its artifact and return the
-    record's EDIT block. Same dir, 0644 pin and `job-*` naming as the
-    artifacts, so the allowlisted /gen/ serving, the age GC and the record's
-    delete all reach them. Sync (file IO) — the caller holds gen_lock()."""
-    names, mask_name = gen_jobs.edit_input_names(jid, len(images), mask is not None)
+def _gen_store_inputs(jid: str, items: list[tuple[str, tuple[bytes, str]]]) -> list[dict[str, Any]]:
+    """Write the job's inputs under GEN_ARTIFACT_DIR, one {url, mime, size} row
+    each. Same dir, 0644 pin and `job-*` naming as the artifacts, so
+    the /gen/ allowlist, the age GC and the record's delete all reach them.
+    Sync — the caller holds gen_lock()."""
     GEN_ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
@@ -2755,13 +2791,44 @@ def _gen_write_inputs(jid: str, images: list[tuple[bytes, str]], mask: Optional[
         return {"url": f"/gen/{path.name}", "mime": payload[1], "size": len(payload[0])}
 
     try:
-        rows = [put(n, p) for n, p in zip(names, images, strict=True)]
-        mask_row = put(mask_name, mask) if mask_name and mask else None
+        return [put(name, payload) for name, payload in items]
     except OSError as e:
         for p in written:
             _gen_unlink(str(p))
-        raise HTTPException(500, f"could not store the edit's pictures: {type(e).__name__}: {e}") from e
-    return {"images": rows, "mask": mask_row}
+        raise HTTPException(500, f"could not store the job's media: {type(e).__name__}: {e}") from e
+
+
+def _gen_write_inputs(jid: str, images: list[tuple[bytes, str]], mask: Optional[tuple[bytes, str]]) -> dict[str, Any]:
+    """Store an edit's source pictures and return the record's EDIT block."""
+    names, mask_name = gen_jobs.input_names(jid, len(images), mask is not None)
+    items = list(zip(names, images, strict=True))
+    if mask_name and mask:
+        items.append((mask_name, mask))
+    rows = _gen_store_inputs(jid, items)
+    return {"images": rows[: len(images)], "mask": rows[len(images)] if mask else None}
+
+
+def _gen_write_cond(jid: str, mode: str, parts: list[str], items: list[tuple[bytes, str]]) -> dict[str, Any]:
+    """Store a conditioned video's media as the record's COND block — each file
+    with the radiance part it is sent as, which the submit re-posts."""
+    names = gen_jobs.input_names(jid, len(items), False)[0]
+    rows = _gen_store_inputs(jid, list(zip(names, items, strict=True)))
+    return {
+        "mode": mode,
+        "parts": [{"part": p, **row} for p, row in zip(parts, rows, strict=True)],
+    }
+
+
+def _gen_pics(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The job's stored pictures (an edit's sources, or a conditioned video's
+    frames and references) — never its clip: no chat model reads one."""
+    if job.get("edit"):
+        return list(job["edit"].get("images") or [])
+    return [
+        p
+        for p in (job.get("cond") or {}).get("parts") or []
+        if str(p.get("mime") or "").startswith("image/")
+    ]
 
 
 def _gen_input_url(ref: Optional[dict[str, Any]]) -> Optional[str]:
@@ -2769,19 +2836,43 @@ def _gen_input_url(ref: Optional[dict[str, Any]]) -> Optional[str]:
     through — a job with no mask sends no mask)."""
     if not ref or not ref.get("url"):
         return None
+    return f"data:{_gen_input_mime(ref)};base64,{base64.b64encode(_gen_input_bytes(ref)).decode('ascii')}"
+
+
+def _gen_input_bytes(ref: dict[str, Any]) -> bytes:
+    """A stored input's bytes (the video request posts them as a file part)."""
     name = ref["url"].rsplit("/", 1)[-1]
     path = GEN_ARTIFACT_DIR / name
     if not path.is_file():
-        raise _GenError(f"edit source {name} is gone (the age GC, or its record was deleted)")
-    mime = ref.get("mime") or mimetypes.guess_type(name)[0] or "image/png"
-    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+        raise _GenError(f"job input {name} is gone (the age GC, or its record was deleted)")
+    return path.read_bytes()
+
+
+def _gen_input_mime(ref: dict[str, Any]) -> str:
+    name = ref["url"].rsplit("/", 1)[-1]
+    return ref.get("mime") or mimetypes.guess_type(name)[0] or "image/png"
 
 
 def _gen_input_urls(job: dict[str, Any]) -> list[str]:
-    refs = (job.get("edit") or {}).get("images") or []
+    refs = _gen_pics(job)
     if not refs:
-        raise _GenError("this edit job carries no source pictures")
-    return [u for u in (_gen_input_url(r) for r in refs) if u]
+        raise _GenError("this job carries no source pictures")
+    return [_gen_input_url(r) for r in refs]
+
+
+def _gen_pics_urls(job: dict[str, Any]) -> list[str]:
+    """The job's stored pictures as data: URLs, [] when it reads none (the
+    enhance phase's vision parts). Sync — the caller runs it in a thread."""
+    return [u for u in (_gen_input_url(r) for r in _gen_pics(job)) if u]
+
+
+def _gen_cond_parts(job: dict[str, Any]) -> list[tuple[str, tuple[str, bytes, str]]]:
+    """The record's COND block as httpx form files (the record's order). Sync."""
+    return [
+        (p["part"], (p["url"].rsplit("/", 1)[-1], _gen_input_bytes(p), _gen_input_mime(p)))
+        for p in (job.get("cond") or {}).get("parts") or []
+        if p.get("url")
+    ]
 
 
 def _gen_write_artifact(job: dict[str, Any], data: bytes, thumb: Optional[bytes]) -> dict[str, Any]:
@@ -2810,14 +2901,16 @@ def _gen_write_artifact(job: dict[str, Any], data: bytes, thumb: Optional[bytes]
 
 
 def _gen_delete_artifacts(job: dict[str, Any]) -> None:
-    """The job's files on disk: artifact (+ thumb) and, for an edit, its source
-    pictures — all job-named in one dir, so one rule drops them all."""
+    """The job's files on disk: artifact (+ thumb), an edit's source pictures
+    and a conditioned video's media — all job-named in one dir, so one rule
+    drops them all."""
     art = job.get("artifact") or {}
     edit = job.get("edit") or {}
     urls: list[Any] = [art.get("url"), art.get("thumb")]
     urls += [r.get("url") for r in edit.get("images") or [] if isinstance(r, dict)]
     if isinstance(edit.get("mask"), dict):
         urls.append(edit["mask"].get("url"))
+    urls += [r.get("url") for r in (job.get("cond") or {}).get("parts") or [] if isinstance(r, dict)]
     for u in urls:
         if not isinstance(u, str) or not u:
             continue
@@ -2946,11 +3039,10 @@ async def _gen_enhance_phase(jid: str) -> None:
             return
         # video jobs carry their length in the prompt ("[5s video] …") — the
         # rewriter plans scene timing against it (images: the helper is a
-        # no-op); an edit job's source pictures ride along as vision parts —
-        # the rewriter sees what it is editing (the gen phase re-sends them
-        # to the slot)
+        # no-op); the media a job reads rides along as vision parts, so the
+        # rewriter sees what it is working from (the gen phase re-sends it)
         user_prompt = _gen_video_prompt(job, job["prompt"])
-        images = await asyncio.to_thread(_gen_input_urls, job) if job.get("edit") else None
+        images = await asyncio.to_thread(_gen_pics_urls, job) or None
         final_prompt, final_negative = await _gen_await_request(
             _gen_enhance_call(
                 f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images, want_json
@@ -3310,11 +3402,16 @@ class GenJobBody(BaseModel):
     # image: size, seed · video: seconds, size, seed, latent_upscale
     # (a size-less edit defaults to the first picture's size — THE EDIT PATH)
     params: dict[str, Any] = {}
-    # An EDIT's source pictures: `data:` URLs as the images API takes them.
-    # Non-empty ⇒ this job is an edit (so is the "edit" purpose key, which then
-    # REQUIRES at least one). `mask` is the first picture's mask.
+    # The job's pictures as `data:` URLs — an edit's sources on an image model
+    # (non-empty ⇒ edit; the "edit" purpose key requires at least one), the
+    # mode's conditioning pictures on a video model. `mask` is the first
+    # picture's mask.
     images: list[str] = []
     mask: Optional[str] = None
+    # A VIDEO job's conditioning mode (gen_jobs.VIDEO_MODES; absent = t2v) and,
+    # for v2v, the source clips (mp4/webm data: URLs).
+    mode: Optional[str] = None
+    clips: list[str] = []
     # The tab's auto-fit's mark: `params.size` was chosen by the client's fit
     # (the picture's own size fitted to the longest seat). A CLAIM, not truth —
     # create honors it only when the size IS the fit it would compute itself
@@ -3518,6 +3615,24 @@ def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Re
     return _gen_conditional(request, payload)
 
 
+def _gen_media_door(kind: str, model: str, body: GenJobBody) -> tuple[str, list[str]]:
+    """On an image model `images` are an edit's sources, on a video model its
+    conditioning (video_parts bounds them and names the radiance part each file
+    goes to). Returns (mode, parts); ValueError is a 400."""
+    vmode = (body.mode or "t2v").strip().lower()
+    if vmode not in gen_jobs.VIDEO_MODES:
+        raise ValueError(f"mode: not a video mode ({', '.join(gen_jobs.VIDEO_MODES)}); omit it for t2v")
+    if vmode != "t2v" and kind != "video":
+        raise ValueError(f"mode {vmode!r}: {model!r} is an image model — a mode conditions a video")
+    if body.clips and kind != "video":
+        raise ValueError(f"clips: a source clip goes to a video model ({model!r} is {kind})")
+    if body.mask is not None and kind != "image":
+        raise ValueError(f"mask: it belongs to an image edit's first picture ({model!r} is {kind})")
+    if kind != "video":
+        return vmode, []
+    return vmode, gen_jobs.video_parts(vmode, len(body.images), len(body.clips))
+
+
 @app.post("/api/gen/jobs", status_code=201)
 def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> dict[str, Any]:
     prompt = (body.prompt or "").strip()
@@ -3535,8 +3650,13 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
     variant = (body.enhance_variant or "").strip() or None
     if variant and not gen_jobs.VARIANT_RE.match(variant):
         raise HTTPException(400, f"enhance_variant: bad name {variant!r} (letters, digits, hyphens; ≤32)")
-    # the job's prompt mode: pictures make it an edit, the rest run their kind
-    mode = "edit" if body.images else kind
+    try:
+        vmode, cond_parts = _gen_media_door(kind, model, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    cond = bool(cond_parts)
+    editing = kind == "image" and (bool(body.images) or purpose == "edit")
+    mode = gen_jobs.prompt_mode(kind, editing, vmode)
     enhance = body.enhance if body.enhance is not None else settings["enhance"]["enabled"]
     if enhance and not gen_jobs.enhance_instruction(settings, model, variant, mode):
         if body.enhance is True:
@@ -3549,21 +3669,17 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
     if enhance and not et["ok"]:
         raise HTTPException(400, et["reason"])
     params = _gen_validate_params(kind, body.params)
-    # THE EDIT PATH. Pictures in the request, or the "edit" purpose key, make
-    # this an edit; both need an IMAGE model radiance says reads pictures
-    # (`edits` None = never probed = allowed — radiance answers at submit).
-    # All checks run before a byte is written, and record+files land in ONE
-    # critical section.
+    # The rest of the door: formats and sizes, plus the two checks radiance
+    # would only answer at submit. All runs before a byte is written, and
+    # record + files land in one critical section.
     if len(body.images) > gen_jobs.EDIT_MAX_IMAGES:
-        raise HTTPException(400, f"images: an edit takes at most {gen_jobs.EDIT_MAX_IMAGES} pictures")
+        raise HTTPException(400, f"images: a job takes at most {gen_jobs.EDIT_MAX_IMAGES} pictures")
     if body.mask is not None and not body.images:
         raise HTTPException(400, "mask: a mask belongs to the first picture — send that picture too")
     if purpose == "edit" and not body.images:
         raise HTTPException(400, f"purpose 'edit' needs at least one source picture (model {model!r})")
-    if body.images and kind != "image":
-        raise HTTPException(400, f"{model!r} is a {kind} model — an edit's pictures go to an image model")
     km = gen_jobs.known_models(slots)
-    if body.images and km.get(model, {}).get("edits") is False:
+    if editing and body.images and km.get(model, {}).get("edits") is False:
         raise HTTPException(
             400, f"{model!r} reads no pictures — radiance answers 501 on /v1/images/edits for it"
         )
@@ -3573,6 +3689,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
         if body.mask is not None
         else None
     )
+    clips = [_gen_read_clip(f"clips[{i}]", u) for i, u in enumerate(body.clips)]
     # Two doors radiance would only answer at submit (a slot start would be
     # spent to 400): the mask must be the first picture's size (radiance never
     # resamples), and no picture may pass radiance's 64 MP decode budget. An
@@ -3603,8 +3720,8 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
     # refusals are the doors' job, not radiance's submit.
     size_origin = "explicit" if "size" in params else "source"
     if params.get("size") == "fit":
-        if not images:
-            raise HTTPException(400, 'params.size "fit" needs a source picture (an edit)')
+        if not editing:
+            raise HTTPException(400, 'params.size "fit" needs a source picture (an image edit)')
         if mask is not None:
             raise HTTPException(
                 400,
@@ -3667,7 +3784,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
         fit = gen_jobs.fit_size(first_dims, longest, len(images), km.get(model, {}).get("max_px", 0))
         if fit and params.get("size") == f"{fit[0]}x{fit[1]}":
             size_origin = "fit"
-    if images and "size" not in params:
+    if editing and "size" not in params:
         if mask is None:
             size, size_origin = gen_jobs.edit_default_size(
                 first_dims, len(images), model, slots, km.get(model, {}).get("max_px", 0)
@@ -3713,25 +3830,35 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> 
             )
     with gen_jobs.gen_lock():
         job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant, body.negative_prompt)
-        if images or mask:
+        key = "cond" if cond else "edit"
+        if cond or images or mask:
             try:
-                edit = _gen_write_inputs(job["id"], images, mask)
-                if first_dims is not None:
-                    edit["source_size"] = [first_dims[0], first_dims[1]]
-                if size_origin == "fit":
-                    edit["size_origin"] = "fit"
+                if cond:
+                    block = _gen_write_cond(job["id"], vmode, cond_parts, images + clips)
+                else:
+                    block = _gen_write_inputs(job["id"], images, mask)
+                    if first_dims is not None:
+                        block["source_size"] = [first_dims[0], first_dims[1]]
+                    if size_origin == "fit":
+                        block["size_origin"] = "fit"
             except Exception:
-                # the record must not outlive its pictures: a queued edit whose
+                # the record must not outlive its media: a queued job whose
                 # files never landed would fail at the slot, not here
                 state = gen_jobs.load_jobs()
                 gen_jobs.remove_job_locked(state, job["id"])
                 gen_jobs.save_jobs(state)
                 raise
             state = gen_jobs.load_jobs()
-            state["jobs"][job["id"]]["edit"] = edit
-            job["edit"] = edit
+            state["jobs"][job["id"]][key] = block
+            job[key] = block
             gen_jobs.save_jobs(state)
-    _audit(who, "gen-job-create", [job["id"], model, kind] + ([f"edit:{len(images)}p"] if images else []), 0)
+    _audit(
+        who,
+        "gen-job-create",
+        [job["id"], model, kind]
+        + ([f"cond:{vmode}:{len(cond_parts)}"] if cond else [f"edit:{len(images)}p"] if images else []),
+        0,
+    )
     return job
 
 
@@ -3938,7 +4065,7 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
     store = gen_jobs.load_jobs()
     rows = [store["jobs"][i] for i in ids if i in store["jobs"]]
     files: list[tuple[dict[str, Any], Path]] = []
-    extra: list[Path] = []  # an edit's source pictures — packed beside its result
+    extra: list[Path] = []  # the job's own inputs — packed beside its result
     for job in rows:
         url = (job.get("artifact") or {}).get("url") or ""
         if not url:
@@ -3948,7 +4075,11 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
             continue
         files.append((job, path))
         edit = job.get("edit") or {}
-        for ref in [*(edit.get("images") or []), edit.get("mask")]:
+        for ref in [
+            *(edit.get("images") or []),
+            edit.get("mask"),
+            *((job.get("cond") or {}).get("parts") or []),
+        ]:
             u = ref.get("url") if isinstance(ref, dict) else None
             if isinstance(u, str) and u:
                 src = GEN_ARTIFACT_DIR / u.rsplit("/", 1)[-1]
@@ -3979,9 +4110,10 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
             for job, _p in files:
                 when = time.strftime("%Y-%m-%d %H:%M", time.localtime(job["created_at"]))
                 edit = job.get("edit") or {}
+                cond = job.get("cond") or {}
                 n_src = len(edit.get("images") or [])
                 manifest.append(
-                    f"[{job['id']}] {job['model']} ({'edit' if edit else job['kind']}) — {when}\n"
+                    f"[{job['id']}] {job['model']} ({(job.get('cond') or {}).get('mode') or ('edit' if edit else job['kind'])}) — {when}\n"
                     f"  prompt:   {job['prompt']}\n"
                     + (f"  negative: {job['negative_prompt']}\n" if job.get("negative_prompt") else "")
                     + (f"  enhanced: {job['enhanced_prompt']}\n" if job.get("enhanced_prompt") else "")
@@ -3994,6 +4126,12 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
                         f"  sources:  {n_src} picture(s){' + mask' if edit.get('mask') else ''} "
                         f"({', '.join(str((r or {}).get('url', '')).rsplit('/', 1)[-1] for r in edit.get('images') or [])})\n"
                         if n_src
+                        else ""
+                    )
+                    + (
+                        f"  media:    {len(cond.get('parts') or [])} file(s) "
+                        f"({', '.join(f"{p.get('part')}={str(p.get('url', '')).rsplit('/', 1)[-1]}" for p in cond.get('parts') or [])})\n"
+                        if cond.get("parts")
                         else ""
                     )
                     + f"  params:   {json.dumps(job.get('params') or {}, sort_keys=True)}\n"

@@ -29,8 +29,9 @@ import MaskEditor from './MaskEditor'
 import type { Painted } from './MaskEditor'
 import { ConfirmModal, CopyBtn, Field, FRow, Meter, Modal, Segmented, Toggle } from '../ui'
 import { clockOf, dur, relTime } from '../fmt'
-import { SRC_MAX_BYTES } from '../gen'
+import { SRC_CLIP_MAX_BYTES, SRC_MAX_BYTES } from '../gen'
 import type {
+  GenCondInput,
   GenEditInput,
   GenRowModel,
   GenInstance,
@@ -44,6 +45,7 @@ import type {
   GenSlot,
   GenState,
   GenVariants,
+  GenVideoMode,
 } from '../types'
 
 const IN_FLIGHT: ReadonlySet<GenState> = new Set(['queued', 'starting', 'enhancing', 'loading', 'running'])
@@ -85,9 +87,43 @@ const STATE: Record<GenState, { cls: string; label: string }> = {
 
 const shortId = (id: string) => id.replace('job-', '#')
 
-/** A job's mode label: an edit READS PICTURES; its artifact class (`kind`)
- *  is still "image". */
-const modeOf = (j: GenJob | GenJobCard) => (j.edit ? 'edit' : j.kind)
+/** A job's mode label: an edit (its `kind` is still "image"), or the video
+ *  mode a video job ran in. */
+const modeOf = (j: GenJob | GenJobCard) => j.cond?.mode ?? (j.edit ? 'edit' : j.kind)
+
+/** The enhance prompt's MODE a draft runs under (gen_jobs.prompt_mode): a
+ *  video job is its conditioning mode, t2v spelled `video`; pictures on an
+ *  image model make it an `edit`. */
+const promptMode = (kind: string, editing: boolean, vmode: GenVideoMode): string =>
+  kind === 'video' ? (vmode === 't2v' ? 'video' : vmode) : editing ? 'edit' : kind
+
+/** A video job's conditioning mode — `pics`/`clips` the [min, max] counts
+ *  (mirrors gen_jobs.VIDEO_MODE_MEDIA; create re-checks). */
+const VIDEO_MODES: { k: GenVideoMode; pics: [number, number]; clips: [number, number]; hint: string }[] = [
+  { k: 't2v', pics: [0, 0], clips: [0, 0], hint: 'the prompt alone makes the clip' },
+  { k: 'i2v', pics: [1, 1], clips: [0, 0], hint: 'one picture, pinned as the first frame' },
+  { k: 'fl2v', pics: [2, 2], clips: [0, 0], hint: 'two pictures: the clip runs from the first frame to the last' },
+  {
+    k: 'ref2v',
+    pics: [1, 9],
+    clips: [0, 0],
+    hint: 'reference pictures: the model borrows subjects and style from them, it does not pin them',
+  },
+  { k: 'v2v', pics: [0, 9], clips: [1, 3], hint: 'source clips (1–3) — reference pictures may go with them' },
+]
+const VIDEO_MODE = Object.fromEntries(VIDEO_MODES.map(m => [m.k, m])) as Record<
+  GenVideoMode,
+  (typeof VIDEO_MODES)[number]
+>
+
+/** A conditioning file's caption, by the radiance part it was sent as */
+const partLabel = (part: string, i: number) => {
+  if (part === 'first_frame') return 'first'
+  if (part === 'last_frame') return 'last'
+  const n = part.match(/^ref_video_(\d+)$/)
+  if (n) return n[1] === '1' ? 'source' : `source ${n[1]}`
+  return `ref ${i + 1}`
+}
 
 // What a deployed model can actually do, read off radiance's implementation
 // (ref/radiance). A tooltip, not a second model registry: no discovery, no
@@ -352,13 +388,15 @@ interface Draft {
   size: string
   seed: string
   seconds: string
+  /** a video job's conditioning mode (VIDEO_MODES; t2v = plain text → video) */
+  vmode: GenVideoMode
   upscale: boolean // latent upscaler on (video models with one — LATENT_UPSCALES)
   enhance: boolean | null // null → the settings' default
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', upscale: false, enhance: null, variant: '', autoFit: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, variant: '', autoFit: false }
 
 function loadDraft(): Draft {
   try {
@@ -369,9 +407,9 @@ function loadDraft(): Draft {
   }
 }
 
-// ── an edit's source pictures (composer state, never the draft) ────────────
-// `dataUrl` is what gets posted (a data: URL, the shape radiance's images API
-// takes). Held in React state, NOT the persisted draft: base64 would eat the
+// ── the media a job reads (composer state, never the draft) ────────────────
+// `dataUrl` is what gets posted (a data: URL, as the gen endpoints take it).
+// Held in React state, not the persisted draft: base64 would eat the
 // localStorage quota.
 interface Source {
   key: string
@@ -381,6 +419,8 @@ interface Source {
   dataUrl: string
   /** the mask marks what may change (its alpha), on the FIRST picture */
   mask?: boolean
+  /** a clip — a v2v job's source video (not a picture: no decoded size) */
+  clip?: boolean
   /** remixed from this stored artifact */
   from?: string
   /** decoded pixel size (absent when the browser cannot draw it); the mask's
@@ -396,8 +436,12 @@ const SRC_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 // a mask is the alpha-having subset (a jpeg mask decodes fully opaque and
 // would repaint nothing — the server refuses it the same way)
 const SRC_MASK_TYPES = ['image/png', 'image/webp']
+// a source clip (v2v): gen_jobs.CLIP_MIMES; the cap is gen.ts's mirror of
+// gen_jobs.CLIP_MAX_BYTES
+const SRC_CLIP_TYPES = ['video/mp4', 'video/webm']
 const SRC_ACCEPT = SRC_TYPES.join(',')
 const SRC_MASK_ACCEPT = SRC_MASK_TYPES.join(',')
+const SRC_CLIP_ACCEPT = SRC_CLIP_TYPES.join(',')
 
 /** The JPEG's EXIF orientation (tag 0x0112, IFD0): 2-8 = the stored pixels
  *  are flipped/rotated for display, 0 = no tag (or not parseable — a
@@ -524,14 +568,73 @@ async function fetchSource(url: string, mask: boolean, mime?: string): Promise<S
   const name = url.split('/').pop() ?? 'picture'
   // the record's mime wins over the transport's: the panel stored exactly
   // these bytes under exactly that type
-  const src = await readSource(new File([blob], name, { type: mime || blob.type || 'image/png' }), mask)
+  const type = mime || blob.type || 'image/png'
+  const file = new File([blob], name, { type })
+  const src = type.startsWith('video/') ? await readClip(file) : await readSource(file, mask)
   return { ...src, from: url }
+}
+
+/** A source clip (a v2v job's input): its own formats and cap, no size decode. */
+function readClip(file: File): Promise<Source> {
+  return new Promise((resolve, reject) => {
+    if (!SRC_CLIP_TYPES.includes(file.type)) {
+      reject(new Error(`${file.name}: a clip is an mp4 or webm`))
+      return
+    }
+    if (file.size > SRC_CLIP_MAX_BYTES) {
+      reject(
+        new Error(
+          `${file.name}: ${(file.size / 1048576).toFixed(1)} MiB — a source clip is at most ${SRC_CLIP_MAX_BYTES / 1048576} MiB`,
+        ),
+      )
+      return
+    }
+    const fr = new FileReader()
+    fr.onload = () =>
+      resolve({
+        key: `${file.name}-${file.size}-${crypto.randomUUID?.() ?? Math.random()}`,
+        name: file.name,
+        size: file.size,
+        mime: file.type,
+        dataUrl: String(fr.result),
+        clip: true,
+      })
+    fr.onerror = () => reject(new Error(`${file.name}: could not be read`))
+    fr.readAsDataURL(file)
+  })
+}
+
+/** The client's mirror of gen_jobs.video_parts — captions only (create names
+ *  the parts and stores them on the record). */
+function picParts(mode: GenVideoMode, pics: number): string[] {
+  if (mode === 'i2v') return ['first_frame']
+  if (mode === 'fl2v') return ['first_frame', 'last_frame']
+  return Array.from({ length: pics }, (_, i) => `ref_image_${i + 1}`)
+}
+
+/** The attached media a mode still reads: up to its picture and clip caps,
+ *  never a mask. */
+function fitMode(mode: GenVideoMode, list: Source[]): Source[] {
+  const spec = VIDEO_MODE[mode]
+  let n = 0
+  let c = 0
+  return list.filter(s => {
+    if (s.clip) return ++c <= spec.clips[1]
+    if (s.mask) return false
+    return ++n <= spec.pics[1]
+  })
 }
 
 /** A chip's preview; a picture that will not decode collapses to a
  *  placeholder rather than a broken-image glyph. */
 function SrcPreview({ src }: { src: Source }) {
   const [bad, setBad] = useState(false)
+  if (src.clip)
+    return bad ? (
+      <span className="noimg">no preview</span>
+    ) : (
+      <video className="clip" src={src.dataUrl} muted playsInline onError={() => setBad(true)} />
+    )
   return bad ? <span className="noimg">no preview</span> : <img src={src.dataUrl} alt="" onError={() => setBad(true)} />
 }
 
@@ -640,16 +743,34 @@ function Composer({
   const ta = useRef<HTMLTextAreaElement>(null)
   const fileIn = useRef<HTMLInputElement>(null)
   const maskIn = useRef<HTMLInputElement>(null)
+  const clipIn = useRef<HTMLInputElement>(null)
   const flashTimer = useRef<number | null>(null)
 
   const { imageModels, videoModels, editModels, effective, kind, resolved, purpose } = resolveModel(o, draft.model)
   const info = resolved ? o.models[resolved] : undefined
-  const refs = srcs.filter(s => !s.mask)
+  // the media a job reads: pictures (an edit's sources / a video's frames and
+  // references), one mask (an edit's) and the clips (a v2v job's sources)
+  const refs = srcs.filter(s => !s.mask && !s.clip)
   const mask = srcs.find(s => s.mask)
+  const clips = srcs.filter(s => s.clip)
   /** what the model radiance says about pictures: false = "text only", null
    *  = "never probed" — not "cannot", so the attach stays open */
   const canEdit = kind === 'image' && info?.edits !== false
-  const editing = refs.length > 0 || purpose === 'edit'
+  // a mode is a video job's conditioning — it means nothing on any other kind
+  // (the payload mirrors this)
+  const vmode: GenVideoMode = kind === 'video' ? draft.vmode : 't2v'
+  const vspot = VIDEO_MODE[vmode]
+  const cond = kind === 'video' && vmode !== 't2v'
+  const picMax = cond ? vspot.pics[1] : SRC_MAX
+  /** the mode's required media is not all attached */
+  const needMedia = cond && (refs.length < vspot.pics[0] || clips.length < vspot.clips[0])
+  const needWhat = [
+    refs.length < vspot.pics[0] ? `${vspot.pics[0]} picture${vspot.pics[0] === 1 ? '' : 's'} (${refs.length} attached)` : '',
+    clips.length < vspot.clips[0] ? `${vspot.clips[0]} source clip${vspot.clips[0] === 1 ? '' : 's'}` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ')
+  const editing = kind === 'image' && (refs.length > 0 || purpose === 'edit')
   // One picture is assumed the moment the edit purpose is chosen with nothing
   // attached yet (submit stays disabled until one is). The model can be bound
   // differently per slot, so two lines matter: what the CHEAPEST seat takes and
@@ -755,7 +876,7 @@ function Composer({
       .map(s => s.display.replace(/^Gen /, ''))
   const fitLongSeats = fitLong ? seatsAtBound(big) : []
   const fitCheapSeats = fitCheap ? seatsAtBound(cheap) : []
-  const pMode = kind ? (editing ? 'edit' : kind) : null
+  const pMode = kind ? promptMode(kind, editing, vmode) : null
   const variants = resolved && pMode ? promptVariants(o, resolved, pMode) : []
   const effVariant = effVariantOf(variants, draft.variant)
   // the enhance step's strict lookup: (model, variant, mode) — the mode is the
@@ -775,20 +896,27 @@ function Composer({
   }
 
   /** Attach pictures. The first one retunes the frame (an edit pays for its
-   *  reference picture out of the frame's row budget). */
+   *  reference picture out of the frame's row budget); a video mode caps the
+   *  list at what the mode reads. */
   async function addPics(files: File[]) {
     if (!files.length) return
     setErr(null)
-    if (!canEdit) {
+    if (!canEdit && !cond) {
       setErr(`${resolved} reads no pictures — pick an edit-capable model`)
       return
     }
-    const room = SRC_MAX - refs.length
+    const room = picMax - refs.length
     if (room <= 0) {
-      setErr(`an edit takes ${SRC_MAX} pictures — remove one first`)
+      setErr(
+        cond
+          ? `${vmode} reads ${picMax} picture${picMax === 1 ? '' : 's'} — remove one first`
+          : `an edit takes ${picMax} pictures — remove one first`,
+      )
       return
     }
-    const take = files.filter(f => !srcs.some(s => !s.mask && s.name === f.name && s.size === f.size)).slice(0, room)
+    const take = files
+      .filter(f => !srcs.some(s => !s.mask && !s.clip && s.name === f.name && s.size === f.size))
+      .slice(0, room)
     if (!take.length) return
     const first = refs.length === 0
     try {
@@ -819,9 +947,53 @@ function Composer({
         if (!size) size = refit(draft.size, framesFor(rm, kind, true, big, nr, cheap))
         if (size) patch({ size, autoFit })
       }
-      if (take.length < files.length) setErr(`${files.length - take.length} picture(s) skipped (${SRC_MAX} a request, or already attached)`)
+      if (take.length < files.length)
+        setErr(`${files.length - take.length} picture(s) skipped (${picMax} a request, or already attached)`)
     } catch (e) {
       setErr(String(e instanceof Error ? e.message : e))
+    }
+  }
+
+  /** A v2v job's source clips (up to the mode's cap). */
+  async function addClips(files: File[]) {
+    if (!files.length) return
+    setErr(null)
+    if (vspot.clips[1] === 0) {
+      setErr(`${vmode} reads no clips — pick v2v`)
+      return
+    }
+    const room = vspot.clips[1] - clips.length
+    if (room <= 0) {
+      setErr(`v2v takes ${vspot.clips[1]} clips — remove one first`)
+      return
+    }
+    const take = files
+      .slice(0, room)
+      .filter(f => !clips.some(s => s.name === f.name && s.size === f.size))
+    if (!take.length) return
+    try {
+      setSrcs([...srcs, ...(await Promise.all(take.map(readClip)))])
+      if (take.length < files.length) setErr(`${files.length - take.length} clip(s) skipped (${vspot.clips[1]} a job, or already attached)`)
+    } catch (e) {
+      setErr(String(e instanceof Error ? e.message : e))
+    }
+  }
+
+  /** A dropped file is a picture or a clip by its type. */
+  function addDropped(files: File[]) {
+    const vids = files.filter(f => f.type.startsWith('video/'))
+    const pics = files.filter(f => !f.type.startsWith('video/'))
+    if (vids.length) void addClips(vids)
+    if (pics.length) void addPics(pics)
+  }
+
+  /** A mode change keeps the media that still fits it and says what it dropped. */
+  function pickMode(next: GenVideoMode) {
+    patch({ vmode: next })
+    const keep = fitMode(next, srcs)
+    if (keep.length !== srcs.length) {
+      setSrcs(keep)
+      setErr(`${next} dropped ${srcs.length - keep.length} of the ${srcs.length} attached — ${VIDEO_MODE[next].hint}`)
     }
   }
 
@@ -885,13 +1057,14 @@ function Composer({
     let next = srcs.filter(s => s.key !== src.key)
     // a mask qualifies the FIRST picture — removing that one (or the last,
     // which re-anchors the list) orphans it, so it goes with its picture
-    if (!src.mask && (refs.length === 1 || refs[0].key === src.key)) {
+    if (!src.mask && !src.clip && (refs.length === 1 || refs[0].key === src.key)) {
       next = next.filter(s => !s.mask)
     }
     setSrcs(next)
     // the last picture off ⇒ back to a generation: let the frame grow back
-    if (src.mask) return
-    if (next.some(s => !s.mask)) return
+    // (image jobs only — a video's frame list never changes with its pictures)
+    if (src.mask || src.clip || kind !== 'image') return
+    if (next.some(s => !s.mask && !s.clip)) return
     const size = refit(draft.size, framesFor(rm, kind, false, big))
     if (size) patch({ size, autoFit: false })
   }
@@ -910,7 +1083,7 @@ function Composer({
   }
 
   const needPic = purpose === 'edit' && refs.length === 0
-  const canSubmit = !!effective && draft.prompt.trim().length > 0 && !running && !needPic
+  const canSubmit = !!effective && draft.prompt.trim().length > 0 && !running && !needPic && !needMedia
 
   return (
     <div className="card gen-comp">
@@ -930,16 +1103,27 @@ function Composer({
                   ? refit(draft.size, framesFor(rm, nk, nk === 'image' && ni?.edits !== false && refs.length > 0, ni?.mlen ?? 0, Math.max(1, refs.length), ni?.mlen_min ?? 0))
                   : null
               patch({ model: next, enhance: null, ...(size ? { size } : {}) })
-              // a model the pictures cannot go to (a video, or a text-only
-              // image — an unprobed one still takes them): drop the mask WITH
-              // its pictures, or it would re-attach to a later edit.
-              if (refs.length && (nk === 'video' || (nk === 'image' && ni?.edits === false))) {
-                setSrcs([])
-                const why =
-                  nk === 'video'
-                    ? `${r.resolved} is a video model (an edit's pictures go to an image model)`
-                    : `${r.resolved} reads no pictures`
-                say(`dropped ${refs.length} picture${refs.length === 1 ? '' : 's'}${mask ? ' + the mask' : ''} — ${why}`)
+              // the media follows the new model: a video model reads it through
+              // its mode (t2v reads none, no mode takes a mask), an image model
+              // reads it as an edit — unless it reads no pictures at all
+              let keep: Source[]
+              let why: string
+              if (nk === 'video') {
+                keep = fitMode(draft.vmode, srcs)
+                why =
+                  draft.vmode === 't2v'
+                    ? `${r.resolved} is a video model — pick a mode to condition it on`
+                    : `${r.resolved} reads its media as ${draft.vmode}`
+              } else if (ni?.edits === false) {
+                keep = []
+                why = `${r.resolved} reads no pictures`
+              } else {
+                keep = srcs.filter(s => !s.clip)
+                why = 'a clip only goes to a video model'
+              }
+              if (keep.length !== srcs.length) {
+                setSrcs(keep)
+                say(`dropped ${srcs.length - keep.length} of ${srcs.length} attached — ${why}`)
               }
             }}
             disabled={running}
@@ -982,6 +1166,31 @@ function Composer({
           </select>
         </Field>
 
+        {/* the video's conditioning mode: it decides what the media strip takes
+            and which radiance part each file is sent as */}
+        {kind === 'video' && (
+          <Field
+            label="mode"
+            className="w-mode"
+            title="what the clip conditions on — the media attached below goes as this mode's parts"
+          >
+            <span className="ratios">
+              {VIDEO_MODES.map(m => (
+                <button
+                  key={m.k}
+                  type="button"
+                  className={`mini${vmode === m.k ? ' on' : ''}`}
+                  disabled={running}
+                  title={`${m.k}: ${m.hint}`}
+                  onClick={() => pickMode(m.k)}
+                >
+                  {m.k}
+                </button>
+              ))}
+            </span>
+          </Field>
+        )}
+
         <Field label="size" className="w-size" title="WxH — the chips are the frames this model and mode accept">
           <span className="lin">
             <input value={draft.size} onChange={e => patch({ size: e.target.value, autoFit: false })} placeholder="1344x768" disabled={running} />
@@ -1010,7 +1219,7 @@ function Composer({
             line and a custom size simply leaves every chip off */}
         <Field label="aspect" className="w-aspect">
           <span className="ratios">
-            {imgSize && imgNeed != null && (
+            {editing && imgSize && imgNeed != null && (
               <button
                 type="button"
                 className={`mini${draft.size === imgSize ? ' on' : ''}${imgBad || imgMax ? ' over' : imgFar ? ' far' : ''}`}
@@ -1096,7 +1305,7 @@ function Composer({
           <Field
             label="variant"
             className="w-num"
-            title="which prompt set the enhance step rewrites with — per model + mode in gen settings"
+            title={`which prompt set the enhance step rewrites with — only the sets that carry a ${pMode} prompt for ${resolved} (gen settings)`}
           >
             <select value={effVariant} onChange={e => patch({ variant: e.target.value })} disabled={running}>
               {!variants.includes('default') && <option value="" disabled>pick…</option>}
@@ -1129,19 +1338,20 @@ function Composer({
             disabled={running || !configured}
             title={
               configured
-                ? `rewrite the prompt on ${o.enhance_target.model} before rendering${
+                ? `rewrite the prompt on ${o.enhance_target.model} with the ${effVariant || 'default'} set’s ${pMode} instruction before rendering${
                     replyJson ? ' and split its {positive, negative} reply' : ''
                   }`
-                : `off — no enhancement prompt configured for ${resolved || 'this model'}; the job would render as-is (set one in settings)`
+                : `off — ${resolved || 'this model'} has no ${pMode} prompt in its ${effVariant || 'default'} set; the job would render as-is (set one in gen settings)`
             }
             onChange={v => patch({ enhance: v })}
           />
         </span>
       </div>
 
-      {/* the edit's source pictures: attach by button or by drag, one chip
-          each, a mask of its own (radiance reads ONE, for the first picture) */}
-      {canEdit && (
+      {/* the media this job reads: attach by button or by drag, one chip each
+          — an edit's pictures (and its mask, of the first picture's size), or
+          a video mode's frames / references and, in v2v, the source clips */}
+      {(canEdit || cond) && (
         <div
           className={`srcs${drag ? ' drag' : ''}${refs.length ? ' on' : ''}`}
           onDragOver={e => {
@@ -1152,13 +1362,13 @@ function Composer({
           onDrop={e => {
             e.preventDefault()
             setDrag(false)
-            void addPics(Array.from(e.dataTransfer?.files ?? []))
+            void addDropped(Array.from(e.dataTransfer?.files ?? []))
           }}
         >
           {refs.map((s, i) => (
             <figure key={s.key} className="src" title={`${s.name} · ${kibi(s.size)}${s.from ? ` · remixed from ${s.from}` : ''}`}>
               <SrcPreview src={s} />
-              <figcaption>{i === 0 ? 'source' : `ref ${i + 1}`}</figcaption>
+              <figcaption>{cond ? partLabel(picParts(vmode, refs.length)[i] ?? '', i) : i === 0 ? 'source' : `ref ${i + 1}`}</figcaption>
               <button type="button" title="remove" disabled={running} onClick={() => drop(s)}>
                 ✕
               </button>
@@ -1186,35 +1396,60 @@ function Composer({
               </button>
             </figure>
           )}
+          {/* the v2v job's source clips */}
+          {clips.map((s, i) => (
+            <figure key={s.key} className="src clip" title={`${s.name} · ${kibi(s.size)} — a source clip (the video this one is re-rendered from)${s.from ? ` · remixed from ${s.from}` : ''}`}>
+              <SrcPreview src={s} />
+              <figcaption>{partLabel(`ref_video_${i + 1}`, i)}</figcaption>
+              <button type="button" title="remove" disabled={running} onClick={() => drop(s)}>
+                ✕
+              </button>
+            </figure>
+          ))}
           <div className="srcpick">
             <span className="pickrow">
-              <button type="button" className="pick" disabled={running || refs.length >= SRC_MAX} onClick={() => fileIn.current?.click()} title={`png, jpeg or webp · up to ${SRC_MAX} · ≤16 MiB each · or drop them here`}>
-                + picture
+              <button type="button" className="pick" disabled={running || refs.length >= picMax} onClick={() => fileIn.current?.click()} title={`png, jpeg or webp · up to ${picMax} · ≤16 MiB each · or drop them here`}>
+                + {cond && (vmode === 'i2v' || vmode === 'fl2v') ? 'frame' : 'picture'}
               </button>
-              <button
-                type="button"
-                className="pick"
-                disabled={running || !refs.length}
-                onClick={() => maskIn.current?.click()}
-                title={refs.length ? 'a mask: transparent pixels are what the model may change — it must be the first picture\u2019s exact size' : 'attach the picture the mask belongs to first'}
-              >
-                + mask
-              </button>
-              <button
-                type="button"
-                className="pick"
-                disabled={running || !firstRef?.w || !firstRef?.h}
-                onClick={() => setPaint(true)}
-                title={
-                  firstRef?.w && firstRef?.h
-                    ? `paint the part ${firstRef.name} may change — the mask it makes is the picture's own size (${firstRef.w}x${firstRef.h})`
-                    : firstRef
-                      ? 'the attached picture\u2019s size can\u2019t be read — a mask has to be its exact size'
-                      : 'attach the picture to paint on first (a mask has to be its exact size)'
-                }
-              >
-                paint mask
-              </button>
+              {kind === 'image' && (
+                <>
+                  <button
+                    type="button"
+                    className="pick"
+                    disabled={running || !refs.length}
+                    onClick={() => maskIn.current?.click()}
+                    title={refs.length ? 'a mask: transparent pixels are what the model may change — it must be the first picture\u2019s exact size' : 'attach the picture the mask belongs to first'}
+                  >
+                    + mask
+                  </button>
+                  <button
+                    type="button"
+                    className="pick"
+                    disabled={running || !firstRef?.w || !firstRef?.h}
+                    onClick={() => setPaint(true)}
+                    title={
+                      firstRef?.w && firstRef?.h
+                        ? `paint the part ${firstRef.name} may change — the mask it makes is the picture's own size (${firstRef.w}x${firstRef.h})`
+                        : firstRef
+                          ? 'the attached picture\u2019s size can\u2019t be read — a mask has to be its exact size'
+                          : 'attach the picture to paint on first (a mask has to be its exact size)'
+                    }
+                  >
+                    paint mask
+                  </button>
+                </>
+              )}
+              {vspot.clips[1] > 0 && (
+                <button
+                  type="button"
+                  className="pick"
+                  disabled={running || clips.length >= vspot.clips[1]}
+                  onClick={() => clipIn.current?.click()}
+                  title={`the source clips — the model keeps their motion and beats (mp4 / webm, ≤32 MiB each) · up to ${vspot.clips[1]}`}
+                >
+                  + clip
+                </button>
+              )}
               <input
                 ref={fileIn}
                 type="file"
@@ -1236,13 +1471,26 @@ function Composer({
                   e.target.value = ''
                 }}
               />
+              <input
+                ref={clipIn}
+                type="file"
+                accept={SRC_CLIP_ACCEPT}
+                multiple
+                hidden
+                onChange={e => {
+                  void addClips(Array.from(e.target.files ?? []))
+                  e.target.value = ''
+                }}
+              />
             </span>
             <span className="hint">
-              {refs.length
-                ? `${refs.length} picture${refs.length === 1 ? '' : 's'}${mask ? ' + mask' : ''}${need != null && big ? (over ? ` · ${need} rows — over every slot` : only ? ` · ${need} rows → ${seats.join('/') || 'the long-pass slot'} only` : ` · ${need} rows → ${seats.join('/') || 'any slot'}`) : ''}`
-                : info?.edits === null
-                  ? 'drop a picture in to edit — radiance has not confirmed this model reads them yet (its slot has never been up)'
-                  : 'drop a picture in to edit — this model reads what you attach (png / jpeg / webp)'}
+              {cond
+                ? `${refs.length} picture${refs.length === 1 ? '' : 's'}${vspot.clips[0] ? ` + ${clips.length ? `${clips.length} clip${clips.length === 1 ? '' : 's'}` : 'no clip'}` : ''} · ${vmode}: ${vspot.hint}`
+                : refs.length
+                  ? `${refs.length} picture${refs.length === 1 ? '' : 's'}${mask ? ' + mask' : ''}${need != null && big ? (over ? ` · ${need} rows — over every slot` : only ? ` · ${need} rows → ${seats.join('/') || 'the long-pass slot'} only` : ` · ${need} rows → ${seats.join('/') || 'any slot'}`) : ''}`
+                  : info?.edits === null
+                    ? 'drop a picture in to edit — radiance has not confirmed this model reads them yet (its slot has never been up)'
+                    : 'drop a picture in to edit — this model reads what you attach (png / jpeg / webp)'}
             </span>
           </div>
         </div>
@@ -1314,9 +1562,15 @@ function Composer({
           className="go"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          title={needPic ? 'the edit purpose needs a source picture — attach one' : '⌘/ctrl + ⏎'}
+          title={
+            needPic
+              ? 'an edit needs at least one source picture — attach one'
+              : needMedia
+                ? `${vmode} needs ${needWhat}`
+                : `queue ${editing ? 'edit' : cond ? vmode : kind} — ⌘/ctrl + ⏎`
+          }
         >
-          {running ? 'queueing…' : `queue ${refs.length ? 'edit' : kind ?? 'job'}`}
+          {running ? 'queueing…' : `queue ${editing ? 'edit' : cond ? vmode : kind ?? 'job'}`}
         </button>
       </div>
 
@@ -1393,18 +1647,24 @@ function Thumb({ job, big }: { job: GenJob | GenJobCard; big?: boolean }) {
   return <img className="media" src={src} alt="" loading="lazy" onError={() => setGone(true)} />
 }
 
-/** The card's corner chip: the picture an EDIT worked from. A dead URL (age
- *  GC, a deleted record) drops the chip. */
+/** The card's corner chip: the media a job worked from (an edit's first
+ *  picture, or a conditioned video's first part). A dead URL (age GC, a
+ *  deleted record) drops the chip. */
 function SrcChip({ job }: { job: GenJob | GenJobCard }) {
-  const src = job.edit?.images?.[0]
+  const src = job.edit?.images?.[0] ?? job.cond?.parts?.[0]
   const [gone, setGone] = useState(false)
   if (!src || gone) return null
+  const n = (job.edit?.images.length ?? 0) + (job.cond?.parts.length ?? 0)
   return (
     <span
       className="jsrc"
-      title={`edited from ${job.edit?.images.length} picture${job.edit && job.edit.images.length > 1 ? 's' : ''}${job.edit?.mask ? ' + mask' : ''}`}
+      title={`${job.cond ? `${job.cond.mode} from` : 'edited from'} ${n} input${n === 1 ? '' : 's'}${job.edit?.mask ? ' + mask' : ''}`}
     >
-      <img src={src.url} alt="" loading="lazy" onError={() => setGone(true)} />
+      {src.mime.startsWith('video/') ? (
+        <video src={src.url} muted playsInline onError={() => setGone(true)} />
+      ) : (
+        <img src={src.url} alt="" loading="lazy" onError={() => setGone(true)} />
+      )}
     </span>
   )
 }
@@ -1583,14 +1843,15 @@ function JobModal({
   const enhancedNegative = enhancedNegativeOf(j)
   const st = STATE[j.state]
   const jVariant = j.enhance_variant || 'default'
-  const jMode = j.edit ? 'edit' : j.kind
+  const jMode = modeOf(j) // the strict prompt mode this job ran under
   // the strict (model, variant, mode) the enhance step would have used
   const instruction = o.enhance.prompts[j.model]?.[jVariant]?.[jMode] ?? null
   const queueS = j.started_at != null ? j.started_at - j.created_at : null
   const runS = j.started_at != null && j.finished_at != null ? j.finished_at - j.started_at : null
-  // the before/after strip: the edit's stored pictures (the mask last — it
-  // qualifies the FIRST picture, it is not one)
-  const inputs: { key: string; url: string; label: string; size: number; mask?: boolean }[] = [
+  // the before/after strip: the media the job worked from — an edit's pictures
+  // (the mask last: it qualifies the first picture, it is not one), or a
+  // conditioned video's frames / references / clip
+  const inputs: { key: string; url: string; label: string; size: number; mask?: boolean; clip?: boolean }[] = [
     ...(j.edit?.images ?? []).map((s: GenEditInput, i: number) => ({
       key: `in${i}`,
       url: s.url,
@@ -1598,6 +1859,13 @@ function JobModal({
       size: s.size,
     })),
     ...(j.edit?.mask ? [{ key: 'mask', url: j.edit.mask.url, label: 'mask', size: j.edit.mask.size, mask: true }] : []),
+    ...(j.cond?.parts ?? []).map((s: GenCondInput, i: number) => ({
+      key: `c${i}`,
+      url: s.url,
+      label: partLabel(s.part, i),
+      size: s.size,
+      clip: s.mime.startsWith('video/'),
+    })),
   ]
   const [show, setShow] = useState<string | null>(null)
   const shown = inputs.find(s => s.key === show)
@@ -1638,7 +1906,12 @@ function JobModal({
           <div className="jm-media">
             {shown ? (
               <>
-                <img className={`media${shown.mask ? ' mask' : ''}`} src={shown.url} alt="" />
+                {shown.clip ? (
+                  // the v2v source clip, playable
+                  <video className="media" src={shown.url} controls playsInline />
+                ) : (
+                  <img className={`media${shown.mask ? ' mask' : ''}`} src={shown.url} alt="" />
+                )}
                 <button type="button" className="back" onClick={() => setShow(null)}>
                   ← result
                 </button>
@@ -1658,7 +1931,13 @@ function JobModal({
           {inputs.length > 0 && (
             <div className="b4">
               <button type="button" className={shown ? '' : 'on'} onClick={() => setShow(null)} title="what the model made">
-                {j.artifact?.url ? <img src={j.artifact.url} alt="" /> : <span className="noimg">—</span>}
+                {/* a video's artifact is an MP4 — the strip shows its first-frame
+                    thumb instead (an image artifact has no thumb) */}
+                {j.artifact ? (
+                  <img src={j.artifact.thumb ?? j.artifact.url} alt="" />
+                ) : (
+                  <span className="noimg">—</span>
+                )}
                 <em>after</em>
               </button>
               {inputs.map(s => (
@@ -1667,9 +1946,9 @@ function JobModal({
                   type="button"
                   className={[show === s.key && 'on', s.mask && 'mask'].filter(Boolean).join(' ')}
                   onClick={() => setShow(shown === s ? null : s.key)}
-                  title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : s.key === 'in0' ? fittedNote : ''}`}
+                  title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : s.clip ? ' — the clip it was re-rendered from' : s.key === 'in0' ? fittedNote : ''}`}
                 >
-                  <img src={s.url} alt="" />
+                  {s.clip ? <video src={s.url} muted playsInline /> : <img src={s.url} alt="" />}
                   <em>{s.label}</em>
                 </button>
               ))}
@@ -1839,7 +2118,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   // the prompt would never run
   const modesOf = (n: string): string[] => {
     const m = o.models[n]
-    if (m?.kind === 'video') return ['video']
+    if (m?.kind === 'video') return PROMPT_MODES.slice(2) // video (t2v) + the four that read media
     if (m?.kind === 'image') return m.edits === false ? ['image'] : ['image', 'edit']
     return PROMPT_MODES
   }
@@ -2495,22 +2774,24 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       size: p.size ?? BLANK.size,
       seed: p.seed != null ? String(p.seed) : BLANK.seed,
       seconds: p.seconds != null ? String(p.seconds) : BLANK.seconds,
+      // the mode it ran in, back on the chips (no cond block = plain t2v)
+      vmode: j.cond?.mode ?? 't2v',
       upscale: (p.latent_upscale ?? 0) > 1,
       enhance: j.enhance,
       variant: j.enhance_variant ?? '',
       autoFit: false,
     })
-    // an edit remixes its PICTURES too — stored under /gen/*, so pull them
-    // back into the composer. A file that is gone is said, not silently
-    // dropped: an edit without its picture is a different job.
-    const refs = (j.edit?.images ?? []).map(s => fetchSource(s.url, false, s.mime))
+    // the job's media remixes too, all stored under /gen/*. A file that is
+    // gone is said, not silently dropped.
+    const stored: (GenCondInput | GenEditInput)[] = [...(j.edit?.images ?? []), ...(j.cond?.parts ?? [])]
+    const refs = stored.map(s => fetchSource(s.url, false, s.mime))
     const mask = j.edit?.mask ? [fetchSource(j.edit.mask.url, true, j.edit.mask.mime)] : []
     if (refs.length + mask.length) {
       void Promise.all([...refs, ...mask])
         .then(setSrcs)
         .catch(e => {
           setSrcs([])
-          setNote(`remix: its source picture is gone (${e instanceof Error ? e.message : String(e)}) — attach it again to repeat the edit`)
+          setNote(`remix: media it read is gone (${e instanceof Error ? e.message : String(e)}) — attach it again to repeat the job`)
         })
     } else {
       setSrcs([])
@@ -2772,19 +3053,26 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // a model switch, so the payload mirrors the gate); 1 is the absence
   const up = kind === 'video' && draft.upscale && resolved ? (LATENT_UPSCALES[resolved] ?? 0) : 0
   if (up > 1) params.latent_upscale = up
-  const refs = srcs.filter(s => !s.mask)
+  const refs = srcs.filter(s => !s.mask && !s.clip)
   const mask = srcs.find(s => s.mask)
+  const clips = srcs.filter(s => s.clip)
   const body: Record<string, unknown> = { model: effective, prompt: draft.prompt.trim(), params }
+  // t2v is the absence: a mode is sent only by a video job (a stale draft
+  // never leaks one onto an image model)
+  const vmode: GenVideoMode = kind === 'video' ? draft.vmode : 't2v'
+  if (vmode !== 't2v') body.mode = vmode
   // empty sends NO negative_prompt (a guidance-distilled model refuses one),
   // and so does a model the settings hide the field for — draft text can
   // outlive a model switch, so the payload mirrors the gate
   if (draft.negative.trim() && negativeOn(o, resolved || null, kind)) body.negative_prompt = draft.negative.trim()
   if (refs.length) body.images = refs.map(s => s.dataUrl)
   // a mask belongs to the first picture; without one the server refuses it
+  // (and a video job has no mask)
   if (refs.length && mask) body.mask = mask.dataUrl
-  // the picked prompt set — only when the model offers it for this job's mode
-  // (pictures make it an edit); "default" is the absence, not a value
-  const pMode = kind ? (refs.length > 0 || purpose === 'edit' ? 'edit' : kind) : null
+  if (clips.length) body.clips = clips.map(s => s.dataUrl)
+  // the picked prompt set — only when the model offers it for this job's mode;
+  // "default" is the absence
+  const pMode = promptMode(kind, refs.length > 0 || purpose === 'edit', vmode)
   let ev = ''
   if (pMode && resolved) {
     ev = effVariantOf(promptVariants(o, resolved, pMode), draft.variant)
@@ -2840,8 +3128,16 @@ function negativeOn(o: GenOverview, model: string | null, kind: string | null): 
 }
 
 // ── the enhancement prompt's axes (gen settings: prompts[model][variant][mode])
-const PROMPT_MODES = ['image', 'edit', 'video']
-const MODE_LABEL: Record<string, string> = { image: 'image gen', edit: 'edit', video: 'video' }
+const PROMPT_MODES = ['image', 'edit', 'video', 'i2v', 'fl2v', 'ref2v', 'v2v']
+const MODE_LABEL: Record<string, string> = {
+  image: 'image gen',
+  edit: 'edit',
+  video: 'video (t2v)',
+  i2v: 'i2v first frame',
+  fl2v: 'fl2v first + last',
+  ref2v: 'ref2v references',
+  v2v: 'v2v source clip',
+}
 const VARIANT_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/
 
 /** The named prompt sets that would serve (model, mode) — the enhance step's

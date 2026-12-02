@@ -335,9 +335,60 @@ def test_artifact_job_id(name, want):
     assert g._artifact_job_id(name) == want
 
 
-def test_edit_input_names():
-    assert g.edit_input_names("job-3", 2, True) == (["job-3-in0", "job-3-in1"], "job-3-mask")
-    assert g.edit_input_names("job-3", 0, False) == ([], None)
+def test_input_names():
+    assert g.input_names("job-3", 2, True) == (["job-3-in0", "job-3-in1"], "job-3-mask")
+    assert g.input_names("job-3", 0, False) == ([], None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "pics", "clips", "want"),
+    [
+        ("t2v", 0, 0, []),
+        ("i2v", 1, 0, ["first_frame"]),
+        ("fl2v", 2, 0, ["first_frame", "last_frame"]),
+        ("ref2v", 1, 0, ["ref_image_1"]),
+        ("ref2v", 3, 0, ["ref_image_1", "ref_image_2", "ref_image_3"]),
+        ("v2v", 0, 1, ["ref_video_1"]),
+        ("v2v", 2, 1, ["ref_image_1", "ref_image_2", "ref_video_1"]),
+        ("v2v", 0, 3, ["ref_video_1", "ref_video_2", "ref_video_3"]),
+    ],
+)
+def test_video_parts(mode, pics, clips, want):
+    assert g.video_parts(mode, pics, clips) == want
+
+
+@pytest.mark.parametrize(
+    ("mode", "pics", "clips"),
+    [
+        ("t2v", 1, 0),  # media with no mode
+        ("t2v", 0, 1),
+        ("i2v", 0, 0),  # a pinned frame that is not there
+        ("i2v", 2, 0),  # … and one too many (that is fl2v)
+        ("i2v", 1, 1),
+        ("fl2v", 1, 0),
+        ("fl2v", 3, 0),
+        ("ref2v", 0, 0),
+        ("ref2v", 10, 0),  # past radiance's kMaxRefImages
+        ("ref2v", 1, 1),  # a clip belongs to v2v
+        ("v2v", 0, 0),  # the mode's own input, missing
+        ("v2v", 0, 4),  # past radiance's kMaxRefVideos
+    ],
+)
+def test_video_parts_refuse(mode, pics, clips):
+    with pytest.raises(ValueError, match=f"{mode}"):
+        g.video_parts(mode, pics, clips)
+
+
+def test_video_parts_unknown_mode():
+    with pytest.raises(ValueError, match="not a video mode"):
+        g.video_parts("l2v", 1, 0)
+
+
+def test_video_task_names():
+    # t2v sends no `task` field at all
+    assert g.VIDEO_TASK["i2v"] == "i2va" and g.VIDEO_TASK["fl2v"] == "fl2va"
+    assert g.VIDEO_TASK["ref2v"] == g.VIDEO_TASK["v2v"] == "ref2va"
+    assert "t2v" not in g.VIDEO_TASK
 
 
 def test_gc_old_artifacts(tmp_path):
@@ -889,10 +940,52 @@ def test_parse_enhance_reply_error_names_the_reply():
         ({"kind": "image"}, "image"),
         ({"kind": "video"}, "video"),
         ({}, "image"),
+        ({"kind": "video", "cond": {"mode": "i2v", "parts": []}}, "i2v"),
+        ({"kind": "video", "cond": {"mode": "v2v", "parts": []}}, "v2v"),
+        ({"kind": "video", "cond": None}, "video"),
+        # an edit block wins over everything else
+        ({"kind": "image", "edit": {"images": ["a"]}, "cond": None}, "edit"),
     ],
 )
 def test_job_mode(job, want):
     assert g.job_mode(job) == want
+
+
+@pytest.mark.parametrize(
+    ("kind", "editing", "vmode", "want"),
+    [
+        ("image", False, "t2v", "image"),
+        ("image", True, "t2v", "edit"),
+        ("video", False, "t2v", "video"),  # t2v is spelled video
+        ("video", False, "i2v", "i2v"),
+        ("video", False, "fl2v", "fl2v"),
+        ("video", False, "ref2v", "ref2v"),
+        ("video", False, "v2v", "v2v"),
+        ("video", True, "i2v", "i2v"),  # a video job is never an edit
+    ],
+)
+def test_prompt_mode(kind, editing, vmode, want):
+    assert g.prompt_mode(kind, editing, vmode) == want
+
+
+def test_validate_settings_prompt_modes_per_kind(monkeypatch):
+    """An image model gets image/edit only, a video model its conditioning
+    modes — a mode the class cannot run is refused, not carried as if it were
+    configured."""
+    def model(modes):
+        return {"default": {m: {"text": f"{m} instruction", "json": False} for m in modes}}
+
+    s = {
+        "purposes": dict(BASE_SETTINGS["purposes"]),
+        "enhance": {"prompts": {"V": model(g.VIDEO_PROMPT_MODES), "M": model(["image"])}, "instance": "gpu-s", "model": "Writer"},
+        "gc_days": 14,
+    }
+    clean, errors = validate(s, monkeypatch)
+    assert errors == []
+    assert set(clean["enhance"]["prompts"]["V"]["default"]) == set(g.VIDEO_PROMPT_MODES)
+    s["enhance"]["prompts"]["M"]["default"]["i2v"] = {"text": "never runs", "json": False}
+    _, errors = validate(s, monkeypatch)
+    assert any("i2v" in e and "is not one of a image model's modes" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(

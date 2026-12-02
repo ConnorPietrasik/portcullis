@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video)
 └── screens/      # the captured PNGs
 ```
 
@@ -47,6 +47,12 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen.json
 #             tp2 pair can take — nothing in this fleet is over budget), the edit filter,
 #             a job's before/after strip, remix (its stored sources pulled back into the composer)
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-edit.json
+#    gen-video — the video MODES: the chips (t2v … v2v), a frame attached per mode (the
+#             captions follow the radiance part: first / last / ref N), source clips in v2v,
+#             the enhancement prompt per mode (the variant picker appears only for the modes
+#             that carry more than one set — i2v and v2v here), the queue button naming the
+#             mode, the mode badge + input chip on the card, the modal's frame compare, and
+#             a remix that brings the mode and its media back
 #    gen-fit — the edit AUTO-FIT: a 12 MP phone photo attached whose own size fits no seat
 #             (the size defaults to the fit — the largest frame the longest seat takes at the
 #             photo's aspect), the `fit <seat>` chips (the deliberate downscale to the one-card

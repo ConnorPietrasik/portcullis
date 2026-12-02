@@ -122,10 +122,11 @@ KIND_DIRS = frozenset({"llm", "image", "video"})
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")  # entry names may carry case (Krea2, Minimax-H3-T2V)
 
 # The enhancement prompt's axes (the settings' prompts[model][variant][mode]):
-# the MODE is how the job runs (edit jobs take the picture-reading path, the
-# rest run their kind — job_mode), the VARIANT is a named prompt set the job
-# picks at create (None = "default"). The lookup is strict — no fallback.
-PROMPT_MODES = ("image", "edit", "video")
+# the MODE is how the job runs (job_mode), the VARIANT a named prompt set
+# picked at create (None = "default"). The lookup is strict — no fallback.
+PROMPT_MODES = ("image", "edit", "video", "i2v", "fl2v", "ref2v", "v2v")
+# The modes each class can be asked for — validate_settings drops anything else.
+IMAGE_PROMPT_MODES = ("image", "edit")
 DEFAULT_VARIANT = "default"
 VARIANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 
@@ -147,6 +148,56 @@ EDIT_INPUT_MAX_BYTES = 16 * 1024 * 1024
 # 10000x10000 photo is a legal 16-MiB file that would fail after the slot
 # started, so the door checks the header's dimensions (image_size).
 EDIT_MAX_SOURCE_PIXELS = 1 << 26
+
+# ── video conditioning ────────────────────────────────────────────────────
+# The panel's mode names; the task and part names below are radiance's.
+# A conditioned job posts a form (radiance reads its media as file parts
+# only); plain t2v keeps posting JSON.
+VIDEO_MODES = ("t2v", "i2v", "fl2v", "ref2v", "v2v")
+# The radiance task a mode becomes (t2v sends none).
+VIDEO_TASK = {"i2v": "i2va", "fl2v": "fl2va", "ref2v": "ref2va", "v2v": "ref2va"}
+# The enhancement prompt's modes for a video model: `video` (t2v) plus one per
+# mode that reads media.
+VIDEO_PROMPT_MODES = ("video", *VIDEO_MODES[1:])
+# The media each mode takes, as (pictures, clips) ranges; 9 and 3 are
+# radiance's ceilings (videos.cpp's kMaxRefImages / kMaxRefVideos).
+VIDEO_MODE_MEDIA = {
+    "t2v": ((0, 0), (0, 0)),
+    "i2v": ((1, 1), (0, 0)),
+    "fl2v": ((2, 2), (0, 0)),
+    "ref2v": ((1, 9), (0, 0)),
+    "v2v": ((0, 9), (1, 3)),
+}
+# The radiance part names a mode's media is sent under.
+VIDEO_KEYFRAMES = ("first_frame", "last_frame")
+VIDEO_REF_IMAGE = "ref_image_"
+VIDEO_REF_VIDEO = "ref_video_"
+# A clip's formats (sniff's magics; the only video extensions the /gen/
+# allowlist serves).
+CLIP_MIMES = frozenset({"video/mp4", "video/webm"})
+# Per-clip cap, the panel's own: the request is buffered whole, and the model
+# resamples a reference video to 256 px a side and 289 frames anyway
+# (minimaxh3's kEncMaxSide / kEncMaxFrames).
+CLIP_MAX_BYTES = 32 * 1024 * 1024
+
+
+def video_parts(mode: str, pictures: int, clips: int) -> list[str]:
+    """The radiance part each media item of a conditioned job goes to
+    (pictures first, then the clip). Create computes and stores them on the
+    record; the submit posts the record. t2v returns []."""
+    if mode not in VIDEO_MODE_MEDIA:
+        raise ValueError(f"mode: {mode!r} is not a video mode ({', '.join(VIDEO_MODES)})")
+    (p_lo, p_hi), (c_lo, c_hi) = VIDEO_MODE_MEDIA[mode]
+    if not p_lo <= pictures <= p_hi or not c_lo <= clips <= c_hi:
+        want = f"{p_lo}–{p_hi} pictures" if p_lo != p_hi else f"{p_lo} picture" if p_lo else "no pictures"
+        want += ", and "
+        want += f"{c_lo}–{c_hi} clips" if c_lo != c_hi else f"{c_lo} clip" if c_lo else "no clip"
+        raise ValueError(f"mode {mode!r} takes {want} — got {pictures} picture(s) and {clips} clip(s)")
+    if mode in ("i2v", "fl2v"):
+        return list(VIDEO_KEYFRAMES[:pictures])
+    return [f"{VIDEO_REF_IMAGE}{i + 1}" for i in range(pictures)] + [
+        f"{VIDEO_REF_VIDEO}{i + 1}" for i in range(clips)
+    ]
 
 
 def image_size(data: bytes) -> Optional[tuple[int, int]]:
@@ -513,7 +564,7 @@ def _next_id(state: dict[str, Any]) -> str:
 # or vanishing from one (an allowlist's).
 JOB_CARD_FIELDS = (
     "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
-    "user", "state", "slot", "progress", "error", "artifact", "edit",
+    "user", "state", "slot", "progress", "error", "artifact", "edit", "cond",
     "created_at", "started_at", "finished_at",
 )
 JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative")
@@ -533,8 +584,8 @@ def create_job(
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
     the artifact class ("image" for an edit too); ``enhance_variant`` the
     named prompt set the enhance phase rewrites with (None = "default"); the
-    edit block is set by the create path in the same critical section (its
-    files are named after the job)."""
+    edit and cond blocks are set by the create path in the same critical
+    section (their files are named after the job)."""
     state = load_jobs()
     job: dict[str, Any] = {
         "id": _next_id(state),
@@ -554,6 +605,7 @@ def create_job(
         "error": None,
         "artifact": None,
         "edit": None,
+        "cond": None,
         "radiance_video_id": None,
         "created_at": time.time(),
         "started_at": None,
@@ -866,10 +918,21 @@ def resolve_model(
     return model, known[model]["kind"], None
 
 
+def prompt_mode(kind: str, editing: bool, vmode: str = "t2v") -> str:
+    """The enhance prompt's MODE a job runs under: an image job reading
+    pictures is an `edit`; a video job is its conditioning mode (t2v spelled
+    `video`)."""
+    if kind == "video":
+        return "video" if vmode == "t2v" else vmode
+    return "edit" if editing else kind
+
+
 def job_mode(job: dict[str, Any]) -> str:
-    """The prompt mode a job renders under: an EDIT takes the picture-reading
-    path (the record's edit block), the rest run their kind."""
-    return "edit" if job.get("edit") else (job.get("kind") or "image")
+    """The prompt mode a job renders under, read off its record: the edit block
+    is `edit`, the cond block the conditioning mode, else the kind."""
+    if job.get("edit"):
+        return "edit"
+    return prompt_mode(job.get("kind") or "image", False, (job.get("cond") or {}).get("mode") or "t2v")
 
 
 def enhance_prompt(
@@ -1005,7 +1068,7 @@ def validate_settings(
                 if not isinstance(v, dict):
                     errors.append(f"enhance.prompts.{k}: must be an object (variant → mode → instruction)")
                     continue
-                modes_ok = PROMPT_MODES[:2] if known[k]["kind"] == "image" else ("video",)
+                modes_ok = IMAGE_PROMPT_MODES if known[k]["kind"] == "image" else VIDEO_PROMPT_MODES
                 variants: dict[str, dict[str, dict[str, Any]]] = {}
                 for vn, vm in v.items():
                     if not isinstance(vn, str) or not VARIANT_RE.match(vn):
@@ -1673,12 +1736,12 @@ def _artifact_job_id(name: str) -> str:
     return stem
 
 
-def edit_input_names(jid: str, images: int, mask: bool) -> tuple[list[str], Optional[str]]:
-    """An edit's input file names: ``job-<n>-in<i>.<ext>`` +
-    ``job-<n>-mask.<ext>``. Named like the artifact so the nginx allowlist,
-    the age GC and the record's delete all reach them by the same rules."""
+def input_names(jid: str, pictures: int, mask: bool) -> tuple[list[str], Optional[str]]:
+    """A job's input file names: ``job-<n>-in<i>.<ext>`` (one per media file) +
+    ``job-<n>-mask.<ext>``. Named like the artifact so the nginx allowlist, the
+    age GC and the record's delete all reach them by the same rules."""
     return (
-        [f"{jid}-in{i}" for i in range(images)],
+        [f"{jid}-in{i}" for i in range(pictures)],
         f"{jid}-mask" if mask else None,
     )
 
