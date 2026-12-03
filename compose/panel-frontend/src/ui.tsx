@@ -422,13 +422,14 @@ export function ConfirmModal({
 
 /**
  * A popup editor: a backdrop + a centred card over the page. Closes on
- * Escape, the ×, the caller's own cancel, or a mousedown that STARTS on the
- * backdrop (checked on mousedown, not click — a click that only ENDS on the
- * backdrop after dragging text out of the modal would otherwise close it
- * and lose the selection). Body scroll is locked while open. On open, focus
- * moves into the dialog (so Escape and Tab start there); on close it is
- * restored to whatever was focused before. Deliberately no focus trap:
- * this app's inputs are simple and tab order stays sane.
+ * Escape, the ×, the caller's own cancel, or (unless `closeOnBackdrop`
+ * is off) a mousedown that STARTS on the backdrop (checked on mousedown,
+ * not click — a click that only ENDS on the backdrop after dragging text
+ * out of the modal would otherwise close it and lose the selection).
+ * Body scroll is locked while open. On open, focus moves into the dialog
+ * (so Escape and Tab start there); on close it is restored to whatever was
+ * focused before. Deliberately no focus trap: this app's inputs are simple
+ * and tab order stays sane.
  */
 export function Modal({
   title,
@@ -436,6 +437,7 @@ export function Modal({
   children,
   footer,
   width = 640,
+  closeOnBackdrop = true,
 }: {
   title: ReactNode
   onClose: () => void
@@ -443,6 +445,8 @@ export function Modal({
   footer?: ReactNode
   /** max width in px */
   width?: number
+  /** mousedown starting on the backdrop closes the modal (default true) */
+  closeOnBackdrop?: boolean
 }) {
   // Callers pass inline arrows (new identity every render); read the latest
   // through a ref so the Escape listener below subscribes ONCE instead of
@@ -474,7 +478,7 @@ export function Modal({
     <div
       className="modal-backdrop"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (closeOnBackdrop && e.target === e.currentTarget) onClose()
       }}
     >
       <div

@@ -555,6 +555,7 @@ export default function MaskEditor({ src, mask, onApply, onRemove, onClose }: Pr
         </>
       }
       onClose={onClose}
+      closeOnBackdrop={false}
       width={1000}
       footer={
         <>

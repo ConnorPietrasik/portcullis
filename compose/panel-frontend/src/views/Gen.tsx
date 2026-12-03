@@ -2268,6 +2268,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
         </>
       }
       onClose={onClose}
+      closeOnBackdrop={false}
       width={820}
       footer={
         <>
