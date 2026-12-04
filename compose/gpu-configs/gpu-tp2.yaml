@@ -32,6 +32,6 @@ models:
     max-model-len: 500000 # the model runs to 1M; the KV floor is sized for the pair
     prefix-cache-mib: 40960
     checkpoint-policy: tip-only
-    num-speculative-tokens: 2
+    num-speculative-tokens: 3
     max-num-batched-tokens: 2048
     park: {ram: never}
