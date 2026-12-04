@@ -651,11 +651,11 @@ def test_slot_models_reads_the_mounted_config(monkeypatch, tmp_path):
     # after the service; without the field (an older panel-do), the
     # service-name file is the fallback
     (tmp_path / "gpu-gentp1.yaml").write_text(CFG)
-    (tmp_path / "gpu-27b-1.yaml").write_text("models:\n  A:\n    model: /models/image/a.rad\n")
+    (tmp_path / "gpu-tp2-1.yaml").write_text("models:\n  A:\n    model: /models/image/a.rad\n")
     monkeypatch.setattr(g, "CONFIG_DIR", tmp_path)
     m = g.slot_models({"name": "gpu-gentp1b", "config": "gpu-gentp1.yaml"})
     assert "Krea2" in m  # the seat file under a name that isn't the service's
-    assert set(g.slot_models({"name": "gpu-27b-1"})) == {"A"}  # fallback path
+    assert set(g.slot_models({"name": "gpu-tp2-1"})) == {"A"}  # fallback path
     assert g.slot_models({"name": "gpu-gentp1b"}) == {}  # no fallback file
     assert g.slot_models({"name": "gpu-x", "config": "gone.yaml"}) == {}
 

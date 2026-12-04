@@ -13,7 +13,7 @@
 # by the pre-update IMAGE name (substring):
 #   make rollback WHAT=radiance   every instance of that image
 #   make rollback WHAT=gpu        the gpu- prefix → the whole radiance fleet
-#   make rollback WHAT=gpu-27b    that one instance
+#   make rollback WHAT=gpu-tp2    that one instance
 # That is the fix for an image update that passed the health + doctor gates
 # but changed BEHAVIOR (the gates only see health — a broken new `latest`
 # build is green to both). The next `make update` re-snapshots the reverted

@@ -6,8 +6,8 @@ memory:
   gpu-headroom-mib: 96
   host-mib: 24576
 scheduler:
-  load-timeout: 300s
-  drain-timeout: 30s
+  load-timeout: 900s
+  drain-timeout: 600s  # the swapped-out entry's in-flight response gets 10m to finish, then is ended (default 30s)
   warm-up: true
 models:
   # One model per card at a time (parking partners; gen_jobs.admission).

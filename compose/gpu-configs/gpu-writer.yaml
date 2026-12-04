@@ -8,9 +8,9 @@ server:
 memory:
   gpu-headroom-mib: 96
 scheduler:
-  load-timeout: 300s
-  drain-timeout: 30s
-  warm-up: true
+  warm-up: false  # lazy boot — radiance's default is TRUE (it would load both models at boot and unload one — paying for the model you may never use)
+  drain-timeout: 600s  # the swapped-out model's in-flight work gets 10m to finish, then is ended (default 30s kills a long response mid-stream)
+  load-timeout: 900s  # spans the 600s drain + a cold load (code default 120s)
 models:
   Writer:
     model: /models/llm/hemmingway-1.5-iq4r-s-tool-tail-mtp-gptq.rad

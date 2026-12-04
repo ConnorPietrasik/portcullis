@@ -1301,7 +1301,7 @@ def _gpu_fleet() -> list[dict[str, str]]:
     state}. `name` is the compose SERVICE name (what the order, the traefik
     rules and `make rollback` use) when the label is present, else the
     container name (a hand-`docker run`-ed gpu-*); `container` is the docker
-    name _edge_ips() maps to an IP — compose prefixes it (panel-gpu-27b), so
+    name _edge_ips() maps to an IP — compose prefixes it (panel-gpu-tp2), so
     keying on it would find nothing on the deployed stack."""
     out: list[dict[str, str]] = []
     for x in containers_cached():

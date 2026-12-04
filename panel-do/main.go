@@ -235,7 +235,7 @@ var unitNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]*\.service$`)
 var containerIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
 var serviceNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
-// gpuServiceRe — a fleet instance's compose service name (gpu-27b, gpu-27b-1,
+// gpuServiceRe — a fleet instance's compose service name (gpu-tp2, gpu-tp2-1,
 // …). Any model class the pool manages — chat LLMs, image/video generators.
 // Mirrors panel-api's GPU_NAME_RE, so the two sides can never disagree about
 // what a fleet instance is called.

@@ -1,24 +1,24 @@
 http:
   routers:
-    gpu-27b:
-      rule: "Host(`27b.pietrasik.top`)"
+    gpu-tp2:
+      rule: "Host(`tp2.pietrasik.top`)"
       middlewares: [sec-headers@file]
-      service: gpu-27b
+      service: gpu-tp2
 
-    gpu-27b-1:
-      rule: "Host(`27b-1.pietrasik.top`)"
+    gpu-tp2-1:
+      rule: "Host(`tp2-1.pietrasik.top`)"
       middlewares: [sec-headers@file]
-      service: gpu-27b-1
+      service: gpu-tp2-1
 
-    gpu-27b-2:
-      rule: "Host(`27b-2.pietrasik.top`)"
+    gpu-tp2-2:
+      rule: "Host(`tp2-2.pietrasik.top`)"
       middlewares: [sec-headers@file]
-      service: gpu-27b-2
+      service: gpu-tp2-2
 
-    gpu-flashnext:
-      rule: "Host(`flashnext.pietrasik.top`)"
+    gpu-tp4:
+      rule: "Host(`tp4.pietrasik.top`)"
       middlewares: [sec-headers@file]
-      service: gpu-flashnext
+      service: gpu-tp4
 
     gpu-writer:
       rule: "Host(`writer.pietrasik.top`)"
@@ -26,30 +26,30 @@ http:
       service: gpu-writer
 
     fleet-open:
-      rule: "(Host(`27b.pietrasik.top`) || Host(`27b-1.pietrasik.top`) || Host(`27b-2.pietrasik.top`) || Host(`flashnext.pietrasik.top`) || Host(`writer.pietrasik.top`)) && PathPrefix(`/open`)"
+      rule: "(Host(`tp2.pietrasik.top`) || Host(`tp2-1.pietrasik.top`) || Host(`tp2-2.pietrasik.top`) || Host(`tp4.pietrasik.top`) || Host(`writer.pietrasik.top`)) && PathPrefix(`/open`)"
       middlewares: [auth-chain@file]
       service: panel-api
 
   services:
-    gpu-27b:
+    gpu-tp2:
       loadBalancer:
         servers:
-          - url: "http://gpu-27b:8000"
+          - url: "http://gpu-tp2:8000"
 
-    gpu-27b-1:
+    gpu-tp2-1:
       loadBalancer:
         servers:
-          - url: "http://gpu-27b-1:8000"
+          - url: "http://gpu-tp2-1:8000"
 
-    gpu-27b-2:
+    gpu-tp2-2:
       loadBalancer:
         servers:
-          - url: "http://gpu-27b-2:8000"
+          - url: "http://gpu-tp2-2:8000"
 
-    gpu-flashnext:
+    gpu-tp4:
       loadBalancer:
         servers:
-          - url: "http://gpu-flashnext:8000"
+          - url: "http://gpu-tp4:8000"
 
     gpu-writer:
       loadBalancer:

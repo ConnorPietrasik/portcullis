@@ -108,7 +108,7 @@ services:
     networks: [edge]
 
   # ── GPU fleet (Radiance) ──────────────────────────────────────────────────
-  gpu-27b:
+  gpu-tp2:
     <<: *gpu-base
     environment:
       ROCR_VISIBLE_DEVICES: "0,1"
@@ -116,12 +116,12 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-27b.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-tp2.yaml:/etc/radiance/radiance.yaml:ro
     labels:
-      - panel.manage=Qwen 27B IQ6R-S-V4
+      - panel.manage=LLM TP2
       - panel.category=LLM
       - gpu.cards=2
-  gpu-27b-1:
+  gpu-tp2-1:
     <<: *gpu-base
     environment:
       ROCR_VISIBLE_DEVICES: "2,3"
@@ -129,12 +129,12 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-27b.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-tp2.yaml:/etc/radiance/radiance.yaml:ro
     labels:
-      - panel.manage=Qwen 27B IQ6R-S-V4 1
+      - panel.manage=LLM TP2 1
       - panel.category=LLM
       - gpu.cards=2
-  gpu-27b-2:
+  gpu-tp2-2:
     <<: *gpu-base
     environment:
       ROCR_VISIBLE_DEVICES: "5,6"
@@ -142,12 +142,12 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-27b.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-tp2.yaml:/etc/radiance/radiance.yaml:ro
     labels:
-      - panel.manage=Qwen 27B IQ6R-S-V4 2
+      - panel.manage=LLM TP2 2
       - panel.category=LLM
       - gpu.cards=2
-  gpu-flashnext:
+  gpu-tp4:
     <<: *gpu-base
     environment:
       ROCR_VISIBLE_DEVICES: "0,1,2,3"
@@ -155,9 +155,9 @@ services:
       RADIANCE_LOG: "warn"
     volumes:
       - /models/llm:/models/llm:ro
-      - ./gpu-configs/gpu-flashnext.yaml:/etc/radiance/radiance.yaml:ro
+      - ./gpu-configs/gpu-tp4.yaml:/etc/radiance/radiance.yaml:ro
     labels:
-      - panel.manage=Qwen Flash-Next
+      - panel.manage=LLM TP4
       - panel.category=LLM
       - gpu.cards=4
   gpu-writer:

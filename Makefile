@@ -48,7 +48,7 @@ update:
 	bash setup/08-update.sh
 
 ## rollback [WHAT=...]: no WHAT — restore the whole stack to the snapshot
-## taken at the last `make update`. WITH WHAT — a service name (gpu-27b), a
+## taken at the last `make update`. WITH WHAT — a service name (gpu-tp2), a
 ## prefix (gpu), or an image name (radiance) — roll back ONLY those services'
 ## images; everything else stays in place.
 rollback:

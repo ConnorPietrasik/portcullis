@@ -48,11 +48,11 @@ RADIANCE = "stilldeadcode/radiance:latest"
 
 # (display, service, image, state, status, category, private)
 CONTAINERS = [
-    ("Writer", "gpu-writer", RADIANCE, "running", "Up About an hour (healthy)", "LLM", True),
-    ("Qwen 27B IQ6R-S-V4 1", "gpu-27b-1", RADIANCE, "running", "Up 2 hours (healthy)", "LLM", False),
-    ("Qwen 27B IQ6R-S-V4", "gpu-27b", RADIANCE, "running", "Up 13 hours (healthy)", "LLM", False),
-    ("Qwen Flash-Next", "gpu-flashnext", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
-    ("Qwen 27B IQ6R-S-V4 2", "gpu-27b-2", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
+    ("Writer", "gpu-writer", RADIANCE, "running", "Up About an hour (healthy)", "LLM", False),
+    ("LLM TP2 1", "gpu-tp2-1", RADIANCE, "running", "Up 2 hours (healthy)", "LLM", False),
+    ("LLM TP2", "gpu-tp2", RADIANCE, "running", "Up 13 hours (healthy)", "LLM", False),
+    ("LLM TP4", "gpu-tp4", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
+    ("LLM TP2 2", "gpu-tp2-2", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
     ("panel-panel-web-1", "panel-panel-web", "panel-panel-web:local", "running", "Up 6 minutes (healthy)", "Panel", False),
     ("edge router", "traefik", "traefik:v3.3.12", "running", "Up 3 hours (healthy)", "Panel", False),
     ("panel-authelia-1", "authelia", "authelia/authelia:4.33.1", "running", "Up 3 hours (healthy)", "Panel", False),
@@ -64,8 +64,8 @@ CONTAINERS = [
 ]
 # docker names for containerless rows (compose project name "panel")
 CONTAINER_IDS = {
-    "gpu-writer": "9f3c1a7d2e0b", "gpu-27b-1": "4b8e2f9a6c1d", "gpu-27b": "7d2a4c8e1f3b",
-    "gpu-flashnext": "c5e9f1a3b7d0", "gpu-27b-2": "1a6b3d9e5c2f", "panel-panel-web": "8e4f2a6c1d9b",
+    "gpu-writer": "9f3c1a7d2e0b", "gpu-tp2-1": "4b8e2f9a6c1d", "gpu-tp2": "7d2a4c8e1f3b",
+    "gpu-tp4": "c5e9f1a3b7d0", "gpu-tp2-2": "1a6b3d9e5c2f", "panel-panel-web": "8e4f2a6c1d9b",
     "traefik": "3c7d1e5f9a2b", "authelia": "6f2a8c4e1d7b", "portfolio": "a1d5e9f3c7b0",
     "gpu-gentp1b": "5b9c3e7f2a4d", "gpu-gentp1a": "e7a1f5c9d3b6", "gpu-gentp2": "2c6e0b4a8f1d",
     "searxng": "f4b8d2e6a0c3",
@@ -73,10 +73,10 @@ CONTAINER_IDS = {
 
 # (index, holder, reserved-for, reserved-note) — the pool ledger
 POOL = [
-    (0, "gpu-27b", None, None),
-    (1, "gpu-27b", None, None),
-    (2, "gpu-27b-1", None, None),
-    (3, "gpu-27b-1", None, None),
+    (0, "gpu-tp2", None, None),
+    (1, "gpu-tp2", None, None),
+    (2, "gpu-tp2-1", None, None),
+    (3, "gpu-tp2-1", None, None),
     (4, "gpu-writer", "gpu-writer", "PICe5 x8"),
     (5, "gpu-gentp1a", None, None),
     (6, "gpu-gentp1b", None, None),
@@ -84,10 +84,10 @@ POOL = [
 
 # name, display, cards_needed, assigned, holding, state, autostart
 INSTANCES = [
-    ("gpu-27b", "Qwen 27B IQ6R-S-V4", 2, [0, 1], [0, 1], "running", True),
-    ("gpu-27b-1", "Qwen 27B IQ6R-S-V4 1", 2, [2, 3], [2, 3], "running", True),
-    ("gpu-27b-2", "Qwen 27B IQ6R-S-V4 2", 2, [5, 6], None, "exited", False),
-    ("gpu-flashnext", "Qwen Flash-Next", 4, [2, 3, 5, 6], None, "exited", False),
+    ("gpu-tp2", "LLM TP2", 2, [0, 1], [0, 1], "running", True),
+    ("gpu-tp2-1", "LLM TP2 1", 2, [2, 3], [2, 3], "running", True),
+    ("gpu-tp2-2", "LLM TP2 2", 2, [5, 6], None, "exited", False),
+    ("gpu-tp4", "LLM TP4", 4, [2, 3, 5, 6], None, "exited", False),
     ("gpu-gentp1a", "Gen TP1-A", 1, [5], [5], "running", False),
     ("gpu-gentp1b", "Gen TP1-B", 1, [6], [6], "running", False),
     ("gpu-gentp2", "Gen TP2", 2, [5, 6], None, "exited", False),
@@ -345,9 +345,9 @@ def gpus() -> dict:
 
 def llm_settings() -> dict:
     return {
-        "order": ["gpu-27b", "gpu-27b-1", "gpu-27b-2", "gpu-flashnext"],
-        "status": {"gpu-27b": "up", "gpu-27b-1": "up", "gpu-27b-2": "down", "gpu-flashnext": "down"},
-        "active": "gpu-27b",
+        "order": ["gpu-tp2", "gpu-tp2-1", "gpu-tp2-2", "gpu-tp4"],
+        "status": {"gpu-tp2": "up", "gpu-tp2-1": "up", "gpu-tp2-2": "down", "gpu-tp4": "down"},
+        "active": "gpu-tp2",
         "fleet": [
             {"name": n, "display": d, "state": st}
             for n, d, _cn, _a, _h, st, _auto in INSTANCES
@@ -1901,7 +1901,7 @@ def action_output(name: str, args: list[str]) -> str:
         return json.dumps(update_report(), indent=2)
     if name == "servitor-status":
         return json.dumps({"domain": "servitor", "state": "running", "healthz": {"ok": True, "uptime_s": 5210},
-                           "gpu_pick": "gpu-27b"}, indent=2)
+                           "gpu_pick": "gpu-tp2"}, indent=2)
     return f"(demo) {name}{' ' + ' '.join(args) if args else ''}: no-op — mock API\n"
 
 
