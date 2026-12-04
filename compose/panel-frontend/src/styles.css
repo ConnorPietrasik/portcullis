@@ -1378,6 +1378,32 @@ pre.out.err {
   margin-top: 14px;
 }
 
+/* instances-table drag-reorder: the handle is the drag source, the row it
+   hovers over gets the insertion line */
+.drag-handle {
+  cursor: grab;
+  color: var(--dim);
+  user-select: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.gpus-view tr.dragging {
+  opacity: 0.45;
+}
+
+/* box-shadow, not a wider border: border-collapse would grow the row by 1px
+   and shift it under the cursor mid-drag */
+.gpus-view tr.over > td {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.gpus-view tr.over-up > td {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
 .banner.warn {
   border-color: var(--amber);
   color: var(--amber);

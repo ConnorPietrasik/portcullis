@@ -13,11 +13,12 @@ import gpu_pool as p
 DEFS = [{"name": "gpu-a", "cards": 2}, {"name": "gpu-b", "cards": 1}]
 
 
-def ledger(alloc=None, autostart=None, reserved=None):
+def ledger(alloc=None, autostart=None, reserved=None, order=None):
     return {
         "allocations": alloc or {},
         "autostart": autostart or [],
         "reserved": reserved or {},
+        "order": order or [],
     }
 
 
@@ -172,6 +173,15 @@ def test_plan_boot_leaves_running_alone():
     _, plan, skipped = p.plan_boot(ld, DEFS, live, 4)
     assert plan == [("gpu-b", [2])]
     assert skipped == []
+
+
+def test_apply_instance_order():
+    names = ["gpu-a", "gpu-b", "gpu-c"]
+    assert p.apply_instance_order(names, []) == names
+    assert p.apply_instance_order(names, ["gpu-c", "gpu-a"]) == ["gpu-c", "gpu-a", "gpu-b"]
+    # stale names are ignored; unlisted keep the incoming order
+    assert p.apply_instance_order(names, ["gpu-x", "gpu-b"]) == ["gpu-b", "gpu-a", "gpu-c"]
+    assert p.apply_instance_order(names, ["gpu-c", "gpu-c", "gpu-a"]) == ["gpu-c", "gpu-a", "gpu-b"]
 
 
 def test_autostart_warnings():

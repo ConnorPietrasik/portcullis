@@ -2,8 +2,10 @@
 
 State split:
 - LEDGER (gpu-pool.json): intent — each instance's card set (allocations),
-  the boot-autostart list, and card RESERVATIONS (card index → {for, note,
-  bdf}). Writers: panel-api + the boot oneshot, serialized on gpu_lock().
+  the boot-autostart list, card RESERVATIONS (card index → {for, note,
+  bdf}), and the instances' display ORDER (presentation only — drag-reorder
+  on the GPUs page). Writers: panel-api + the boot oneshot, serialized on
+  gpu_lock().
 - OVERRIDE (gpu-pool-override.yml): the ledger's compose projection
   (ROCR_VISIBLE_DEVICES per instance), rendered ONLY from the ledger. Every
   compose render that can create/recreate a fleet container includes it;
@@ -91,7 +93,7 @@ def gpu_lock() -> Iterator[None]:
 
 
 def _empty() -> dict[str, Any]:
-    return {"allocations": {}, "autostart": [], "reserved": {}}
+    return {"allocations": {}, "autostart": [], "reserved": {}, "order": []}
 
 
 def load_ledger() -> dict[str, Any]:
@@ -115,6 +117,9 @@ def load_ledger() -> dict[str, Any]:
                 out["allocations"][name] = clean
     if isinstance(auto, list):
         out["autostart"] = [s for s in auto if isinstance(s, str)]
+    order = data.get("order")
+    if isinstance(order, list):
+        out["order"] = [s for s in order if isinstance(s, str)]
     res = data.get("reserved")
     if isinstance(res, dict):
         for key, val in res.items():
@@ -294,6 +299,7 @@ def _new_ledger(ledger: dict[str, Any], allocations: dict[str, list[int]]) -> di
         "allocations": allocations,
         "autostart": list(ledger["autostart"]),
         "reserved": dict(ledger["reserved"]),
+        "order": list(ledger["order"]),
     }
 
 
@@ -498,6 +504,20 @@ def plan_boot(
         for c in gpus:
             holds[c] = svc
     return _new_ledger(ledger, new_alloc), plan, skipped
+
+
+def apply_instance_order(names: list[str], order: list[str]) -> list[str]:
+    """Fleet names sorted by the ledger's display order (the GPUs page's
+    drag-reorder): listed names first in listed order, the rest keep their
+    incoming (compose) order. Names not in the fleet are ignored."""
+    known = set(names)
+    listed: list[str] = []
+    for n in order:
+        if n in known and n not in listed:
+            listed.append(n)
+    ordered = set(order)
+    rest = [n for n in names if n not in ordered]
+    return listed + rest
 
 
 def autostart_warnings(ledger: dict[str, Any]) -> list[str]:

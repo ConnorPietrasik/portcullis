@@ -324,7 +324,33 @@ def actions() -> dict:
     ]}
 
 
+GPU_ORDER: list = []
+GPU_NAME_RE = re.compile(r"^gpu-[a-z0-9][a-z0-9-]{0,62}$")  # mirror of main.py
+
+
+def set_gpu_order(names) -> None:
+    """Like /api/gpus/order: the real endpoint's codes — 422 for a missing
+    or wrong-typed order (pydantic) or a non-string element, 400 on a bad
+    name — deduped; names outside the demo fleet are dropped on write."""
+    global GPU_ORDER
+    if not isinstance(names, list):
+        raise HttpError("order must be a list", 422)
+    fleet = {row[0] for row in INSTANCES}
+    seen: list = []
+    for n in names:
+        if not isinstance(n, str):
+            raise HttpError("order elements must be strings", 422)
+        if not GPU_NAME_RE.match(n):
+            raise HttpError(f"bad instance name {n!r} (want gpu-<name>)")
+        if n in fleet and n not in seen:
+            seen.append(n)
+    GPU_ORDER = seen
+
+
 def gpus() -> dict:
+    rank = {n: i for i, n in enumerate(GPU_ORDER)}
+    ordered = sorted((row for row in INSTANCES if row[0] in rank), key=lambda row: rank[row[0]])
+    rest = [row for row in INSTANCES if row[0] not in rank]
     return {
         "cards": 7,
         "pool": [
@@ -336,7 +362,7 @@ def gpus() -> dict:
                 "name": n, "display": d, "cards_needed": cn, "assigned": a, "holding": hld,
                 "state": st, "running": st == "running", "autostart": auto,
             }
-            for n, d, cn, a, hld, st, auto in INSTANCES
+            for n, d, cn, a, hld, st, auto in ordered + rest
         ],
         "autostart": [n for n, _d, _cn, _a, _h, _st, auto in INSTANCES if auto],
         "warnings": [],
@@ -2118,6 +2144,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif p in ("/api/gpus/start", "/api/gpus/stop", "/api/gpus/assign",
                        "/api/gpus/autostart", "/api/gpus/reserve", "/api/gpus/unreserve"):
+                self._json(gpus())
+            elif p == "/api/gpus/order":
+                set_gpu_order(body.get("order"))  # missing key → None → 422 (pydantic-required)
                 self._json(gpus())
             else:
                 self._json({"ok": True})

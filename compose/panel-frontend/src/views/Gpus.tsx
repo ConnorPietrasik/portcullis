@@ -102,6 +102,9 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
   const metrics = usePoll(() => api<Metrics>('/metrics'), intervalMs)
 
   const [busy, setBusy] = useState<string | null>(null)
+  // drag-reorder of the instances table (persisted as the ledger's display order)
+  const [dragName, setDragName] = useState<string | null>(null)
+  const [overName, setOverName] = useState<string | null>(null)
   const [pickerFor, setPickerFor] = useState<string | null>(null)
   const [picked, setPicked] = useState<number[]>([])
   // the reserve-a-card form (the card dedication — e.g. the x8-linked card)
@@ -141,6 +144,30 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
   }
 
   const instance = (name: string) => data?.instances.find((i) => i.name === name)
+
+  function endDrag() {
+    setDragName(null)
+    setOverName(null)
+  }
+
+  // moving downward inserts after the hovered row, upward inserts before it —
+  // the insertion line goes on the side the row lands on
+  const dragIndex = dragName ? data?.instances.findIndex((i) => i.name === dragName) ?? -1 : -1
+  const overIndex = overName ? data?.instances.findIndex((i) => i.name === overName) ?? -1 : -1
+
+  function reorder(from: string, to: string) {
+    if (!data || from === to || busy !== null) return
+    const names = data.instances.map((i) => i.name)
+    if (!names.includes(from)) return // the row left the list mid-drag (a poll landed)
+    const next = names.filter((n) => n !== from)
+    next.splice(next.indexOf(to) + (names.indexOf(from) < names.indexOf(to) ? 1 : 0), 0, from)
+    act('order', () =>
+      api<GpuPool>('/gpus/order', {
+        method: 'POST',
+        body: JSON.stringify({ order: next }),
+      })
+    )
+  }
 
   if (pool.error) return <div className="banner err">gpu pool: {pool.error}</div>
   if (!data) return <div className="banner">loading…</div>
@@ -332,8 +359,58 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
                 inst.assigned && inst.holding && JSON.stringify(inst.assigned) !== JSON.stringify(inst.holding)
               return (
                 <Fragment key={inst.name}>
-                  <tr>
+                  <tr
+                    className={
+                      [
+                        dragName === inst.name && 'dragging',
+                        overName === inst.name && (dragIndex < overIndex ? 'over' : 'over-up'),
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || undefined
+                    }
+                    onDragOver={(e) => {
+                      if (dragName && dragName !== inst.name) {
+                        e.preventDefault()
+                        setOverName(inst.name)
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      // ignore crossings into the row's own children (they bubble
+                      // as dragleave and would blink the insertion line off)
+                      if (
+                        overName === inst.name &&
+                        !e.currentTarget.contains(e.relatedTarget as Node | null)
+                      )
+                        setOverName(null)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragName) reorder(dragName, inst.name)
+                      endDrag()
+                    }}
+                  >
                     <td>
+                      <span
+                        className="drag-handle"
+                        title="drag to reorder"
+                        draggable={busy === null}
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = 'move'
+                          // some browsers won't start a drag without data on the transfer
+                          e.dataTransfer.setData('text/plain', inst.name)
+                          // the drag source is the handle, but the ghost should be
+                          // the whole row
+                          const row = (e.currentTarget as HTMLElement).closest('tr')
+                          if (row) {
+                            const r = row.getBoundingClientRect()
+                            e.dataTransfer.setDragImage(row, e.clientX - r.left, e.clientY - r.top)
+                          }
+                          setDragName(inst.name)
+                        }}
+                        onDragEnd={endDrag}
+                      >
+                        ⠿
+                      </span>{' '}
                       {inst.display} <span className="muted">{inst.name}</span>
                       {inst.autostart && <span className="badge">boot</span>}
                     </td>

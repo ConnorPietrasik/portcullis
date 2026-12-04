@@ -1701,6 +1701,8 @@ def _gpu_pool_view(
                 "autostart": name in ledger["autostart"],
             }
         )
+    by_name = {i["name"]: i for i in instances}
+    instances = [by_name[n] for n in gpu_pool.apply_instance_order(list(by_name), ledger["order"])]
     reserved = ledger["reserved"]
     return {
         "cards": cards_total,
@@ -1941,6 +1943,28 @@ def gpus_autostart(body: GpuAutostartBody, _admin: Optional[str] = Depends(requi
         ledger["autostart"] = auto
         gpu_pool.save_ledger(ledger)
     _audit(_admin, "gpu-autostart", [body.service, "on" if body.enabled else "off"], 0)
+    return _gpu_pool_now()
+
+
+class GpuOrderBody(BaseModel):
+    order: list[str]
+
+
+@app.post("/api/gpus/order")
+def gpus_order(body: GpuOrderBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """Persist the instances' display order (drag-reorder on the GPUs page) —
+    presentation only; names outside the current fleet are dropped on write."""
+    fleet = {d["name"] for d in _fleet_defs() if isinstance(d.get("name"), str)}
+    seen: list[str] = []
+    for name in body.order:
+        _check_gpu_name(name)
+        if name in fleet and name not in seen:
+            seen.append(name)
+    with gpu_pool.gpu_lock():
+        ledger = gpu_pool.load_ledger()
+        ledger["order"] = seen
+        gpu_pool.save_ledger(ledger)
+    _audit(_admin, "gpu-order", seen, 0)
     return _gpu_pool_now()
 
 

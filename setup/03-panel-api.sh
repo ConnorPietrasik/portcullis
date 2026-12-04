@@ -79,7 +79,7 @@ fi
 # predates this feature consistent, and panel-api re-seeds both at startup
 # if a hand removed them. Never hand-edit either file.
 if [[ ! -f /opt/panel-api/gpu-pool.json ]]; then
-  printf '{\n  "allocations": {},\n  "autostart": [],\n  "reserved": {}\n}\n' | sudo tee /opt/panel-api/gpu-pool.json >/dev/null
+  printf '{\n  "allocations": {},\n  "autostart": [],\n  "reserved": {},\n  "order": []\n}\n' | sudo tee /opt/panel-api/gpu-pool.json >/dev/null
 fi
 if [[ ! -f /opt/panel-api/gpu-pool-override.yml ]]; then
   printf 'services: {}\n' | sudo tee /opt/panel-api/gpu-pool-override.yml >/dev/null
