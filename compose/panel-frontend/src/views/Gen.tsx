@@ -1509,15 +1509,13 @@ function Composer({
           }
         }}
       />
-      {negativeOn(o, resolved || null, kind) && (
+      {/* hidden while enhance is on: the rewrite replaces the typed negative
+          with its own (the payload still mirrors whatever the draft holds) */}
+      {negativeOn(o, resolved || null, kind) && !enhanceOn && (
         <Field
           label="negative"
           className="neg"
-          title={
-            replyJson
-              ? 'radiance’s negative_prompt — the enhance step reads its own out of the JSON reply and replaces this when the reply carries one'
-              : 'radiance’s negative_prompt — what the model should steer away from (empty = send none)'
-          }
+          title="radiance’s negative_prompt — what the model should steer away from (empty = send none)"
         >
           <input
             type="text"
