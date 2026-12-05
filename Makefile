@@ -96,6 +96,6 @@ typecheck:
 verify:
 	@set -e; for f in setup/*.sh tools/*.sh; do bash -n "$$f"; done
 	@make --no-print-directory shellcheck
-	@python3 -m py_compile panel-api/main.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py ddns/ddns.py
+	@python3 -m py_compile panel-api/main.py panel-api/drm.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py ddns/ddns.py
 	@rm -rf panel-api/__pycache__ ddns/__pycache__  # py_compile always writes bytecode — don't litter
 	@echo "verify: ok"

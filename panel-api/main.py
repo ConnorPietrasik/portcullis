@@ -36,6 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
+import drm
 import gen_jobs
 import gpu_pool
 
@@ -169,7 +170,6 @@ def _rate(key: str, value: float) -> Optional[float]:
     return (value - prev[0]) / dt if dt > 0 else None
 
 
-DRM_CLASS_DIR = "/sys/class/drm"
 KFD_NODES_DIR = "/sys/class/kfd/kfd/topology/nodes"
 
 
@@ -200,10 +200,8 @@ def _rocr_indexes(cards: list[str]) -> Optional[dict[str, int]]:
         return None
     card_by_uid: dict[int, str] = {}
     card_by_bdf: dict[str, str] = {}
-    for card in glob.glob(f"{DRM_CLASS_DIR}/card[0-9]*"):
+    for card in drm.card_dirs():
         name = os.path.basename(card)
-        if not re.match(r"^card[0-9]+$", name):
-            continue  # cardN-DP-1 & friends share the card's BDF/device
         try:
             card_by_uid[int(_rd(f"{card}/device/unique_id", default=""), 16)] = name
         except ValueError:
@@ -226,7 +224,7 @@ def _rocr_indexes(cards: list[str]) -> Optional[dict[str, int]]:
         i += 1
         card = card_by_uid.get(props["unique_id"]) if props.get("unique_id") else None
         if card is None and props.get("drm_render_minor"):
-            bdf = _bdf_of(f"{DRM_CLASS_DIR}/renderD{props['drm_render_minor']}")
+            bdf = _bdf_of(f"{drm.DRM_CLASS_DIR}/renderD{props['drm_render_minor']}")
             card = card_by_bdf.get(bdf) if bdf else None
         if card is None:
             return None  # a GPU node we can't place: don't trust the mapping
@@ -245,13 +243,12 @@ def amd_gpus() -> list[dict[str, Any]]:
     on rocr_index.
     """
     out: list[dict[str, Any]] = []
-    for card in sorted(glob.glob("/sys/class/drm/card[0-9]*"), key=_natural_key):
+    for card in drm.card_dirs():
+        name = os.path.basename(card)
+        if not drm.is_amd_gpu(card):
+            continue  # non-GPU drm devices (USB-C display adapters, framebuffers, …)
         dev = f"{card}/device"
         hwmons = sorted(glob.glob(f"{dev}/hwmon/hwmon*"), key=_natural_key)
-        # Skip non-GPU drm devices (USB-C display adapters, framebuffers, …):
-        # an amdgpu always exposes gpu_busy_percent.
-        if not hwmons and _rd(f"{dev}/gpu_busy_percent") is None:
-            continue
         hw = hwmons[0] if hwmons else None
         # PCI id + slot: what makes two identical cards distinguishable.
         uevent = _rd(f"{dev}/uevent", default="") or ""
@@ -260,7 +257,7 @@ def amd_gpus() -> list[dict[str, Any]]:
         )
         out.append(
             {
-                "card": os.path.basename(card),
+                "card": name,
                 "rocr_index": None,  # assigned in the KFD-order pass below
                 "driver": ue.get("DRIVER", ""),
                 "pci_id": ue.get("PCI_ID", ""),

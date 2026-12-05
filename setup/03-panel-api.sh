@@ -55,8 +55,10 @@ sudo mkdir -p /opt/panel-api
 # gpu_pool.py: the GPU pool's ledger/override/allocation logic (shared with
 # the boot oneshot). gpu_autostart.py: the boot autostart (below).
 # gen_jobs.py: the Gen section's job queue + settings + lane math (pure logic;
-# main.py drives it).
-sudo cp -a "$REPO_ROOT/panel-api/main.py" "$REPO_ROOT/panel-api/gpu_pool.py" \
+# main.py drives it). drm.py: drm card enumeration (shared by main.py and
+# the boot oneshot).
+sudo cp -a "$REPO_ROOT/panel-api/main.py" "$REPO_ROOT/panel-api/drm.py" \
+  "$REPO_ROOT/panel-api/gpu_pool.py" \
   "$REPO_ROOT/panel-api/gpu_autostart.py" "$REPO_ROOT/panel-api/gen_jobs.py" \
   "$REPO_ROOT/panel-api/requirements.txt" /opt/panel-api/
 sudo chown -R panel:panel /opt/panel-api

@@ -1034,9 +1034,8 @@ for line in sys.stdin:
 # `make update` covers the host-side half too: the panel-web frontend (build
 # context synced by the config sync, npm deps bumped with
 # `npm update --package-lock-only` within package.json's ranges) and panel-api
-# (main.py + requirements.txt + unit re-deployed, pip --upgrade within
-# requirements.txt's ranges, restarted). Both are snapshotted and rolled back
-# with the rest. panel-do / panel-ddns are stdlib-only — nothing to float.
+# (re-deployed, pip --upgrade within requirements.txt's ranges, restarted).
+# Both are snapshotted and rolled back with the rest. panel-do / panel-ddns are stdlib-only — nothing to float.
 
 # Snapshot the non-image update targets into <snapshot-dir>: the deployed
 # config tree (panel.tar, runtime data excluded) + panel-api/ +
@@ -1149,7 +1148,7 @@ wait_panel_api_healthy() { # <timeout-seconds>
   done
 }
 
-# Update the deployed panel-api in place: new main.py + gpu_pool.py +
+# Update the deployed panel-api in place: new main.py + drm.py + gpu_pool.py +
 # gpu_autostart.py + gen_jobs.py + requirements.txt + both units, pip --upgrade
 # within the declared ranges, restart, verify serving. The GPU pool state files (ledger
 # + override) are NOT touched — they are runtime data owned by panel-api and
@@ -1160,7 +1159,7 @@ wait_panel_api_healthy() { # <timeout-seconds>
 update_panel_api() {
   PANEL_API_REASON=""
   local f
-  for f in main.py gpu_pool.py gpu_autostart.py gen_jobs.py requirements.txt; do
+  for f in main.py drm.py gpu_pool.py gpu_autostart.py gen_jobs.py requirements.txt; do
     sudo cp -a "$REPO_ROOT/panel-api/$f" /opt/panel-api/ \
       || { PANEL_API_REASON="cannot install $f into /opt/panel-api"; return 1; }
   done

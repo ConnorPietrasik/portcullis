@@ -19,13 +19,12 @@ the journal. Exits 0 when the list is empty or every instance was skipped
 
 from __future__ import annotations
 
-import glob
 import json
-import os
 import subprocess
 import sys
 
-import gpu_pool  # same directory (WorkingDirectory=/opt/panel-api in the unit)
+import drm  # same directory (WorkingDirectory=/opt/panel-api in the unit)
+import gpu_pool
 
 PANEL_DO = "/usr/local/libexec/panel-do"
 APPLY_TIMEOUT_S = 330.0  # panel-do's own budget is 5m; cover a first-run pull
@@ -49,17 +48,11 @@ def panel_do(*args: str, timeout: float = 30.0) -> subprocess.CompletedProcess:
 
 
 def cards_total() -> int:
-    """The host's GPU count — the SAME rule as panel-api's metrics
-    (amd_gpus in main.py): a /sys drm card that exposes an hwmon OR
-    gpu_busy_percent (skips iGPUs/framebuffers). Kept in lockstep on
-    purpose — the boot planner's card range must be the pool the panel
-    shows."""
-    total = 0
-    for d in glob.glob("/sys/class/drm/card[0-9]*"):
-        dev = f"{d}/device"
-        if os.path.exists(f"{dev}/gpu_busy_percent") or glob.glob(f"{dev}/hwmon/hwmon*"):
-            total += 1
-    return total
+    """The host's GPU count — the SAME enumeration + GPU rule the panel's
+    metrics use (drm.card_dirs + drm.is_amd_gpu, shared with amd_gpus in
+    main.py): the boot planner's card range can't drift from the pool the
+    panel shows."""
+    return sum(1 for c in drm.card_dirs() if drm.is_amd_gpu(c))
 
 
 def main() -> int:

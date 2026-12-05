@@ -19,6 +19,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * `gen_jobs.py`: Image/video gen job queue + settings logic: the per-slot claim + gen-phase caps + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), artifact GC
   * `gpu_pool.py`: Per-instance GPU assignment and boot autostart from the panel's GPUs view: state in `gpu-pool.json` (ledger), projected to compose via `gpu-pool-override.yml`
   * `gpu_autostart.py`: GPU autostart script that runs as oneshot systemd service at boot
+  * `drm.py`: drm card enumeration (card dirs + the AMD-GPU rule) shared by main.py's GPU metrics and the boot autostart's card count
 - `panel-do/`: Go action whitelist dispatcher (the only privileged path from the panel to the host), deployed to `/usr/local/libexec/panel-do` by `make panel-do`
 - `ddns/`: systemd timer/service (Python stdlib only) deployed by `make ddns`. Reconciles the NameSilo apex record with the current public IP
 - `tests/`: dev-only pytest suite for the pure logic in gen_jobs.py + gpu_pool.py (+ main.py's progress guard, orphan sweep, and negative-prompt flow) (`make test`; pytest via requirements-dev.txt into .venv-test — never deployed; `make lint` runs ruff from the same venv with the policy in ruff.toml; `make verify` = bash + python syntax plus shellcheck (system dep); `make typecheck` runs the frontend tsc from the checkout's node_modules)
