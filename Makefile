@@ -1,4 +1,4 @@
-.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck shellcheck
+.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck shellcheck go-check
 
 preflight:
 	bash setup/00-preflight.sh
@@ -92,10 +92,19 @@ typecheck:
 	@(cd compose/panel-frontend && ./node_modules/.bin/tsc --noEmit)
 	@echo "typecheck: ok"
 
-## local sanity checks (no server needed): shell syntax + shellcheck + python syntax
+## local sanity checks (no server needed): shell syntax + shellcheck + python syntax + gofmt/vet
 verify:
 	@set -e; for f in setup/*.sh tools/*.sh; do bash -n "$$f"; done
 	@make --no-print-directory shellcheck
 	@python3 -m py_compile panel-api/main.py panel-api/drm.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py ddns/ddns.py
 	@rm -rf panel-api/__pycache__ ddns/__pycache__  # py_compile always writes bytecode — don't litter
+	@make --no-print-directory go-check
 	@echo "verify: ok"
+
+## gofmt + vet over panel-do (dev-only; the same checks run in setup/04-panel-do.sh
+## before install — this is the local half, since 04 needs root and never runs in dev)
+go-check:
+	@command -v go >/dev/null || { echo "go-check: go not installed — arch: sudo pacman -S go"; exit 1; }
+	@out=$$(cd panel-do && gofmt -l .) || exit 1; test -z "$$out" || { echo "$$out"; echo "gofmt: unformatted files above — run: gofmt -w panel-do/"; exit 1; }
+	@(cd panel-do && go vet ./...)
+	@echo "go-check: ok"

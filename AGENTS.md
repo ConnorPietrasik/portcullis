@@ -22,7 +22,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * `drm.py`: drm card enumeration (card dirs + the AMD-GPU rule) shared by main.py's GPU metrics and the boot autostart's card count
 - `panel-do/`: Go action whitelist dispatcher (the only privileged path from the panel to the host), deployed to `/usr/local/libexec/panel-do` by `make panel-do`
 - `ddns/`: systemd timer/service (Python stdlib only) deployed by `make ddns`. Reconciles the NameSilo apex record with the current public IP
-- `tests/`: dev-only pytest suite for the pure logic in gen_jobs.py + gpu_pool.py (+ main.py's progress guard, orphan sweep, and negative-prompt flow) (`make test`; pytest via requirements-dev.txt into .venv-test — never deployed; `make lint` runs ruff from the same venv with the policy in ruff.toml; `make verify` = bash + python syntax plus shellcheck (system dep); `make typecheck` runs the frontend tsc from the checkout's node_modules)
+- `tests/`: dev-only pytest suite for the pure logic in gen_jobs.py + gpu_pool.py (+ main.py's progress guard, orphan sweep, and negative-prompt flow) (`make test`; pytest via requirements-dev.txt into .venv-test — never deployed; `make lint` runs ruff from the same venv with the policy in ruff.toml; `make verify` = bash + python syntax plus shellcheck and gofmt/vet (system deps); `make typecheck` runs the frontend tsc from the checkout's node_modules)
 - `tools/panel-hosts.sh`: Client-side workaround for the router not supporting hairpin: pins the routed hostnames to the server's LAN IP in the client machine's /etc/hosts (runs as part of `make update` on the server and manually on other machines when routes change)
 - `ref/`: External reference repos (ignored)
 

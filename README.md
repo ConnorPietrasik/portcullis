@@ -76,7 +76,7 @@ cd compose/panel-frontend && npm install && npm run dev
 
 (vite proxies API calls to localhost:8010)
 
-Pre-push gates in the checkout (dev-only): `make verify` (bash syntax + shellcheck + python syntax), `make lint` (ruff), `make test` (pytest on the pure logic), `make typecheck` (frontend tsc).
+Pre-push gates in the checkout (dev-only): `make verify` (bash syntax + shellcheck + python syntax + gofmt/vet), `make lint` (ruff), `make test` (pytest on the pure logic), `make typecheck` (frontend tsc).
 
 ## Day 2
 
