@@ -10,10 +10,12 @@ State split:
   (ROCR_VISIBLE_DEVICES per instance), rendered ONLY from the ledger. Every
   compose render that can create/recreate a fleet container includes it;
   the base file's card set stays the fallback for a fully
-  hand-run compose. Allocations for services no longer in the fleet are
-  pruned from the override on every render but kept in the ledger: inert
-  there, and re-adding a block under the same name re-uses the old set
-  instead of silently grabbing new cards.
+  hand-run compose. Entries for services no longer in the fleet are pruned
+  from BOTH (the override on every render — a phantom service would merge
+  into compose; the ledger when the GPUs view opens — an unshown entry can
+  never be toggled off, and a re-added instance auto-grabs fresh cards).
+  An empty fleet never prunes: a transient compose gap must not wipe the
+  ledger's intent.
 - LIVE (panel-do gpu-live): which cards are held right now, read from the
   running containers' env — never from the ledger. A stopped instance holds
   nothing; the API view shows both (assigned vs holding) so drift is visible.
@@ -193,6 +195,22 @@ def sync_override(ledger: dict[str, Any], fleet: set[str]) -> bool:
     os.chmod(tmp, 0o644)
     os.replace(tmp, OVERRIDE_PATH)
     return True
+
+
+def prune_ledger(ledger: dict[str, Any], fleet: set[str]) -> tuple[dict[str, Any], bool]:
+    """Drop allocations + autostart entries for services no longer in the
+    fleet; returns (new_ledger, changed). `order` is presentation and
+    unknown names in it are ignored, so it stays. Pure — call inside
+    gpu_lock()."""
+    if not fleet:
+        return ledger, False
+    alloc = {n: c for n, c in ledger["allocations"].items() if n in fleet}
+    auto = [s for s in ledger["autostart"] if s in fleet]
+    if len(alloc) == len(ledger["allocations"]) and len(auto) == len(ledger["autostart"]):
+        return ledger, False
+    new = _new_ledger(ledger, alloc)
+    new["autostart"] = auto
+    return new, True
 
 
 def ensure_state_files() -> None:

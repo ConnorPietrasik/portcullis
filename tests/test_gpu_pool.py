@@ -232,6 +232,34 @@ def test_render_override():
     )
 
 
+def test_prune_ledger():
+    ld = ledger(
+        alloc={"gpu-a": [0, 1], "gpu-zzz": [2]},
+        autostart=["gpu-a", "gpu-zzz"],
+        order=["gpu-zzz"],
+        reserved={2: {"for": "gpu-zzz", "note": "", "bdf": None}},
+    )
+    new, changed = p.prune_ledger(ld, {"gpu-a", "gpu-b"})
+    assert changed
+    assert new["allocations"] == {"gpu-a": [0, 1]}
+    assert new["autostart"] == ["gpu-a"]
+    # reservations and order stay — not the view's call to prune
+    assert new["reserved"] == ld["reserved"] and new["order"] == ["gpu-zzz"]
+    assert ld["allocations"] == {"gpu-a": [0, 1], "gpu-zzz": [2]}  # original untouched
+
+
+def test_prune_ledger_noop():
+    ld = ledger(alloc={"gpu-a": [0]}, autostart=["gpu-a"], order=["gpu-zzz"])
+    new, changed = p.prune_ledger(ld, {"gpu-a"})
+    assert not changed and new is ld
+
+
+def test_prune_ledger_empty_fleet_never_prunes():
+    ld = ledger(alloc={"gpu-a": [0]}, autostart=["gpu-a"])
+    new, changed = p.prune_ledger(ld, set())
+    assert not changed and new is ld
+
+
 # ── override shape gate ────────────────────────────────────────────────────────
 # The override is panel-owned but consumed as ROOT in every stack render
 # (panel-do + COMPOSE_STACK): the point-of-use gate (common.sh's

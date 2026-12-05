@@ -1829,10 +1829,14 @@ def gpus_view(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     defs = _fleet_defs()
     live = _live_fleet()
     with gpu_pool.gpu_lock():
-        # reload under the lock + re-render the override — self-healing
-        # prune of removed services, a no-op write when already in sync.
+        # reload under the lock + converge the ledger and the override —
+        # prune entries for removed services, no-op writes when in sync.
         ledger = gpu_pool.load_ledger()
-        gpu_pool.sync_override(ledger, {d["name"] for d in defs if isinstance(d.get("name"), str)})
+        fleet = {d["name"] for d in defs if isinstance(d.get("name"), str)}
+        ledger, changed = gpu_pool.prune_ledger(ledger, fleet)
+        if changed:
+            gpu_pool.save_ledger(ledger)
+        gpu_pool.sync_override(ledger, fleet)
     return _gpu_pool_view(amd_gpus(), defs, live, ledger)
 
 
