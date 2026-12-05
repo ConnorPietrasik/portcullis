@@ -1637,7 +1637,11 @@ except Exception:
       }
       panel_uid="$(id -u panel 2>/dev/null)"
       clone_ok=1
-      d="$repo"
+      # Start at $repo/setup, not $repo: the script's own directory is part of
+      # the chain (panel-do's checkDir(filepath.Dir(script)), common.sh's
+      # managed_script_check) — a panel-writable setup/ swaps the scripts even
+      # when $repo and every ancestor are private.
+      d="$repo/setup"
       while :; do
         m="$(stat -c %a "$d" 2>/dev/null)"
         if [[ ! -d $d || -z $m ]] || mode_gw_or_ow "$m" \
