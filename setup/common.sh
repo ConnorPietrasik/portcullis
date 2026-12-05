@@ -33,8 +33,8 @@ load_env() {
     || die ".env has unparseable or unsafe lines — every line must be KEY=VALUE; values must not contain \$, backslashes or ' #' (see warnings above)"
   [[ -n "${NAMESILO_API_KEY:-}" && "${NAMESILO_API_KEY:-}" != "REPLACE_ME" ]] \
     || die "Set NAMESILO_API_KEY in .env (NameSilo → Domain Manager → API)"
-  [[ -n "${ACME_EMAIL:-}" && "${ACME_EMAIL:-}" != "__ACME_EMAIL__" ]] \
-    || die "Set ACME_EMAIL in .env"
+  [[ -n "${ACME_EMAIL:-}" && "${ACME_EMAIL:-}" != "REPLACE_ME" ]] \
+    || die "Set ACME_EMAIL in .env (Let's Encrypt expiry/abuse notices)"
   [[ -n "${PANEL_TOKEN:-}" && "${PANEL_TOKEN:-}" != "__PANEL_TOKEN__" ]] \
     || die "PANEL_TOKEN missing in .env — run: make secrets"
   # The servitor edge credential (invariant 3 over there): the route sed

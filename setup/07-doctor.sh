@@ -128,15 +128,15 @@ if [[ -f "$REPO_ROOT/.env" ]]; then
     bad ".env has unparseable or unsafe lines (see warnings above)"
     hint "every line must be KEY=VALUE; values: no \$, no backslash, no ' #' (setup/envload.sh)"
   fi
-  if [[ -n "${NAMESILO_API_KEY:-}" && "${NAMESILO_API_KEY:-}" != REPLACE_ME ]]; then
+  if [[ -n "${NAMESILO_API_KEY:-}" && "${NAMESILO_API_KEY:-}" != "REPLACE_ME" ]]; then
     ok "NAMESILO_API_KEY set"
   else
     bad "NAMESILO_API_KEY missing/placeholder"; hint "make secrets, then edit .env (RUNBOOK Phase 1)"
   fi
-  if [[ -n "${ACME_EMAIL:-}" && "${ACME_EMAIL:-}" != __ACME_EMAIL__ ]]; then
+  if [[ -n "${ACME_EMAIL:-}" && "${ACME_EMAIL:-}" != "REPLACE_ME" ]]; then
     ok "ACME_EMAIL set"
   else
-    bad "ACME_EMAIL missing"; hint "edit .env (RUNBOOK Phase 1)"
+    bad "ACME_EMAIL missing/placeholder"; hint "edit .env (RUNBOOK Phase 1)"
   fi
 else
   skip ".env not found"; hint "make secrets (RUNBOOK Phase 1)"
