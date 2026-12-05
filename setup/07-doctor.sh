@@ -388,18 +388,56 @@ fi
 # host-only rule would also route /api, where the admin gate's headers are
 # client-supplied on the direct bind). Rule-based, NOT a word grep: only
 # `rule:` lines are read (a comment mentioning PathPrefix(/machine) must not
-# trip the check), and the predicates are evaluated as prefix/exact-match
-# sets against /machine. Exposing /machine publicly is a security change —
-# it needs this check edited on purpose.
+# trip the check), and any rule shape the check doesn't model (anything but
+# a single-line quoted Host()/Path()/PathPrefix() rule at the canonical
+# 6-space indent) fails for manual review instead of passing unexamined.
+# Exposing /machine publicly is a security change — it needs this check
+# edited on purpose.
 machine_routes() { # <dynamic-dir> <label>
-  local dir="$1" label="$2" rules pp p hit unscoped u
+  local dir="$1" label="$2" rules offindent line body inner residue badshape hit pp p unscoped u
   if [[ ! -d $dir ]]; then
     skip "$label: machine surface routes (no $dir — make deploy, RUNBOOK Phase 2)"
     return
   fi
-  rules="$(grep -hE '^[[:space:]]*rule:' "$dir"/*.yml 2>/dev/null || true)"
+  # Indent gate: the awk scan below only reads rule:/service: lines at the
+  # canonical 6-space indent (router keys under `routers:`); a line at any
+  # other indent would sail past the shape checks and stay invisible to it
+  # — fail for review instead of letting a router hide.
+  offindent="$( { grep -HnE '^[[:space:]]*(rule|service):' "$dir"/*.yml 2>/dev/null || true; } |
+    { grep -vE '^[^:]*:[0-9]+:      (rule|service):' || true; })"
+  if [[ -n $offindent ]]; then
+    bad "$label: rule:/service: line(s) outside the modeled 6-space indent:"
+    while IFS= read -r u; do hint "$u"; done <<<"$offindent"
+    hint "the unscoped-router scan only reads router keys at that indent — re-indent them or review by hand and widen the gate"
+    return
+  fi
+  # A trailing # comment is not part of the rule.
+  rules="$(grep -hE '^[[:space:]]*rule:' "$dir"/*.yml 2>/dev/null | sed -E 's/[[:space:]]#.*$//' || true)"
   if [[ -z $rules ]]; then
     skip "$label: machine surface routes (no router rules in $dir)"
+    return
+  fi
+  # Shape gate: fail loud on anything the scans below can't fully read
+  # (PathRegexp, block scalars, odd quoting) instead of mis-parsing it —
+  # a rule shape outside the modeled set is a deliberate edit to review.
+  badshape=""
+  while IFS= read -r line; do
+    body="${line#*rule:}"
+    body="${body#"${body%%[![:space:]]*}"}"
+    residue="not quoted"
+    if [[ $body == \"*\" || $body == \'*\' ]]; then
+      inner="${body:1:${#body}-2}"
+      residue="$(sed -E 's/(PathPrefix|Path|Host)\(`[^`]*`\)//g; s/[[:space:]()&|]+//g' <<<"$inner")"
+      # A rule of nothing but whitespace/operators/parens claims no path and
+      # is not a rule Traefik would serve — reject it instead of passing it.
+      [[ -z $residue && $inner != *'(`'* ]] && residue="no predicate"
+    fi
+    [[ -n $residue ]] && badshape+="
+       $line"
+  done <<<"$rules"
+  if [[ -n $badshape ]]; then
+    bad "$label: rule(s) whose shape the tripwire doesn't model:$badshape"
+    hint "only single-line quoted Host()/Path()/PathPrefix() rules are modeled — rewrite anything else into that form, or review it by hand and widen the gate"
     return
   fi
   hit=""
@@ -433,18 +471,22 @@ machine_routes() { # <dynamic-dir> <label>
   # Pending routers flush at every file boundary (FNR), at every new
   # `routers:` header, and at every sibling 2-space KEY line (a 2-space
   # comment inside a block is not a key and must not end it) — a file that
-  # ends mid-block can never hide its last router.
-  unscoped="$(awk '
+  # ends mid-block can never hide its last router. rule/service values are
+  # read with their trailing comments stripped and service values unquoted
+  # (the shape + indent gates already guarantee the rules themselves hold
+  # no unmodeled predicates). -v dq/sq carry the quote chars to strip —
+  # the awk program itself is single-quoted.
+  unscoped="$(awk -v dq='"' -v sq="'" '
     function finish() {
       if (name != "" && (svc == "panel-api" || svc == "panel-api@file") && rule !~ /PathPrefix\(/ && rule !~ /(^|[^a-zA-Z])Path\(/)
         printf "%s — rule: %s\n", name, rule
     }
     FNR == 1 { finish(); inr = 0; name = "" }
     /^  routers:[[:space:]]*$/ { finish(); inr = 1; name = ""; next }
-    inr && /^  [a-z0-9_]+:[[:space:]]*$/ { finish(); inr = 0; name = "" }
-    inr && /^    [a-z0-9][a-z0-9-]*:[[:space:]]*$/ { finish(); name = $0; rule = ""; svc = ""; next }
-    inr && /^      rule:/ { rule = $0; sub(/^      rule:[[:space:]]*/, "", rule) }
-    inr && /^      service:/ { svc = $0; sub(/^      service:[[:space:]]*/, "", svc) }
+    inr && /^  [A-Za-z0-9][A-Za-z0-9_-]*:[[:space:]]*$/ { finish(); inr = 0; name = "" }
+    inr && /^    [A-Za-z0-9][A-Za-z0-9_-]*:[[:space:]]*$/ { finish(); name = $0; rule = ""; svc = ""; next }
+    inr && /^      rule:/ { rule = $0; sub(/^      rule:[[:space:]]*/, "", rule); sub(/[[:space:]]#.*$/, "", rule); next }
+    inr && /^      service:/ { svc = $0; sub(/^      service:[[:space:]]*/, "", svc); sub(/[[:space:]]#.*$/, "", svc); sub(/[[:space:]]+$/, "", svc); gsub(dq, "", svc); gsub(sq, "", svc); next }
     END { finish() }' "$dir"/*.yml 2>/dev/null || true)"
   if [[ -n $unscoped ]]; then
     bad "$label: router(s) serving panel-api WITHOUT a path predicate:"
