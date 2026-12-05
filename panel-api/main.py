@@ -604,11 +604,9 @@ def metrics(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     mi = _meminfo()
     uname = os.uname()
     gpus = amd_gpus()
-    # The pool's reservations, joined on rocr_index — the Overview marks the
-    # dedicated card at a glance (the GPU view carries the full form + the
-    # controls). Read-only under the ledger lock, like every view poll.
-    with gpu_pool.gpu_lock():
-        reserved = gpu_pool.load_ledger()["reserved"]
+    # Unlocked on purpose: save_ledger is an atomic tmp+rename, so the read
+    # only sees a complete file, and the poll never queues behind a flock.
+    reserved = gpu_pool.load_ledger()["reserved"]
     for e in gpus:
         r = reserved.get(e["rocr_index"])
         e["reserved_for"] = r["for"] if r else None
