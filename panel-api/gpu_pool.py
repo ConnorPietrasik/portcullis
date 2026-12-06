@@ -60,16 +60,13 @@ DEV_MODE = os.environ.get("PANEL_DEV") == "1"
 # Production lives under /opt/panel-api (panel-owned); dev mode keeps the
 # files in the checkout, like the LLM settings (main.py).
 LEDGER_PATH = Path(
-    os.environ.get("GPU_POOL_LEDGER_PATH")
-    or ("gpu-pool.json" if DEV_MODE else "/opt/panel-api/gpu-pool.json")
+    "gpu-pool.json" if DEV_MODE else "/opt/panel-api/gpu-pool.json"
 )
 OVERRIDE_PATH = Path(
-    os.environ.get("GPU_POOL_OVERRIDE_PATH")
-    or ("gpu-pool-override.yml" if DEV_MODE else "/opt/panel-api/gpu-pool-override.yml")
+    "gpu-pool-override.yml" if DEV_MODE else "/opt/panel-api/gpu-pool-override.yml"
 )
 LOCK_PATH = Path(
-    os.environ.get("GPU_POOL_LOCK_PATH")
-    or (".gpu-pool.lock" if DEV_MODE else "/opt/panel-api/.gpu-pool.lock")
+    ".gpu-pool.lock" if DEV_MODE else "/opt/panel-api/.gpu-pool.lock"
 )
 
 # Container states that HOLD their pinned cards: a "created" container has

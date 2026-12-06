@@ -82,30 +82,23 @@ DEV_MODE = os.environ.get("PANEL_DEV") == "1"
 # Production lives under /opt/panel-api (panel-owned); dev mode keeps the
 # files in the checkout, like the LLM settings (main.py).
 SETTINGS_PATH = Path(
-    os.environ.get("GEN_SETTINGS_PATH")
-    or ("gen-settings.json" if DEV_MODE else "/opt/panel-api/gen-settings.json")
+    "gen-settings.json" if DEV_MODE else "/opt/panel-api/gen-settings.json"
 )
 JOBS_PATH = Path(
-    os.environ.get("GEN_JOBS_PATH")
-    or ("gen-jobs.json" if DEV_MODE else "/opt/panel-api/gen-jobs.json")
+    "gen-jobs.json" if DEV_MODE else "/opt/panel-api/gen-jobs.json"
 )
 LOCK_PATH = Path(
-    os.environ.get("GEN_LOCK_PATH")
-    or (".gen-jobs.lock" if DEV_MODE else "/opt/panel-api/.gen-jobs.lock")
+    ".gen-jobs.lock" if DEV_MODE else "/opt/panel-api/.gen-jobs.lock"
 )
 # Discovered per-model capabilities (radiance's answer — see the module
 # docstring). Keyed by model name (a name maps to one model file); the stored
 # path is the row's validity: a file swapped under the name re-probes.
 CAPS_PATH = Path(
-    os.environ.get("GEN_CAPS_PATH")
-    or ("gen-capabilities.json" if DEV_MODE else "/opt/panel-api/gen-capabilities.json")
+    "gen-capabilities.json" if DEV_MODE else "/opt/panel-api/gen-capabilities.json"
 )
 # The radiance configs — the deployed copy is the running truth; dev reads
 # the repo's.
-CONFIG_DIR = Path(
-    os.environ.get("GEN_CONFIG_DIR")
-    or ("/opt/panel/gpu-configs" if not DEV_MODE else "compose/gpu-configs")
-)
+CONFIG_DIR = Path("compose/gpu-configs" if DEV_MODE else "/opt/panel/gpu-configs")
 
 # ── the contracts ──────────────────────────────────────────────────────────
 # Purpose keys: what the UI/servitor say; the admin maps them to models in

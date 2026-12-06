@@ -49,9 +49,10 @@ DISK_MOUNTS = [m.strip() for m in os.environ.get("PANEL_DISK_MOUNTS", "/").split
 # LLM fallback router (llm.pietrasik.top → this service): gated by LLM_API_KEY;
 # the priority order lives in LLM_SETTINGS_PATH. See the LLM section below.
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_SETTINGS_PATH = Path(os.environ.get("LLM_SETTINGS_PATH") or "/opt/panel-api/settings.json")
-if DEV_MODE:  # local development: keep the file in the checkout, not /opt
-    LLM_SETTINGS_PATH = Path("llm-settings.json")
+# dev mode keeps the settings file in the checkout, not /opt
+LLM_SETTINGS_PATH = Path(
+    "llm-settings.json" if DEV_MODE else "/opt/panel-api/settings.json"
+)
 
 MANAGE_LABEL = "panel.manage"
 CATEGORY_LABEL = "panel.category"  # Services view group (collapsible); absent → "Other"
@@ -2126,8 +2127,7 @@ def gen_gate(
 
 
 GEN_ARTIFACT_DIR = Path(
-    os.environ.get("GEN_ARTIFACT_DIR")
-    or ("/models/gen-output" if not DEV_MODE else "gen-output")
+    "gen-output" if DEV_MODE else "/models/gen-output"
 )
 GEN_GC_INTERVAL_S = 6 * 3600  # artifact age-GC pass (the age itself: gc_days)
 GEN_SLOT_START_TIMEOUT_S = 600.0  # container start + engine boot budget per job
