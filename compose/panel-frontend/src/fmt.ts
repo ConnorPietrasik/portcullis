@@ -82,7 +82,12 @@ export function relTime(now: number, then: number | null, freshMs = 2000): strin
   // ≥ 1: a late sample that is under a second old reads "1s ago", never "0s ago"
   const s = Math.max(1, Math.floor(ms / 1000))
   if (s < 60) return `${s}s ago`
-  return `${Math.floor(s / 60)}m ago`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ago`
+  // like uptime/dur: two floored components per step, s → m → h → d
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h ${m % 60}m ago`
+  return `${Math.floor(h / 24)}d ${h % 24}h ago`
 }
 
 /** "3m 12s" — a job's queue/render span (nothing longer than a day matters).

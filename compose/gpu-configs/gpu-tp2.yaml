@@ -35,3 +35,4 @@ models:
     num-speculative-tokens: 3
     max-num-batched-tokens: 2048
     park: {ram: never}
+    ngram-placement: disk
