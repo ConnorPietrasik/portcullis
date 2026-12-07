@@ -20,6 +20,7 @@ import math
 import mimetypes
 import os
 import re
+import resource
 import secrets
 import subprocess
 import tempfile
@@ -714,6 +715,7 @@ def containers_cached() -> list[dict[str, Any]]:
 
 def invalidate_containers_cache() -> None:
     _containers_cache["data"] = None
+    _proc_names_cache["data"] = None
 
 
 def _err_detail(proc: subprocess.CompletedProcess) -> str:
@@ -742,6 +744,153 @@ def containers(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]
         if _cli_label_get(x.get("Labels") or "", MANAGE_LABEL) is not None
     ]
     return {"containers": managed}
+
+
+# ──────────────────────────── top processes ────────────────────────────
+# The /proc-only top: RSS per pid, CPU% as the Δ of utime+stime between
+# polls (null on the first sample — the same rate rule as everything else
+# here). Network is deliberately absent: the kernel keeps no per-process
+# byte counters, and attributing one would mean a privileged capture daemon
+# — a new privileged path for a nice-to-have.
+#
+# The endpoint is polled ONLY while the Overview's table is expanded (the
+# UI mounts the poll when the section opens), so an idle panel never pays
+# for it.
+
+PROCS_TOP_N = 50  # rows per metric; the response is their union (deduped by pid)
+
+try:
+    _PROC_HZ = float(os.sysconf("SC_CLK_TCK"))
+except (ValueError, OSError):
+    _PROC_HZ = 100.0
+_PROC_PAGE_MIB = resource.getpagesize() / 2**20
+
+# pid → (utime+stime jiffies, monotonic, starttime), for the CPU% delta.
+# starttime (stat field 22) identifies the process INSTANCE, so a pid the
+# kernel reused between polls doesn't report a bogus rate. Replaced wholesale
+# per poll so dead pids drop out; concurrent callers can race it, and a race
+# is a wrong rate, not a crash (same policy as _counters).
+_proc_prev: dict[int, tuple[float, float, float]] = {}
+
+# the 64-hex id after "docker/" (cgroupfs driver) or "docker-" (systemd driver)
+_CONTAINER_ID_RE = re.compile(r"docker[/-]([0-9a-f]{64})")
+
+
+def _container_id(cgroup_text: str) -> Optional[str]:
+    """The docker container id a /proc/<pid>/cgroup text names, or None for a
+    host process (a bare 64-hex could be any cgroup subsystem's id)."""
+    m = _CONTAINER_ID_RE.search(cgroup_text)
+    return m.group(1) if m else None
+
+
+# Container names change rarely, and each fetch costs a sudo panel-do
+# subprocess — the 3 s containers cache only caches successes, so it won't
+# throttle a failing docker. Fetch at most once per PROCS_NAMES_TTL; while
+# docker is unreachable, once per PROCS_NAMES_FAIL_TTL (short, so attribution
+# comes back quickly once docker does).
+_PROCS_NAMES_TTL = 60.0
+_PROCS_NAMES_FAIL_TTL = 10.0
+_proc_names_cache: dict[str, Any] = {"data": None, "at": 0.0, "ttl": _PROCS_NAMES_TTL}
+
+
+def _proc_container_names() -> dict[str, str]:
+    """12-hex short id → display name, best-effort: {} when docker is
+    unreachable — the table just loses its attribution, never the rows.
+    `docker ps` IDs are short while cgroups name the full id, so the join is
+    on the 12-char prefix."""
+    now = time.monotonic()
+    if _proc_names_cache["data"] is not None and now - _proc_names_cache["at"] < _proc_names_cache["ttl"]:
+        return _proc_names_cache["data"]
+    try:
+        raw = containers_cached()
+    except HTTPException:
+        _proc_names_cache["data"], _proc_names_cache["at"] = {}, now
+        _proc_names_cache["ttl"] = _PROCS_NAMES_FAIL_TTL
+        return {}
+    names = {x["ID"][:12]: _container_view(x)["name"] for x in raw if x.get("ID")}
+    _proc_names_cache["data"], _proc_names_cache["at"] = names, now
+    _proc_names_cache["ttl"] = _PROCS_NAMES_TTL
+    return names
+
+
+def _proc_samples(root: str = "/proc") -> list[tuple[int, str, float, float, int, Optional[str], float, float]]:
+    """(pid, name, jiffies, rss_mib, threads, container_id, monotonic, starttime)
+    for every readable pid — a pid that exits mid-read is skipped, never raised.
+    `root` exists for the tests (a fixture /proc tree)."""
+    now = time.monotonic()
+    try:
+        entries = [d for d in os.listdir(root) if d.isdigit()]
+    except OSError:
+        return []
+    out = []
+    for entry in entries:
+        try:
+            stat = Path(f"{root}/{entry}/stat").read_text()
+            # comm can contain spaces and parens — the fields start after the LAST ')'
+            close = stat.rindex(")")
+            name = stat[stat.index("(") + 1 : close]
+            f = stat[close + 2 :].split()
+            jiffies = float(int(f[11]) + int(f[12]))  # utime + stime (field 3 = f[0])
+            threads = int(f[17])
+            starttime = int(f[19])  # field 22 — identifies the process instance
+            resident = int(Path(f"{root}/{entry}/statm").read_text().split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        cid = _container_id(_rd(f"{root}/{entry}/cgroup", default="") or "")
+        out.append((int(entry), name, jiffies, round(resident * _PROC_PAGE_MIB), threads, cid, now, starttime))
+    return out
+
+
+def _proc_rows(
+    samples: list[tuple[int, str, float, float, int, Optional[str], float, float]],
+    prev: dict[int, tuple[float, float, float]],
+    names: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Samples + the previous poll → response rows. A pid the kernel reused
+    between polls (starttime changed, or jiffies went backwards) reports null,
+    like a first sample — never a bogus rate. A window under 1 s does too:
+    two callers polling close together (each poll replaces the shared
+    baseline) would otherwise yield a dt-tiny rate spike."""
+    out: list[dict[str, Any]] = []
+    for pid, name, jiffies, rss_mib, threads, cid, now, starttime in samples:
+        cpu_pct: Optional[float] = None
+        p = prev.get(pid)
+        if p is not None and p[2] == starttime and jiffies >= p[0] and now - p[1] >= 1.0:
+            cpu_pct = round((jiffies - p[0]) / _PROC_HZ / (now - p[1]) * 100.0, 1)
+        out.append({
+            "pid": pid,
+            "name": name,
+            "cpu_pct": cpu_pct,
+            "rss_mib": rss_mib,
+            "threads": threads,
+            "container": names.get(cid[:12]) if cid else None,
+        })
+    return out
+
+
+def _proc_union(rows: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """Top-N per metric, deduped by pid: the response is bounded by BOTH sorts,
+    so a busy box never ships its whole process table. The UI re-sorts."""
+    by_rss = sorted(rows, key=lambda r: r["rss_mib"], reverse=True)[:limit]
+    by_cpu = sorted(
+        (r for r in rows if r["cpu_pct"] is not None),
+        key=lambda r: r["cpu_pct"],  # non-null, filtered above
+        reverse=True,
+    )[:limit]
+    return sorted({r["pid"]: r for r in by_rss + by_cpu}.values(), key=lambda r: (-r["rss_mib"], -(r["cpu_pct"] or 0.0)))
+
+
+def _procs_top() -> list[dict[str, Any]]:
+    samples = _proc_samples()
+    global _proc_prev
+    rows = _proc_rows(samples, _proc_prev, _proc_container_names())
+    _proc_prev = {s[0]: (s[2], s[6], s[7]) for s in samples}
+    return _proc_union(rows, PROCS_TOP_N)
+
+
+@app.get("/api/procs")
+def procs(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    return {"ts": int(time.time()), "procs": _procs_top()}
 
 
 _STACK_SERVICES_TTL = 15.0  # the defined set only changes via make update / deploy

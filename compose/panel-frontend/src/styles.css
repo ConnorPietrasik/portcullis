@@ -1351,6 +1351,28 @@ pre.out.err {
   margin-left: auto;
 }
 
+/* ── Overview → processes: the /proc top table ── */
+.procs-t th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.procs-t th.sortable:hover,
+.procs-t th.sortable.on {
+  color: var(--fg);
+}
+
+.procs-t th.r,
+.procs-t td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.procs-t td:first-child,
+.procs-t th:first-child {
+  width: 1%;
+}
+
 /* ── narrow screens: the strip and rows re-flow, nothing is clipped ── */
 @media (max-width: 900px) {
   .gpus {

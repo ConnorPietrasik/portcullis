@@ -7,6 +7,7 @@ already-poisoned store is covered in test_gen_jobs (load_jobs)."""
 import asyncio
 import base64
 import json
+import time
 import zipfile
 
 import pytest
@@ -14,6 +15,118 @@ from fastapi import HTTPException
 
 import gen_jobs as g
 import main
+
+# ── /api/procs: the /proc-only top ────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (f"0::/docker/{'a' * 64}", "a" * 64),  # cgroupfs driver (v2)
+        (f"0::/system.slice/docker-{'b' * 64}.scope", "b" * 64),  # systemd driver
+        (f"4:pids:/docker/{'c' * 64}", "c" * 64),  # v1
+        ("0::/user.slice/user-1000.slice/session-1.scope", None),  # a host process
+        ("", None),
+    ],
+)
+def test_container_id(text, want):
+    assert main._container_id(text) == want
+
+
+def _fake_stat(pid: int, comm: str, utime: int, stime: int, threads: int, starttime: int) -> str:
+    # fields 3..23 after the comm; f[k] = field k+3 in /proc/<pid>/stat
+    f = ["0"] * 21
+    f[11] = str(utime)  # field 14
+    f[12] = str(stime)  # field 15
+    f[17] = str(threads)  # field 20
+    f[19] = str(starttime)  # field 22
+    return f"{pid} ({comm}) " + " ".join(f)
+
+
+def test_proc_samples_parses_stat_statm_cgroup(tmp_path):
+    # pins the field offsets of _proc_samples: comm with a space AND a close
+    # paren (fields start after the LAST ')'), utime+stime, threads, starttime,
+    # statm pages → MiB, the cgroup join — plus a non-pid dir (ignored) and an
+    # unreadable pid (skipped, never raised)
+    d = tmp_path / "4242"
+    d.mkdir()
+    (d / "stat").write_text(_fake_stat(4242, "weird ) comm", 300, 200, 8, 777))
+    (d / "statm").write_text("4242 512 100 100 1 0 4\n")
+    (d / "cgroup").write_text(f"0::/docker/{'a' * 64}\n")
+    (tmp_path / "not-a-pid").mkdir()
+    (tmp_path / "7").mkdir()  # no stat file → skipped
+    before = time.monotonic()
+    got = main._proc_samples(str(tmp_path))
+    after = time.monotonic()
+    assert len(got) == 1
+    pid, name, jiffies, rss_mib, threads, cid, now, starttime = got[0]
+    assert (pid, name, jiffies, threads, cid, starttime) == (4242, "weird ) comm", 500.0, 8, "a" * 64, 777)
+    assert rss_mib == round(512 * main._PROC_PAGE_MIB)
+    assert before <= now <= after
+
+
+# (pid, name, jiffies, rss_mib, threads, cid, monotonic, starttime)
+def test_proc_rows_delta_attribution_and_reuse():
+    prev = {42: (100.0, 0.0, 10.0), 7: (500.0, 0.0, 20.0), 9: (50.0, 0.0, 30.0), 13: (200.0, 0.6, 40.0)}
+    samples = [
+        (42, "python3", 150.0, 512, 8, "cid1", 1.0, 10.0),  # same instance → 50 jiffies / 1 s at 100 Hz → 50 %
+        (7, "nginx", 480.0, 256, 4, None, 1.0, 20.0),  # jiffies went backwards — a reused pid, not a negative rate
+        (9, "sshd", 80.0, 16, 1, "cid2", 1.0, 31.0),  # jiffies rose but starttime changed — reused pid
+        (11, "cron", 10.0, 16, 1, None, 1.0, 32.0),  # first sight → null, like every other rate
+        (13, "bash", 210.0, 16, 1, None, 1.0, 40.0),  # dt 0.4 s — too small a window for a rate → null
+    ]
+    rows = {r["pid"]: r for r in main._proc_rows(samples, prev, {"cid1": "LLM TP2", "cid2": "SearXNG"})}
+    assert rows[42]["cpu_pct"] == 50.0 and rows[42]["container"] == "LLM TP2"
+    assert rows[7]["cpu_pct"] is None and rows[7]["container"] is None
+    assert rows[9]["cpu_pct"] is None and rows[9]["container"] == "SearXNG"
+    assert rows[11]["cpu_pct"] is None
+    assert rows[13]["cpu_pct"] is None
+
+
+def test_proc_container_join_is_on_the_short_id(monkeypatch):
+    # docker ps IDs are 12-hex while /proc/<pid>/cgroup names the full 64 —
+    # the join must be on the prefix or every container renders as a host proc
+    monkeypatch.setattr(
+        main,
+        "containers_cached",
+        lambda: [{"ID": "a1b2c3d4e5f6", "Names": "/gen-tp1a", "Labels": ""}],
+    )
+    main._proc_names_cache["data"] = None  # the name cache outlives the monkeypatch
+    names = main._proc_container_names()
+    cid = main._container_id(f"0::/docker/{'a1b2c3d4e5f6' + '0' * 52}")
+    assert cid is not None and names.get(cid[:12]) == "gen-tp1a"
+
+
+def test_proc_container_names_negative_cache(monkeypatch):
+    # a failing docker must not re-spawn the sudo panel-do subprocess per procs
+    # poll — the failure is cached for PROCS_NAMES_FAIL_TTL
+    calls = []
+
+    def boom():
+        calls.append(1)
+        raise HTTPException(500, "docker down")
+
+    monkeypatch.setattr(main, "containers_cached", boom)
+    monkeypatch.setitem(main._proc_names_cache, "data", None)
+    monkeypatch.setitem(main._proc_names_cache, "ttl", main._PROCS_NAMES_TTL)
+    assert main._proc_container_names() == {}
+    assert main._proc_container_names() == {}  # cached failure — no second fetch
+    assert len(calls) == 1
+    assert main._proc_names_cache["ttl"] == main._PROCS_NAMES_FAIL_TTL
+
+
+def test_proc_union_caps_both_sorts_and_dedupes():
+    # 120 rows whose two metrics are anti-correlated, so the RSS top and the
+    # CPU top are disjoint: the union is exactly 2×limit, the middle is out
+    rows = [
+        {"pid": i, "name": f"p{i}", "cpu_pct": float(119 - i), "rss_mib": float(i), "threads": 1, "container": None}
+        for i in range(120)
+    ]
+    got = main._proc_union(rows, 50)
+    pids = {r["pid"] for r in got}
+    assert len(got) == 100
+    assert {0, 119} <= pids  # one top of each sort
+    assert not (set(range(50, 70)) & pids)  # neither top — out
 
 
 def test_video_tail_refuses_junk_progress(tmp_path, monkeypatch):

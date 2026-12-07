@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, overview, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video)
 └── screens/      # the captured PNGs
 ```
 
@@ -40,6 +40,8 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen.json
 #    gen — the composer → gallery (the variant picker on the two-set model,
 #             select all, a job modal, settings + prompts tabs)
 #    actions — the workbench (a run, the confirm dialog, an arg picker)
+#    overview — the Overview's processes panel expanded (the /proc top: sort
+#               by memory, then by cpu)
 #    aspect — the composer's frame retune across image/video
 #    gen-edit — the EDIT path: the model that reads pictures, attaching a source
 #             picture + a mask (real files through the picker's change event), the img chip

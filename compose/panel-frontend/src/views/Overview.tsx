@@ -2,6 +2,8 @@
 // The one page that answers "is the box okay?" without scrolling through
 // tables. Reading order is the order you'd ask the questions:
 //   host strip  → is anything on fire right now
+//   processes   → which processes eat the CPU + memory (collapsed by default
+//                 — /api/procs is polled only while it's open)
 //   GPU cards   → are the cards working, full, hot. Condensed by default —
 //                 one at-a-glance row per card (load with clocks and fan,
 //                 VRAM, junction with mem temp, power), the whole pool on
@@ -18,7 +20,7 @@ import { api } from '../api'
 import { usePoll } from '../usePoll'
 import { useHistory, seriesOf, tail } from '../history'
 import type { Sample } from '../history'
-import type { ActionResult, ContainerInfo, Disk, Gpu, LLMSettings, Metrics, Sensor, UpdatePreview, UpdateReport } from '../types'
+import type { ActionResult, ContainerInfo, Disk, Gpu, LLMSettings, Metrics, Proc, Sensor, UpdatePreview, UpdateReport } from '../types'
 import {
   axis,
   bitsPerSec,
@@ -93,15 +95,12 @@ function gpuState(util: number | null, junction: number | null): { label: string
 }
 
 /**
- * Condensed by default so the whole pool reads at a glance; this remembers,
- * per card, whether the user opened the full detail. Keyed by the physical
- * card — the same identity React keys the <GpuCard> by — so the remembered
- * state follows the device even if its ROCR index shifts between polls.
- * localStorage — survives tab switches and reloads, and a card the user
- * never expanded stays condensed.
+ * A remembered open/closed preference (localStorage — survives tab switches
+ * and reloads). The write is a side effect of `open`, so it lives in an
+ * effect — not in the setState updater, which React may invoke twice under
+ * StrictMode.
  */
-function useGpuOpen(card: string): [boolean, () => void] {
-  const key = `panel.ov.gpu.${card}`
+function useOpenPref(key: string): [boolean, () => void] {
   const [open, set] = useState(() => {
     try {
       return localStorage.getItem(key) === '1'
@@ -109,17 +108,24 @@ function useGpuOpen(card: string): [boolean, () => void] {
       return false
     }
   })
-  // The write is a side effect of `open`, so it lives in an effect — not in
-  // the setState updater, which React may invoke twice under StrictMode.
   useEffect(() => {
     try {
       localStorage.setItem(key, open ? '1' : '0')
     } catch {
-      /* storage unavailable — the card simply won't remember */
+      /* storage unavailable — the preference simply won't be remembered */
     }
   }, [key, open])
   const toggle = () => set((o) => !o)
   return [open, toggle]
+}
+
+/**
+ * Keyed by the physical card — the same identity React keys the <GpuCard> by
+ * — so the remembered state follows the device even if its ROCR index shifts
+ * between polls; a card the user never expanded stays condensed.
+ */
+function useGpuOpen(card: string): [boolean, () => void] {
+  return useOpenPref(`panel.ov.gpu.${card}`)
 }
 
 export default function Overview({ intervalMs }: { intervalMs: number }) {
@@ -245,6 +251,8 @@ export default function Overview({ intervalMs }: { intervalMs: number }) {
         {(swap.total_mib ?? 0) > 0 && <TileSwap swap={swap} hist={hist} windowN={windowN} intervalS={intervalS} />}
         <TileNet net={net} hist={hist} windowN={windowN} spanLabel={spanLabel} />
       </div>
+
+      <ProcessCard intervalMs={intervalMs} />
 
       {data != null && gpus.length === 0 && (
         <div className="panelish empty">
@@ -457,20 +465,7 @@ function UpdatesCard({
   onRun: (force: boolean) => void
   onRollback: () => void
 }) {
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem('panel.ov.updates') === '1'
-    } catch {
-      return false
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('panel.ov.updates', open ? '1' : '0')
-    } catch {
-      /* storage unavailable */
-    }
-  }, [open])
+  const [open, toggle] = useOpenPref('panel.ov.updates')
 
   const status = report?.state?.status
   const rows = report?.services ?? []
@@ -484,7 +479,7 @@ function UpdatesCard({
   return (
     <section className="panelish">
       <header>
-        <h3 onClick={() => setOpen(!open)} style={{ cursor: 'pointer' }} title="click to expand">
+        <h3 onClick={toggle} style={{ cursor: 'pointer' }} title={open ? 'click to collapse' : 'click to expand'}>
           updates {open ? '▾' : '▸'}
         </h3>
         <span className="note">
@@ -1052,6 +1047,112 @@ const emptyGpu: Sample['gpus'][string] = {
   power: null,
   fan: null,
   clock: null,
+}
+
+// ────────────────────────────── processes ──────────────────────────────
+// The /proc-only top: CPU + memory per pid, with the container each one runs
+// in (joined server-side from its cgroup). The poll lives INSIDE ProcTable,
+// which mounts only while expanded — a collapsed card costs zero requests.
+// No network column: the kernel keeps no per-process byte counters (the
+// note says so where the user would look for it).
+
+function ProcessCard({ intervalMs }: { intervalMs: number }) {
+  const [open, toggle] = useOpenPref('panel.ov.procs')
+  return (
+    <section className="panelish procs">
+      <header>
+        <h3 onClick={toggle} style={{ cursor: 'pointer' }} title={open ? 'click to collapse' : 'click to expand'}>
+          processes {open ? '▾' : '▸'}
+        </h3>
+        <span className="note">
+          {open
+            ? 'top CPU + memory — click a column to sort · network isn’t attributable per process from /proc'
+            : 'per-process CPU + memory — expand to start polling'}
+        </span>
+      </header>
+      {open && <ProcTable intervalMs={intervalMs} />}
+    </section>
+  )
+}
+
+type ProcSortKey = 'pid' | 'name' | 'container' | 'cpu_pct' | 'rss_mib'
+
+function ProcTable({ intervalMs }: { intervalMs: number }) {
+  const { data, error } = usePoll(() => api<{ procs: Proc[] }>('/procs'), Math.max(intervalMs, 3000))
+  const [sortKey, setSortKey] = useState<ProcSortKey>('rss_mib')
+  const [desc, setDesc] = useState(true)
+  const rows = data?.procs ?? []
+  const sorted = [...rows].sort((a, b) => {
+    const av = a[sortKey]
+    const bv = b[sortKey]
+    if (av == null && bv == null) return 0
+    if (av == null) return 1 // a null (cpu on the first sample) never sorts above a reading
+    if (bv == null) return -1
+    const c = typeof av === 'string' ? String(av).localeCompare(String(bv)) : (av as number) - (bv as number)
+    return desc ? -c : c
+  })
+  const pick = (key: ProcSortKey) => {
+    if (sortKey === key) setDesc(!desc)
+    else {
+      setSortKey(key)
+      setDesc(key === 'cpu_pct' || key === 'rss_mib')  // numbers read best biggest-first; pid/name/container ascending
+    }
+  }
+  const head = (key: ProcSortKey, label: string, right = false) => (
+    <th
+      className={`sortable${sortKey === key ? ' on' : ''}${right ? ' r' : ''}`}
+      onClick={() => pick(key)}
+      title={`sort by ${label}`}
+    >
+      {label} {sortKey === key ? (desc ? '▾' : '▴') : ''}
+    </th>
+  )
+  return (
+    <div className="sub">
+      {error && <div className="banner err">procs: {error}{data != null ? ' — showing the last good sample' : ''}</div>}
+      {data == null && !error && <p className="note">reading /proc…</p>}
+      {data != null && (
+        <table className="procs-t">
+          <thead>
+            <tr>
+              {head('pid', 'pid', true)}
+              {head('name', 'process')}
+              {head('container', 'container')}
+              {head('cpu_pct', 'cpu', true)}
+              {head('rss_mib', 'memory', true)}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((p) => (
+              <tr key={p.pid}>
+                <td className="num dim">{p.pid}</td>
+                <td>
+                  {p.name}
+                  {p.threads > 1 && <span className="dim"> ×{p.threads}</span>}
+                </td>
+                <td className="dim">{p.container ?? '—'}</td>
+                <td className="num">{num(p.cpu_pct, p.cpu_pct != null && p.cpu_pct < 10 ? 1 : 0)}{p.cpu_pct != null ? '%' : ''}</td>
+                <td className="num">{mem(p.rss_mib)}</td>
+              </tr>
+            ))}
+            {sorted.length === 0 && (
+              <tr>
+                <td colSpan={5} className="dim">
+                  no readable processes
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      )}
+      {data != null && (
+        <p className="note">
+          top {rows.length} by cpu + memory (server-capped) · cpu% is the Δ since the previous poll and can
+          exceed 100 on multithreaded processes
+        </p>
+      )}
+    </div>
+  )
 }
 
 // ────────────────────────────── storage ──────────────────────────────

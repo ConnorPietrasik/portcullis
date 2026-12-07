@@ -1,0 +1,5 @@
+[
+  { "name": "overview", "tab": "Overview", "wait": 2600 },
+  { "name": "overview-procs", "then": "(() => { const h=[...document.querySelectorAll('.procs > header h3')][0]; h?.click(); return 'ok' })()", "wait": 3500 },
+  { "name": "overview-procs-cpu", "then": "(() => { const th=[...document.querySelectorAll('.procs-t th.sortable')].find(x=>x.textContent.includes('cpu')); th?.click(); return 'ok' })()", "wait": 900 }
+]

@@ -126,6 +126,8 @@ curl -s http://172.17.0.1:8010/api/metrics
 # 401
 curl -s "${AUTH[@]}" http://172.17.0.1:8010/api/metrics
 # gpus/cpu/ram/swap/disks/net/sensors
+curl -s "${AUTH[@]}" http://172.17.0.1:8010/api/procs
+# top processes — same admin gate; the panel polls it only while the Overview's processes panel is expanded
 # From inside the edge network (a timeout here = the UFW rule for 8010 is wrong):
 docker run --rm --network edge curlimages/curl -s -m 5 http://172.17.0.1:8010/api/metrics
 ```
@@ -143,6 +145,7 @@ docker run --rm --network edge curlimages/curl -s -m 5 http://172.17.0.1:8010/ap
 Also from a browser logged in to Authelia (`https://panel.pietrasik.top`):
 * The Overview page (API data appears in the traces section over the first minute)
 * On the Overview page: each mount from `PANEL_DISK_MOUNTS` is one row with space, throughput and its drive's temperature. If a mount is missing, it shows a red row instead of showing the stats of another mount (journalctl -u panel-api will show a matching message)
+* On the Overview page: the processes panel is collapsed by default and costs nothing until expanded — expanding it starts polling `/api/procs` (top CPU + memory per pid, with container attribution joined from each pid's cgroup)
 * The Actions page contains all whitelisted `panel-do` actions (the UI is populated with the results of running `panel-do --list`)
 * The Services page lists the containers and services carrying the `panel.manage` label
 

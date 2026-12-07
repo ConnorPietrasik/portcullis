@@ -312,6 +312,46 @@ def containers() -> dict:
     return {"containers": rows}
 
 
+# (pid, name, container, base cpu %, base rss MiB, threads) — a believable
+# top on this box: the busy fleet workers, the edge stack, and the host's
+# own daemons. The poll jitters each row around its base; cpu None renders
+# the first-sample "—" state (a null cpu never sorts above a reading).
+PROCS_BASE = [
+    (813512, "radiance", "Gen TP1-A", 55.0, 28612, 41),
+    (813788, "radiance", "Gen TP1-B", 54.0, 28430, 41),
+    (812341, "radiance", "LLM TP2", 42.0, 31204, 44),
+    (812901, "radiance", "LLM TP2 1", 41.0, 31177, 44),
+    (611, "radiance", "Writer", 12.0, 27915, 39),
+    (655, "dockerd", None, 2.2, 892, 28),
+    (2201, "gunicorn", "SearXNG", 3.0, 312, 9),
+    (903, "traefik", "edge router", 1.5, 88, 17),
+    (978, "containerd-shim", None, 1.1, 38, 11),
+    (988001, "kworker", None, None, 24, 2),  # null cpu — the "—" state
+    (1042, "authelia", "panel-authelia-1", 0.8, 64, 6),
+    (2450, "node", "panel-panel-web-1", 0.5, 96, 11),
+    (412, "uvicorn", None, 0.6, 142, 5),  # panel-api itself
+    (48021, "python3", None, 0.3, 45, 2),  # the DDNS timer's tick
+    (1188, "nginx", "panel-portfolio-1", 0.2, 12, 4),
+    (1, "systemd", None, 0.1, 12, 1),
+    (1320, "sshd", None, 0.0, 8, 1),
+]
+
+
+def procs() -> dict:
+    rows = []
+    for pid, name, cont, cpu, rss, threads in PROCS_BASE:
+        rows.append({
+            "pid": pid,
+            "name": name,
+            "cpu_pct": None if cpu is None else round(max(0.0, cpu * RND.uniform(0.7, 1.3)), 1),
+            "rss_mib": int(rss * RND.uniform(0.997, 1.003)),
+            "threads": threads,
+            "container": cont,
+        })
+    rows.sort(key=lambda r: (-r["rss_mib"], -(r["cpu_pct"] or 0.0)))
+    return {"ts": int(time.time()), "procs": rows}
+
+
 def stack_services() -> dict:
     rows = [
         {"name": s, "image": img, "display": disp, "restart": "unless-stopped", "category": cat}
@@ -2038,6 +2078,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/metrics": metrics,
             "/api/health": lambda: {"ok": True, "dev": False, "ts": int(time.time())},
             "/api/containers": containers,
+            "/api/procs": procs,
             "/api/stack-services": stack_services,
             "/api/actions": actions,
             "/api/gpus": gpus,

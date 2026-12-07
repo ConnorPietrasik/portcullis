@@ -104,6 +104,20 @@ export interface Metrics {
   sensors: Sensor[]
 }
 
+// ── top processes (Overview → processes; see panel-api /api/procs) ──────
+
+export interface Proc {
+  pid: number
+  name: string
+  /** Δ of utime+stime between two /api/procs polls — null on the first sample
+   *  (and on a pid the kernel reused between polls) */
+  cpu_pct: number | null
+  rss_mib: number
+  threads: number
+  /** display name of the container this process runs in — null on the host */
+  container: string | null
+}
+
 export interface ContainerInfo {
   id: string
   name: string
