@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Connor Pietrasik — Software Engineer (full gallery)</title>
+<meta name="description" content="Connor Pietrasik, software engineer in Milpitas, CA. Web apps, APIs, Rust daemons, and a self-hosted home server fleet." />
+<style>
+  :root { --bg:#0b0d12; --fg:#f2f4f8; --dim:#9aa3b2; --line:#1f2530; --acc:#7cc7ff; }
+  * { box-sizing:border-box; }
+  html { scroll-snap-type:y proximity; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  a { color:var(--acc); text-decoration:none; } a:hover { text-decoration:underline; }
+  /* each slide is a viewport-ish panel */
+  .slide { min-height:92vh; scroll-snap-align:start; display:flex; align-items:center; padding:4rem 1.5rem; border-bottom:1px solid var(--line); }
+  .slide .in { max-width:64rem; margin:0 auto; width:100%; }
+  .kicker { font-size:.75rem; letter-spacing:.3em; text-transform:uppercase; color:var(--acc); margin:0 0 1rem; }
+  h1 { font-size:clamp(2.4rem, 8vw, 5rem); line-height:1.02; letter-spacing:-.03em; margin:0; font-weight:700; }
+  h2 { font-size:clamp(1.6rem, 4.5vw, 2.6rem); letter-spacing:-.02em; margin:0 0 1.2rem; }
+  .lead { font-size:1.15rem; color:var(--dim); max-width:44rem; margin:1.2rem 0 0; }
+  .contact { list-style:none; display:flex; flex-wrap:wrap; gap:.4rem 1.6rem; padding:0; margin:1.6rem 0 0; font-size:.95rem; }
+  .face { width:110px; height:110px; object-fit:cover; border-radius:50%; border:3px solid var(--line); margin-bottom:1.4rem; }
+  /* image slides */
+  .split { display:grid; gap:2rem; align-items:center; }
+  @media (min-width:56rem) { .split { grid-template-columns:minmax(0,7fr) minmax(0,5fr); } .split.flip .splitimg { order:2; } }
+  .splitimg img { display:block; width:100%; border-radius:12px; border:1px solid var(--line); }
+  p { margin:0 0 1rem; }
+  ul { margin:.4rem 0 0; padding-left:1.2rem; } li { margin:.35rem 0; }
+  .bigstat { font-size:clamp(3rem, 10vw, 6rem); font-weight:800; letter-spacing:-.04em; line-height:1; margin:0 0 .6rem; }
+  .bigstat .u { color:var(--acc); }
+  .stats { display:grid; gap:2rem; grid-template-columns:1fr; }
+  @media (min-width:44rem) { .stats { grid-template-columns:1fr 1fr 1fr; } }
+  .stat .l { color:var(--dim); margin:.3rem 0 0; }
+  .cols { columns:1; }
+  @media (min-width:48rem) { .cols { columns:2; column-gap:2.5rem; } }
+  .small { font-size:.9rem; }
+  .item { margin-bottom:1.2rem; break-inside:avoid; }
+  .item h3 { margin:0 0 .2rem; font-size:1.05rem; }
+  .item .meta { color:var(--dim); font-size:.82rem; margin:0 0 .4rem; }
+  .item p, .item ul { font-size:.9rem; }
+  footer { padding:2.5rem 1.5rem 3.5rem; text-align:center; color:var(--dim); font-size:.85rem; }
+</style>
+</head>
+<body>
+
+<section class="slide">
+  <div class="in" style="text-align:center;">
+    <img class="face" src="../photos/me-castle-sq.jpg" alt="Connor Pietrasik in front of Himeji Castle" />
+    <h1>Connor<br>Pietrasik</h1>
+    <p class="lead" style="margin-left:auto; margin-right:auto;">Software engineer in Milpitas, California. I build and run production systems end to end: web apps and APIs, Rust daemons, and a self-hosted home server fleet running local LLMs and GPU image/video generation.</p>
+    <ul class="contact" style="justify-content:center;">
+      <li><a href="mailto:connorgpietrasik@gmail.com">connorgpietrasik@gmail.com</a></li>
+      <li><a href="https://github.com/ConnorPietrasik">GitHub</a></li>
+      <li><a href="https://www.linkedin.com/in/connor-pietrasik/">LinkedIn</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <p class="kicker">By the numbers</p>
+    <div class="stats">
+      <div class="stat"><p class="bigstat">152<span class="u">/34</span></p><p class="l">people across families got personal holiday gifts through Kindness Is Magic in 2025 — the 2026 season is running now</p></div>
+      <div class="stat"><p class="bigstat">23</p><p class="l">whitelisted privileged actions behind Traefik + Authelia 2FA on my home-server panel, Portcullis</p></div>
+      <div class="stat"><p class="bigstat">7</p><p class="l">AMD GPUs serving local LLMs and image/video generation from one home-lab shelf</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <div class="split">
+      <div class="splitimg" style="display:grid; gap:1rem;">
+        <img src="../photos/kindness-is-magic.png" alt="Kindness Is Magic website screenshot" loading="lazy" />
+        <img src="../photos/kim-tables.jpg" alt="Tables of wrapped gifts at the charity's staging area" loading="lazy" />
+      </div>
+      <div>
+        <p class="kicker">Charity</p>
+        <h2><a href="https://kindnessismagic.love/home">Kindness Is Magic</a></h2>
+        <p>Website for a charity that gives personal holiday gifts; 152 people across 34 families in 2025. Developed using FastAPI, React, Traefik, Docker, PostgreSQL.</p>
+        <ul>
+          <li>GitHub Actions CI/CD: lint, typecheck, and Pytest/Vitest/Playwright suites on every push; version-tagged deploys gate on the full CI run, with pre-deploy DB backup and smoke checks</li>
+          <li>Post-launch: maintained in production and iterated on UX and new features</li>
+        </ul>
+        <p style="margin-top:.8rem;"><a href="https://github.com/ConnorPietrasik/kindness-is-magic">Source code</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <div class="split flip">
+      <div class="splitimg" style="display:grid; gap:1rem;">
+        <img src="../photos/server-diagonal.jpg" alt="Home server on a shelf" loading="lazy" />
+        <img src="../photos/portcullis-gpus.png" alt="Portcullis GPU fleet view screenshot" loading="lazy" />
+      </div>
+      <div>
+        <p class="kicker">Personal project</p>
+        <h2><a href="https://github.com/ConnorPietrasik/portcullis">Portcullis</a></h2>
+        <p>Self-hosted admin panel for my home server: dashboard and 23 whitelisted privileged actions behind Traefik + Authelia 2FA, plus a 7-GPU AMD fleet for local LLMs and image/video generation.</p>
+        <ul>
+          <li>FastAPI host service under systemd as an unprivileged user, GPU metrics from /sys, an LLM fallback router, and a generation job engine with per-slot caps</li>
+          <li>Self-healing DDNS: public IP decided by a 2-of-3 vote</li>
+          <li>Whole-stack doctor pass/fail checks, updates with snapshot + auto-rollback, and unattended auto-updates</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <div class="split">
+      <div class="splitimg"><img src="../photos/mech-council.webp" alt="Illustration of a council of robots seated around a table" loading="lazy" /></div>
+      <div>
+        <p class="kicker">Open source · PyPI 1000+</p>
+        <h2>mech-council &amp; Servitor</h2>
+        <p><a href="https://github.com/ConnorPietrasik/mech-council">mech-council</a> — a council of coding agents that review, plan, implement, or fix a project. Majority sign-off, evidence-based objections; each seat sandboxed in its own unprivileged user + mount namespace over a read-only project overlay.</p>
+        <p><a href="https://github.com/ConnorPietrasik/servitor">Servitor</a> — phone-first home assistant driving a coding agent in a dedicated KVM VM: chat, image generation, scripting, and a browser; a human can steer or abort at any point. Per-session headed Chromium with live CDP screencast frames.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <div class="split flip">
+      <div class="splitimg"><img src="../photos/renderer.png" alt="Ray-traced render" loading="lazy" /></div>
+      <div>
+        <p class="kicker">Personal project</p>
+        <h2>Ray-Tracing Renderer</h2>
+        <p><a href="https://github.com/ConnorPietrasik/renderer">Custom ray-tracing / ray-marching renderer</a> in C++: own vector and matrix math, camera, lights, SDF objects, Phong shading. Multithreaded (one std::thread per core, rows partitioned) with subpixel supersampling; soft shadows supported and configurable.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <p class="kicker">Also on the shelf</p>
+    <h2 style="font-size:1.6rem;">Smaller pieces, up close</h2>
+    <div class="stats" style="grid-template-columns:repeat(auto-fit, minmax(14rem, 1fr));">
+      <div class="stat" style="padding:0; border:0; text-align:left;">
+        <img src="../photos/wl-sniper.jpg" alt="The purple WLMouse mouse wl-sniper controls" loading="lazy" style="display:block; width:100%; border-radius:10px; border:1px solid var(--line);" />
+        <p class="l" style="margin-top:.5rem;"><a href="https://github.com/ConnorPietrasik/wl-sniper">wl-sniper</a> — Rust daemon, hold-to-sniper DPI for this exact mouse; crates.io</p>
+      </div>
+      <div class="stat" style="padding:0; border:0; text-align:left;">
+        <img src="../photos/promptrewriters.png" alt="PromptRewriters ComfyUI node graph" loading="lazy" style="display:block; width:100%; border-radius:10px; border:1px solid var(--line);" />
+        <p class="l" style="margin-top:.5rem;"><a href="https://github.com/ConnorPietrasik/ComfyUI-Prompt-Rewriters">PromptRewriters</a> — ComfyUI node pack, 600+ installs</p>
+      </div>
+      <div class="stat" style="padding:0; border:0; text-align:left;">
+        <img src="../photos/temp-control.webp" alt="The temperature control rig: Raspberry Pi, LCD, and fan" loading="lazy" style="display:block; width:100%; border-radius:10px; border:1px solid var(--line);" />
+        <p class="l" style="margin-top:.5rem;">Embedded Temperature Control System — Raspberry Pi + DHT11 + PWM fan + I2C LCD</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <div class="in">
+    <p class="kicker">The rest of the story</p>
+    <h2 style="font-size:1.6rem;">Work, education, skills</h2>
+    <div class="cols small">
+      <div class="item">
+        <h3>System Engineer — Milpitas Chamber of Commerce</h3>
+        <p class="meta">Milpitas · Feb 2024 – Present</p>
+        <ul>
+          <li>One of two paid employees; handle all technology for the organization (event streaming, device setup, networking, etc.)</li>
+          <li>Live-streamed member events on YouTube and delivered sponsor slideshows to venue TVs, including displays that couldn't play USB media</li>
+          <li>Took on bookkeeping after the previous bookkeeper left; now also handle HR and tax preparation</li>
+        </ul>
+      </div>
+      <div class="item">
+        <h3>IT Lead / Receiving Manager — Family Giving Tree</h3>
+        <p class="meta">San Jose · Dec 2022 – Jan 2024 (seasonal)</p>
+        <ul>
+          <li>Managed all technology including networking, security, and RFID</li>
+          <li>Trained and supervised volunteers to receive over 20,000 gifts</li>
+          <li>Tracked incoming gifts and wish cards via RFID during peak receiving season</li>
+          <li>Installed and operated security cameras and access locks where none previously existed</li>
+        </ul>
+      </div>
+      <div class="item">
+        <h3>Smaller pieces</h3>
+        <ul>
+          <li><a href="https://github.com/ConnorPietrasik/wl-sniper">wl-sniper</a> — Rust daemon, hold-to-sniper DPI; crates.io</li>
+          <li><a href="https://github.com/ConnorPietrasik/pi-write-prose">Pi Coding Agent Extensions</a> — npm + pi.dev, 1000+ installs</li>
+          <li><a href="https://github.com/ConnorPietrasik/ComfyUI-Prompt-Rewriters">PromptRewriters</a> — ComfyUI node pack, 600+ installs</li>
+          <li>Embedded Temperature Control System — Raspberry Pi + DHT11 + PWM fan + I2C LCD</li>
+          <li><a href="https://github.com/ConnorPietrasik/Teamify">Teamify</a> — RESTful team-finder, PHP (Slim) + MySQL</li>
+        </ul>
+      </div>
+      <div class="item">
+        <h3>Education &amp; certifications</h3>
+        <ul>
+          <li>San Jose State University — MS, Software Engineering · Fall 2023 – Spring 2025 · CS GPA: 3.79 · President's / Dean's Scholar</li>
+          <li>San Jose State University — BS, Computer Science (Minor in Business) · Fall 2020 – Spring 2022 · CS GPA 3.94, magna cum laude</li>
+          <li>De Anza College — AA, Network Programming · Fall 2018 – Summer 2020 · CS GPA 4.0, magna cum laude · also AS-T CS, AS-T Math, AA Systems Programming, AA Business Programming, AA Liberal Arts, COA C/C++ · Dean's List every quarter</li>
+          <li>CompTIA Security+ · 2025 · valid through 2028</li>
+        </ul>
+      </div>
+      <div class="item">
+        <h3>About</h3>
+        <p>Computers have been in my bloodline since they started: my grandfather worked on some of the earliest ones, and my father is a software engineer. I grew up editing Roblox scripts, then programming robots in Minecraft with the Computercraft mod, then making Minecraft mods of my own. Programming summer camps (iDTech) taught me things like basic cryptography and stenography. There has been pretty much no point in my life where I haven't been having fun making computers do stuff.</p>
+      </div>
+      <div class="item">
+        <h3>Skills</h3>
+        <p>Python; C++, TypeScript, Java, C, PHP, SQL, Lua, JavaScript, HTML, CSS, VB.NET · Linux, Git, Docker, Traefik, FastAPI, Flask, PostgreSQL, Agile Development, Network Security, AI, Local LLMs, Database Management, Multithreading, Virtualization</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>© 2026 Connor Pietrasik · Milpitas, California</footer>
+
+</body>
+</html>

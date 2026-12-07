@@ -1,46 +1,130 @@
 <!doctype html>
-<!-- Placeholder landing page for pietrasik.top. Replace with the real
-     portfolio whenever it exists — this file is bind-mounted read-only into
-     nginx:alpine (compose/docker-compose.yml → portfolio service). -->
+<!-- TEMPORARY portfolio vote page. Restores to the placeholder with
+     `git checkout -- compose/portfolio/index.html` and `make update`; the
+     pick/, photos/ and previews/ dirs are untracked extras (delete them here
+     AND in /opt/panel/portfolio — the deploy tar overwrites, never prunes). -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex" />
-  <title>pietrasik.top</title>
+  <title>Pick a portfolio &middot; pietrasik.top</title>
   <style>
-    :root { color-scheme: dark; }
+    :root { color-scheme: dark; --bg: #0f1115; --card: #161a21; --line: #242a34; }
     * { box-sizing: border-box; margin: 0; }
     body {
-      min-height: 100svh;
-      display: grid;
-      place-items: center;
-      background: #0f1115;
-      color: #e8eaf0;
+      background: var(--bg); color: #e8eaf0;
       font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
-      padding: 2rem;
+      padding: 2.5rem 1.25rem 4rem;
     }
-    main { max-width: 34rem; text-align: center; }
-    h1 {
-      font-size: clamp(1.8rem, 5vw, 2.6rem);
-      font-weight: 700;
-      letter-spacing: -0.02em;
+    header { max-width: 62rem; margin: 0 auto 2.5rem; }
+    h1 { font-size: clamp(1.7rem, 4.5vw, 2.4rem); letter-spacing: -0.02em; }
+    .rule { width: 4rem; height: 2px; background: #3ddc84; border: 0; margin: 1.1rem 0; }
+    header p { color: #9aa1ad; max-width: 46rem; }
+    header p strong { color: #e8eaf0; font-weight: 600; }
+    ol { list-style: none; max-width: 62rem; margin: 0 auto; display: grid; gap: 1.5rem; }
+    li {
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+      overflow: hidden; display: grid;
+      grid-template-columns: minmax(0, 30rem) minmax(0, 1fr);
     }
-    .rule {
-      width: 4rem; height: 2px;
-      background: #3ddc84;
-      border: 0; margin: 1.4rem auto;
+    li:nth-child(even) { direction: rtl; }
+    li:nth-child(even) > * { direction: ltr; }
+    figure { background: #0b0d11; border-right: 1px solid var(--line); }
+    li:nth-child(even) figure { border-right: 0; border-left: 1px solid var(--line); }
+    figure a { display: block; }
+    figure img { display: block; width: 100%; height: auto; }
+    .body { padding: 1.25rem 1.4rem 1.4rem; }
+    h2 { font-size: 1.15rem; letter-spacing: -0.01em; }
+    h2 span { color: #6f7783; font-variant-numeric: tabular-nums; margin-right: .4rem; }
+    .body p { color: #9aa1ad; margin: .5rem 0 0; font-size: .95rem; }
+    .meta { margin: .9rem 0 0; font-size: .9rem; }
+    .meta div { color: #9aa1ad; }
+    .meta b { color: #cfd5df; font-weight: 600; }
+    .vote { margin: 1.1rem 0 0; display: flex; flex-wrap: wrap; gap: .6rem; }
+
+    .vote a {
+      text-decoration: none; font-size: .9rem; font-weight: 600;
+      padding: .5rem .9rem; border-radius: 8px; border: 1px solid var(--line);
     }
-    p { color: #9aa1ad; }
-    footer { position: fixed; bottom: 1.2rem; font-size: 0.8rem; color: #565d68; }
+    .open { background: #3ddc84; border-color: #3ddc84 !important; color: #0b0d11 !important; }
+    footer { max-width: 62rem; margin: 3rem auto 0; color: #565d68; font-size: .85rem; }
+    @media (max-width: 700px) {
+      li, li:nth-child(even) { grid-template-columns: minmax(0, 1fr); direction: ltr; }
+      figure, li:nth-child(even) figure { border: 0; border-bottom: 1px solid var(--line); }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>pietrasik.top</h1>
+  <header>
+    <h1>Which version of my portfolio?</h1>
     <hr class="rule" />
-    <p>Something is taking shape here. The machines are humming; the site isn't ready yet.</p>
-  </main>
-  <footer>&copy; 2026 Connor Pietrasik</footer>
+    <p>I'm between four designs and can't pick. Click any screenshot (or <strong>Open it</strong>)
+       to see the full page, then please let me know which one is best! They're all mostly unpolished with LLM-text, so don't worry about the exact wording or what not; just trying to choose one direction to focus on rather than edit 4 times.</p>
+  </header>
+
+  <ol>
+    <li>
+      <figure><a href="pick/42-deck-v2.html"><img src="previews/42-deck-v2.png" alt="Deck v2 preview" /></a></figure>
+      <div class="body">
+        <h2><span>42</span>Deck v2</h2>
+        <p>Variant 27 plus a draggable “more shots” strip: GPU view, the mouse, the ComfyUI graph, gift tables, the temp rig.</p>
+        <div class="meta">
+          <div><b>Best for:</b> tactile feel, every photo shown</div>
+          <div><b>Risk:</b> two horizontal scrollers on one page</div>
+        </div>
+        <div class="vote">
+          <a class="open" href="pick/42-deck-v2.html">Open it &rarr;</a>
+        </div>
+      </div>
+    </li>
+
+    <li>
+      <figure><a href="pick/43-wiki-v2.html"><img src="previews/43-wiki-v2.png" alt="Encyclopedia v2 preview" /></a></figure>
+      <div class="body">
+        <h2><span>43</span>Encyclopedia v2</h2>
+        <p>Variant 38 with figures throughout: GPU view, gift tables, the mouse, the node graph, the rig — all cited.</p>
+        <div class="meta">
+          <div><b>Best for:</b> memorable and skimmable, illustrated</div>
+          <div><b>Risk:</b> figure density slows the article pace</div>
+        </div>
+        <div class="vote">
+          <a class="open" href="pick/43-wiki-v2.html">Open it &rarr;</a>
+        </div>
+      </div>
+    </li>
+
+    <li>
+      <figure><a href="pick/44-keynote-v2.html"><img src="previews/44-keynote-v2.png" alt="Keynote v2 preview" /></a></figure>
+      <div class="body">
+        <h2><span>44</span>Keynote v2</h2>
+        <p>Variant 37 with stacked image pairs on the KIM and Portcullis slides and a new “also on the shelf” slide for the small pieces.</p>
+        <div class="meta">
+          <div><b>Best for:</b> presentation impact, more photos</div>
+          <div><b>Risk:</b> even longer scroll</div>
+        </div>
+        <div class="vote">
+          <a class="open" href="pick/44-keynote-v2.html">Open it &rarr;</a>
+        </div>
+      </div>
+    </li>
+
+    <li>
+      <figure><a href="pick/47-launch.html"><img src="previews/47-launch.png" alt="Launch Page preview" /></a></figure>
+      <div class="body">
+        <h2><span>47</span>Launch Page</h2>
+        <p>A product launch page for the hire: stat row, feature rows with paired screenshots, changelog cards with the new photos.</p>
+        <div class="meta">
+          <div><b>Best for:</b> startup and product teams</div>
+          <div><b>Risk:</b> launch voice may grate on conservative readers</div>
+        </div>
+        <div class="vote">
+          <a class="open" href="pick/47-launch.html">Open it &rarr;</a>
+        </div>
+      </div>
+    </li>
+  </ol>
+
+  <footer>Temporary page &mdash; not the finished site. &copy; 2026 Connor Pietrasik</footer>
 </body>
 </html>
