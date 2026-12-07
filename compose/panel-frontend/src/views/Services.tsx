@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 import { usePoll } from '../usePoll'
+import { DashboardLink } from '../ui'
 import type { ActionResult, ContainerInfo, StackService } from '../types'
 
 // Grouping key: the panel.category compose label (RUNBOOK → "add an app").
@@ -179,18 +180,7 @@ export default function Services({ intervalMs }: { intervalMs: number }) {
                       </td>
                       <td className="muted">{c.status}</td>
                       <td className="btns">
-                        {/* running only — while the instance is down the /open bounce lands on a 502;
-                            private (gpu.private=true) instances have no host at all — no link */}
-                        {c.state === 'running' && c.service?.startsWith('gpu-') && !c.private && (
-                          <a
-                            href={`https://${c.service.slice(4)}.pietrasik.top/open`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="radiance dashboard"
-                          >
-                            dashboard ↗
-                          </a>
-                        )}
+                        <DashboardLink service={c.service} running={c.state === 'running'} isPrivate={c.private} />
                         <button onClick={() => act(c, 'start')}>start</button>
                         <button className="warn" onClick={() => act(c, 'restart')}>
                           restart

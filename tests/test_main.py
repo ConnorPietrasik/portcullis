@@ -212,6 +212,7 @@ def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
         "    labels:\n"
         "      - panel.manage=A\n"
         "      - gpu.cards=1\n"
+        "      - gpu.private=true\n"
         "    volumes:\n"
         "      - ./gpu-configs/seat.yaml:/etc/radiance/radiance.yaml:ro\n"
         "  gpu-b:\n"
@@ -223,6 +224,7 @@ def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
     assert defs["gpu-a"]["config"] == "seat.yaml"  # a seat file, not the service name
     assert defs["gpu-b"]["config"] == ""  # no mount → the fallback upstream
     assert (defs["gpu-a"]["display"], defs["gpu-b"]["cards"]) == ("A", 2)
+    assert (defs["gpu-a"]["private"], defs["gpu-b"]["private"]) == (True, False)
 
 
 # ── the negative prompt → radiance's request ─────────────────────────────────

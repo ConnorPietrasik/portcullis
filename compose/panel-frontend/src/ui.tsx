@@ -314,6 +314,29 @@ export function CopyBtn({ text, title = 'copy' }: { text: string; title?: string
   )
 }
 
+/**
+ * Link to a fleet instance's radiance dashboard (the /open bounce on its
+ * public host). Renders nothing while the instance is down (the bounce would
+ * land on a 502), for gpu.private=true instances (no host at all), and for
+ * non-fleet services — the gpu-<name> prefix IS the routing contract.
+ */
+export function DashboardLink({
+  service,
+  running,
+  isPrivate = false,
+}: {
+  service?: string
+  running: boolean
+  isPrivate?: boolean
+}) {
+  if (!running || isPrivate || !service?.startsWith('gpu-')) return null
+  return (
+    <a href={`https://${service.slice(4)}.pietrasik.top/open`} target="_blank" rel="noreferrer" title="radiance dashboard">
+      dashboard ↗
+    </a>
+  )
+}
+
 export function Pill({ tone = 'muted', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
     <span className={`pill t-${tone}`} title={title}>

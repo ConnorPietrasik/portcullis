@@ -1695,6 +1695,7 @@ def _gpu_pool_view(
                 "state": st,
                 "running": st in gpu_pool.HOLDING_STATES,
                 "autostart": name in ledger["autostart"],
+                "private": bool(d.get("private")),
             }
         )
     by_name = {i["name"]: i for i in instances}
@@ -2277,8 +2278,8 @@ def _gen_enhance_target(settings: dict[str, Any], instances: dict[str, Any]) -> 
 
 def _fleet_defs_dev() -> list[dict[str, Any]]:
     """DEV_MODE fleet defs from the repo's compose file (name + gpu.cards +
-    panel.manage + the mounted config) — the local stand-in for panel-do
-    gpu-fleet (which needs the server's sudo)."""
+    panel.manage + gpu.private + the mounted config) — the local stand-in
+    for panel-do gpu-fleet (which needs the server's sudo)."""
     import re as _re
 
     try:
@@ -2297,6 +2298,7 @@ def _fleet_defs_dev() -> list[dict[str, Any]]:
                 "cards": int(cards.group(1)) if cards else 1,
                 "display": manage.group(1).strip() if manage else name,
                 "config": cfg.group(1) if cfg else "",
+                "private": "gpu.private=true" in block,
             }
         )
     return out

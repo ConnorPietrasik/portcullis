@@ -177,6 +177,8 @@ export interface LlmGpuInstance {
   state: string
   running: boolean
   autostart: boolean
+  /** gpu.private=true — a fleet instance with no public host: no dashboard link */
+  private: boolean
 }
 
 export interface GpuPool {

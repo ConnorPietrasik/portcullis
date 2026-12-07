@@ -1,4 +1,3 @@
-Make panelUI gen go beyond minutes; hours and days required.
 Make even the machine gen endpoint able to evict the LLM instance holding the needed cards
 Add SeedVR2 for image/video upscaling
 Add LoRA support?

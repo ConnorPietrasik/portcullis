@@ -5,7 +5,7 @@
 import { Fragment, useState } from 'react'
 import { api } from '../api'
 import { usePoll } from '../usePoll'
-import { Meter } from '../ui'
+import { DashboardLink, Meter } from '../ui'
 import { mem, num } from '../fmt'
 import type { Gpu, GpuPool, LlmGpuInstance, Metrics } from '../types'
 
@@ -446,6 +446,7 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
                       />
                     </td>
                     <td className="btns">
+                      <DashboardLink service={inst.name} running={inst.running} isPrivate={inst.private} />
                       {inst.running ? (
                         <button
                           className="danger"

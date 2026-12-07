@@ -93,6 +93,9 @@ INSTANCES = [
     ("gpu-gentp2", "Gen TP2", 2, [5, 6], None, "exited", False),
     ("gpu-writer", "Writer", 1, [4], [4], "running", True),
 ]
+# gpu.private=true instances (no public host → no dashboard link), same set
+# as the CONTAINERS private flag
+PRIVATE_INSTANCES = {n for _d, n, _i, _s, _st, _c, priv in CONTAINERS if n.startswith("gpu-") and priv}
 
 # The action registry, verbatim from panel-do/main.go (sorted, like --list).
 ACTIONS = [
@@ -361,6 +364,7 @@ def gpus() -> dict:
             {
                 "name": n, "display": d, "cards_needed": cn, "assigned": a, "holding": hld,
                 "state": st, "running": st == "running", "autostart": auto,
+                "private": n in PRIVATE_INSTANCES,
             }
             for n, d, cn, a, hld, st, auto in ordered + rest
         ],

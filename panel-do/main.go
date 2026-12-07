@@ -270,7 +270,8 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 		Name    string `json:"name"`
 		Display string `json:"display"`
 		Cards   int    `json:"cards"`
-		Config  string `json:"config"` // the radiance config the block mounts (basename)
+		Config  string `json:"config"`  // the radiance config the block mounts (basename)
+		Private bool   `json:"private"` // gpu.private=true — no public host, so the panel renders no dashboard link
 	}
 	res := []inst{}
 	for name, s := range cfg.Services {
@@ -298,7 +299,7 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 				break
 			}
 		}
-		res = append(res, inst{name, display, cards, config})
+		res = append(res, inst{name, display, cards, config, composeLabel(s.Labels, "gpu.private") == "true"})
 	}
 	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 	enc, err := json.Marshal(res)
