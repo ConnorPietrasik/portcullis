@@ -14,9 +14,12 @@ models:
   # fully unloaded (park: {ram: never} — no host-RAM copy: the shared scarce
   # resource), so its next call pays a cold load from the .rad. A running
   # model yields only when the other one is called.
+  # `default` is a virtual id, not a model: rides whichever member is resident,
+  # cold-loads the first preference only when neither is up.
+  default:
+    pool: [Qwen3.8-27B, Qwen4-35B]
   Qwen3.8-27B:
     model: /models/llm/qwen3.8-27b-iq6r-s-v4.rad
-    aliases: [default] # stays on the 27B; Qwen4-35B is addressed by entry name
     tp: 2
     max-num-seqs: 6
     max-model-len: 250000

@@ -12,9 +12,12 @@ scheduler:
   drain-timeout: 600s  # the swapped-out model's in-flight work gets 10m to finish, then is ended (default 30s kills a long response mid-stream)
   load-timeout: 900s  # spans the 600s drain + a cold load (code default 120s)
 models:
+  # `default` is a virtual id, not a model: rides whichever member is resident,
+  # cold-loads the first preference only when neither is up.
+  default:
+    pool: [Writer, Uncensored]
   Writer:
     model: /models/llm/hemmingway-1.5-iq4r-s-tool-tail-mtp-gptq.rad
-    aliases: [default]
     tp: 1
     max-model-len: 200000
     max-num-seqs: 8

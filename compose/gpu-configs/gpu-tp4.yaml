@@ -5,9 +5,11 @@ server:
 memory:
   gpu-headroom-mib: 96
 models:
+  # Virtual id (same name on every llm seat): routes to whichever member is resident.
+  default:
+    pool: [Qwen3.8-Flash-Next]
   Qwen3.8-Flash-Next:
     model: /models/llm/qwen3.8-next-flash-iqr-v4.rad
-    aliases: [default]
     tp: 4
     max-num-seqs: 10
     max-model-len: 250000 # deliberate — upstream's rows run 200000
