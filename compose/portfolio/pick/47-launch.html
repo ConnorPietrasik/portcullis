@@ -4,8 +4,8 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
-<title>Connor Pietrasik — Launch Page</title>
-<meta name="description" content="Connor Pietrasik, software engineer in Milpitas, CA. Web apps, APIs, Rust daemons, and a self-hosted home server fleet." />
+<title>Connor Pietrasik — Software Engineer</title>
+<meta name="description" content="Connor Pietrasik, software engineer in Milpitas, CA. Web apps, APIs, Rust daemons, and a self-hosted home server." />
 <style>
   :root { --bg:#0f1115; --panel:#161a21; --fg:#eef1f6; --dim:#98a2b3; --line:#252b36; --acc:#ff6b35; --acc2:#4fd1c5; }
   * { box-sizing:border-box; }
@@ -13,30 +13,26 @@
   a { color:var(--acc2); text-decoration:none; } a:hover { text-decoration:underline; }
   .wrap { max-width:64rem; margin:0 auto; padding:0 1.25rem 4rem; }
   /* hero */
-  .hero { text-align:center; padding:4rem 0 2.5rem; }
-  .badge { display:inline-flex; align-items:center; gap:.5rem; background:var(--panel); border:1px solid var(--line); border-radius:99px; padding:.35rem 1rem; font-size:.8rem; color:var(--dim); }
-  .badge .fire { color:var(--acc); }
+  .hero { text-align:center; padding:4rem 0 1.2rem; }
+  .avatar { display:block; width:120px; height:120px; border-radius:50%; margin:0 auto 1.2rem; border:1px solid var(--line); background:url(../photos/me-castle-sq.jpg) 50% 50% / 100% no-repeat; }
   h1 { font-size:clamp(2.2rem, 7vw, 4rem); letter-spacing:-.03em; margin:1.2rem 0 .4rem; }
   .tagline { color:var(--dim); max-width:42rem; margin:0 auto; font-size:1.1rem; }
   .cta { margin-top:1.6rem; display:flex; flex-wrap:wrap; justify-content:center; gap:.7rem; }
+  .specs { display:flex; flex-wrap:wrap; justify-content:center; gap:.6rem; margin-top:.6rem; }
+  .spec { background:var(--panel); border:1px solid var(--line); border-radius:99px; padding:.4rem 1rem; font-size:.84rem; color:var(--dim); }
   .btn { background:var(--acc); color:#16090a; font-weight:700; padding:.65rem 1.4rem; border-radius:10px; }
   .btn.ghost { background:transparent; color:var(--fg); border:1px solid var(--line); }
   .btn:hover { text-decoration:none; filter:brightness(1.08); }
   /* feature rows */
   section { margin-top:3.5rem; }
+  .specs + section { margin-top:4.5rem; }
   h2 { font-size:1.5rem; letter-spacing:-.01em; margin:0 0 .4rem; }
-  .kick { font-size:.75rem; letter-spacing:.24em; text-transform:uppercase; color:var(--acc); margin:0 0 .5rem; }
   .feat { display:grid; gap:1.6rem; align-items:center; margin-top:1.4rem; }
   @media (min-width:56rem) { .feat { grid-template-columns:minmax(0,6fr) minmax(0,5fr); } .feat.flip .featimg { order:2; } }
   .featimg img { display:block; width:100%; border-radius:14px; border:1px solid var(--line); }
   .feat p { margin:0 0 .8rem; }
   .feat ul { margin:.3rem 0 0; padding-left:1.15rem; } li { margin:.3rem 0; }
   .stack { color:var(--dim); font-size:.8rem; margin-top:.6rem; }
-  .stats { display:grid; gap:1rem; grid-template-columns:1fr; margin-top:1.4rem; }
-  @media (min-width:44rem) { .stats { grid-template-columns:repeat(4, 1fr); } }
-  .stat { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1rem; text-align:center; }
-  .stat .n { font-size:1.7rem; font-weight:800; color:var(--acc2); }
-  .stat .l { color:var(--dim); font-size:.78rem; margin-top:.2rem; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:1.1rem 1.25rem; margin-top:1rem; }
   .card h3 { margin:0 0 .3rem; font-size:1.05rem; }
   .card .meta { color:var(--dim); font-size:.84rem; margin:0 0 .5rem; }
@@ -50,26 +46,24 @@
 <div class="wrap">
 
 <header class="hero">
-  <span class="badge"><span class="fire">▲</span> Launching: a software engineer, available now</span>
+  <div class="avatar" role="img" aria-label="Connor Pietrasik in front of Kumamoto Castle"></div>
   <h1>Connor Pietrasik</h1>
   <p class="tagline">I build and run production systems end to end: web apps and APIs, Rust daemons, and a self-hosted home server running local LLMs and GPU image/video generation.</p>
   <div class="cta">
-    <a class="btn" href="mailto:connorgpietrasik@gmail.com">Hire this</a>
-    <a class="btn ghost" href="https://github.com/ConnorPietrasik">See the source</a>
+    <a class="btn" href="mailto:connorgpietrasik@gmail.com">Hire me</a>
+    <a class="btn ghost" href="https://github.com/ConnorPietrasik">GitHub</a>
     <a class="btn ghost" href="https://www.linkedin.com/in/connor-pietrasik/">LinkedIn</a>
   </div>
-  <p class="tagline" style="margin-top:1rem; font-size:.9rem;">Milpitas, California</p>
 </header>
 
-<div class="stats">
-  <div class="stat"><div class="n">152/34</div><div class="l">people / families gift-covered in 2025</div></div>
-  <div class="stat"><div class="n">23</div><div class="l">whitelisted actions, 2FA-gated</div></div>
-  <div class="stat"><div class="n">7</div><div class="l">AMD GPUs</div></div>
-  <div class="stat"><div class="n">1000+</div><div class="l">downloads &amp; installs across registries</div></div>
+<div class="specs">
+  <span class="spec">Available · 2 weeks' notice</span>
+  <span class="spec">US citizen · no sponsorship</span>
+  <span class="spec">Security+ (2025, valid through 2028)</span>
+  <span class="spec">MS Software Engineering, SJSU</span>
 </div>
 
 <section>
-  <p class="kick">Feature one</p>
   <h2><a href="https://kindnessismagic.love/home">Kindness Is Magic</a> — software with real users</h2>
   <div class="feat">
     <div class="featimg"><img src="../photos/kindness-is-magic.png" alt="Kindness Is Magic website screenshot" loading="lazy" /></div>
@@ -77,7 +71,7 @@
       <p>Website for a charity that gives personal holiday gifts; 152 people across 34 families in 2025 and currently running the 2026 season. Built end to end with FastAPI, React, Traefik, Docker, and PostgreSQL.</p>
       <ul>
         <li>GitHub Actions CI/CD: lint, typecheck, and Pytest/Vitest/Playwright suites on every push; version-tagged deploys gate on the full CI run, with pre-deploy DB backup and smoke checks</li>
-        <li>Post-launch: maintained in production and iterated on UX and new features</li>
+        <li>Iterated on UX and new features post-launch</li>
       </ul>
       <p class="stack"><a href="https://github.com/ConnorPietrasik/kindness-is-magic">Source on GitHub</a></p>
     </div>
@@ -91,12 +85,11 @@
 </section>
 
 <section>
-  <p class="kick">Feature two</p>
-  <h2><a href="https://github.com/ConnorPietrasik/portcullis">Portcullis</a> — my home server, productized</h2>
+  <h2><a href="https://github.com/ConnorPietrasik/portcullis">Portcullis</a> — my home server, 224 GiB of local AI</h2>
   <div class="feat">
     <div class="featimg"><img src="../photos/portcullis-panel.png" alt="Portcullis admin panel screenshot" loading="lazy" /></div>
     <div>
-      <p>Self-hosted admin panel for my home server: dashboard and 23 whitelisted privileged actions behind Traefik + Authelia 2FA, plus a 7-GPU AMD fleet for local LLMs and image/video generation.</p>
+      <p>Self-hosted admin panel for my home server: dashboard and 23 whitelisted privileged actions behind Traefik + Authelia 2FA, plus 7 AMD R9700s for local LLMs and image/video generation.</p>
       <ul>
         <li>FastAPI host service under systemd as an unprivileged user, GPU metrics from /sys, an LLM fallback router, and a generation job engine with per-slot caps</li>
         <li>Self-healing DDNS: public IP decided by a 2-of-3 vote</li>
@@ -106,15 +99,14 @@
     </div>
   </div>
   <div class="feat flip" style="margin-top:1.2rem;">
-    <div class="featimg"><img src="../photos/portcullis-gpus.png" alt="Portcullis GPU fleet view screenshot" loading="lazy" /></div>
+    <div class="featimg"><img src="../photos/portcullis-gpus.png" alt="Portcullis GPU view screenshot" loading="lazy" /></div>
     <div>
-      <p>The GPU view: every instance in the fleet, its model, and its health — the panel watches what it manages.</p>
+      <p>The GPU view: every instance in the pool, its model, and its health — the panel watches what it manages.</p>
     </div>
   </div>
 </section>
 
 <section>
-  <p class="kick">Feature three</p>
   <h2>Agents, daemons, and photons</h2>
   <div class="feat">
     <div class="featimg"><img src="../photos/mech-council.webp" alt="Illustration of a council of robots seated around a table" loading="lazy" /></div>
@@ -132,7 +124,6 @@
 </section>
 
 <section>
-  <p class="kick">Changelog &amp; smaller releases</p>
   <h2>Everything else that shipped</h2>
   <div class="duo">
     <div class="card">
@@ -162,7 +153,6 @@
 </section>
 
 <section>
-  <p class="kick">The team behind it</p>
   <h2>Work &amp; education</h2>
   <div class="duo">
     <div class="card">
