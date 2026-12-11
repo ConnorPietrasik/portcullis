@@ -8,6 +8,11 @@ no network.
 The exported document describes routes, query/path params, request bodies and
 response bodies (panel-api/schemas.py — documented through `responses=`, not
 enforced, so it can never change what a route sends).
+
+Every operation carries its door as a tag (`admin` / `machine`; the two
+ungated ones — liveness probe, root sanity — are `public`) because
+openapi-generator's `apis=` filter is an include-list: a client that cannot
+reach the edge segment generates with `apis=Admin` and never sees /machine.
 """
 from __future__ import annotations
 

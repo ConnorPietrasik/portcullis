@@ -7,6 +7,9 @@
   "paths": {
     "/api/metrics": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Metrics",
         "operationId": "metrics_api_metrics_get",
         "parameters": [
@@ -108,6 +111,9 @@
     },
     "/api/health": {
       "get": {
+        "tags": [
+          "public"
+        ],
         "summary": "Health",
         "operationId": "health_api_health_get",
         "responses": {
@@ -129,6 +135,9 @@
     },
     "/api/containers": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Containers",
         "operationId": "containers_api_containers_get",
         "parameters": [
@@ -250,6 +259,9 @@
     },
     "/api/procs": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Procs",
         "operationId": "procs_api_procs_get",
         "parameters": [
@@ -351,6 +363,9 @@
     },
     "/api/stack-services": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Stack Services",
         "operationId": "stack_services_api_stack_services_get",
         "parameters": [
@@ -472,6 +487,9 @@
     },
     "/api/containers/{cid}/{action}": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Container Action",
         "operationId": "container_action_api_containers__cid___action__post",
         "parameters": [
@@ -631,6 +649,9 @@
     },
     "/api/actions": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Actions",
         "operationId": "actions_api_actions_get",
         "parameters": [
@@ -742,6 +763,9 @@
     },
     "/api/action/{name}": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Run Action",
         "operationId": "run_action_api_action__name__post",
         "parameters": [
@@ -902,6 +926,9 @@
     },
     "/api/update": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Update Run",
         "operationId": "update_run_api_update_post",
         "parameters": [
@@ -1031,6 +1058,9 @@
         }
       },
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Update Status",
         "operationId": "update_status_api_update_get",
         "parameters": [
@@ -1152,6 +1182,9 @@
     },
     "/api/update/rollback": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Update Rollback",
         "operationId": "update_rollback_api_update_rollback_post",
         "parameters": [
@@ -1273,6 +1306,9 @@
     },
     "/api/update/preview": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Update Preview",
         "operationId": "update_preview_api_update_preview_get",
         "parameters": [
@@ -1394,6 +1430,9 @@
     },
     "/": {
       "get": {
+        "tags": [
+          "public"
+        ],
         "summary": "Root",
         "operationId": "root__get",
         "responses": {
@@ -1417,6 +1456,9 @@
     },
     "/api/settings/llm": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Llm Settings Get",
         "operationId": "llm_settings_get_api_settings_llm_get",
         "parameters": [
@@ -1536,6 +1578,9 @@
         }
       },
       "put": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Llm Settings Put",
         "operationId": "llm_settings_put_api_settings_llm_put",
         "parameters": [
@@ -1677,6 +1722,9 @@
     },
     "/api/gpus": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus View",
         "operationId": "gpus_view_api_gpus_get",
         "parameters": [
@@ -1798,6 +1846,9 @@
     },
     "/api/gpus/assign": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Assign",
         "description": "Assign cards and (re)create the instance on them \u2014 GPU env only exists\nat container creation, so \"set cards\" and \"run on them\" are one\noperation. Running instance \u2192 brief downtime (the model reloads).",
         "operationId": "gpus_assign_api_gpus_assign_post",
@@ -1950,6 +2001,9 @@
     },
     "/api/gpus/start": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Start",
         "description": "GPU-aware start (also the create+start path for a container-less\ninstance): the saved set when it is free, else the lowest free set \u2014\nnever a raw `docker start`, which would reuse the create-time env and\ncould resurrect cards another instance now owns. A conflict with an IDLE\ngen slot yields to the start (that slot is stopped \u2014 it is idle, nothing\nin flight); a lane the yield can't cover (a busy holder, an LLM occupant,\na fenced card, a short pool) is not stopped into \u2014 the start fails with\nthe shortage named.",
         "operationId": "gpus_start_api_gpus_start_post",
@@ -2102,6 +2156,9 @@
     },
     "/api/gpus/stop": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Stop",
         "description": "Stop (container kept \u2014 the panel starts it again; cards free on exit).\nThe ledger's assignment is untouched: a later start re-uses it when free.",
         "operationId": "gpus_stop_api_gpus_stop_post",
@@ -2254,6 +2311,9 @@
     },
     "/api/gpus/autostart": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Autostart",
         "description": "Toggle the boot-autostart list (applied by gpu-autostart.service on\nboot, in list order; overlaps are resolved there by re-grabbing).",
         "operationId": "gpus_autostart_api_gpus_autostart_post",
@@ -2396,6 +2456,9 @@
     },
     "/api/gpus/order": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Order",
         "description": "Persist the instances' display order (drag-reorder on the GPUs page) \u2014\npresentation only; names outside the current fleet are dropped on write.",
         "operationId": "gpus_order_api_gpus_order_post",
@@ -2538,6 +2601,9 @@
     },
     "/api/gpus/reserve": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Reserve",
         "description": "Reserve a card. The BDF is captured at reserve time: the view WARNS\nwhen the tile's BDF later moves \u2014 a card add/remove renumbers the tiles,\nso an un-warned reservation could point at the wrong physical card.\nRe-reserving the same owner re-records it.",
         "operationId": "gpus_reserve_api_gpus_reserve_post",
@@ -2680,6 +2746,9 @@
     },
     "/api/gpus/unreserve": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gpus Unreserve",
         "description": "Remove a reservation \u2014 the card rejoins the auto-grab pool for everyone.",
         "operationId": "gpus_unreserve_api_gpus_unreserve_post",
@@ -2822,6 +2891,9 @@
     },
     "/api/gen": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Overview",
         "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
         "operationId": "gen_overview_api_gen_get",
@@ -2960,6 +3032,9 @@
     },
     "/api/gen/jobs": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Job Create",
         "operationId": "gen_job_create_api_gen_jobs_post",
         "parameters": [
@@ -3109,6 +3184,9 @@
         }
       },
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Jobs List",
         "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
         "operationId": "gen_jobs_list_api_gen_jobs_get",
@@ -3277,6 +3355,9 @@
     },
     "/api/gen/jobs/{jid}": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Job Get",
         "description": "The FULL record \u2014 the page's card projection's other half: the modal\nand the remix fetch it per id for a terminal job (a clipped prompt is\nexactly what they must never show). Not _gen_conditional: nothing\nrevalidates it (no ETag), but no-cache \u2014 an aggressive cache must not\nserve a stale copy of a record the store has since deleted. 404 also\nanswers a job OUTSIDE the caller's namespace (the machine door sees its\nown jobs only) \u2014 never 403: ids are guessable, so no existence leak.",
         "operationId": "gen_job_get_api_gen_jobs__jid__get",
@@ -3393,6 +3474,9 @@
         }
       },
       "delete": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Job Delete",
         "operationId": "gen_job_delete_api_gen_jobs__jid__delete",
         "parameters": [
@@ -3513,6 +3597,9 @@
     },
     "/api/gen/jobs/remove": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Jobs Remove",
         "description": "Batch cancel/delete \u2014 every id through the same _gen_remove path as the\nsingle endpoint (in flight or queued \u2192 cancel, terminal \u2192 record + files).\nNo cap: the selection is what the operator picked, and the store bounds\nit. Every id gets an answer \u2014 an unknown one fails per id, never aborting\nthe rest.",
         "operationId": "gen_jobs_remove_api_gen_jobs_remove_post",
@@ -3635,6 +3722,9 @@
     },
     "/api/gen/jobs/archive": {
       "post": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Jobs Archive",
         "description": "Batch download: the selected jobs' artifacts in one ZIP (stored, not\ndeflated \u2014 PNG/MP4 are already compressed) plus a prompts.txt manifest; an\nedit's source pictures ride along. No size cap (the selection is explicit;\nthe store bounds it); files gone from disk are skipped; nothing to pack is\na 404.",
         "operationId": "gen_jobs_archive_api_gen_jobs_archive_post",
@@ -3775,6 +3865,9 @@
     },
     "/api/gen/jobs/{jid}/content": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Job Content",
         "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
         "operationId": "gen_job_content_api_gen_jobs__jid__content_get",
@@ -3934,6 +4027,9 @@
     },
     "/api/gen/settings": {
       "get": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Settings Get",
         "operationId": "gen_settings_get_api_gen_settings_get",
         "parameters": [
@@ -4053,6 +4149,9 @@
         }
       },
       "put": {
+        "tags": [
+          "admin"
+        ],
         "summary": "Gen Settings Put",
         "operationId": "gen_settings_put_api_gen_settings_put",
         "parameters": [
@@ -4194,6 +4293,9 @@
     },
     "/machine/gen": {
       "get": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Overview",
         "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
         "operationId": "machine_overview_machine_gen_get",
@@ -4300,6 +4402,9 @@
     },
     "/machine/gen/jobs": {
       "post": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Job Create",
         "operationId": "machine_job_create_machine_gen_jobs_post",
         "parameters": [
@@ -4417,6 +4522,9 @@
         }
       },
       "get": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Jobs List",
         "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
         "operationId": "machine_jobs_list_machine_gen_jobs_get",
@@ -4553,6 +4661,9 @@
     },
     "/machine/gen/jobs/{jid}": {
       "get": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Job Get",
         "description": "The FULL record \u2014 the page's card projection's other half: the modal\nand the remix fetch it per id for a terminal job (a clipped prompt is\nexactly what they must never show). Not _gen_conditional: nothing\nrevalidates it (no ETag), but no-cache \u2014 an aggressive cache must not\nserve a stale copy of a record the store has since deleted. 404 also\nanswers a job OUTSIDE the caller's namespace (the machine door sees its\nown jobs only) \u2014 never 403: ids are guessable, so no existence leak.",
         "operationId": "machine_job_get_machine_gen_jobs__jid__get",
@@ -4637,6 +4748,9 @@
         }
       },
       "delete": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Job Delete",
         "operationId": "machine_job_delete_machine_gen_jobs__jid__delete",
         "parameters": [
@@ -4725,6 +4839,9 @@
     },
     "/machine/gen/jobs/{jid}/content": {
       "get": {
+        "tags": [
+          "machine"
+        ],
         "summary": "Machine Job Content",
         "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
         "operationId": "machine_job_content_machine_gen_jobs__jid__content_get",

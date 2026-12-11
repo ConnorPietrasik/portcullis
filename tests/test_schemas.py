@@ -103,6 +103,24 @@ def test_committed_openapi_is_current():
     assert committed == _spec()
 
 
+def test_every_operation_names_its_door():
+    """Tags are the spec's only grouping, and openapi-generator's `apis=`
+    filter is an include-list: a client that cannot reach the edge segment
+    generates with apis=Admin. An untagged route is then silently missing from
+    that client, and a mislabelled one is present in it. The two deliberately
+    ungated operations (liveness probe, root sanity) are `public` so an
+    apis=Admin client doesn't read admin-gated into them."""
+    spec = _spec()
+    public = {"/", "/api/health"}
+    for path, ops in spec["paths"].items():
+        if path in public:
+            want = ["public"]
+        else:
+            want = ["machine"] if path.startswith("/machine") else ["admin"]
+        for method, op in ops.items():
+            assert op.get("tags") == want, f"{method} {path}: tags {op.get('tags')}, want {want}"
+
+
 def _refs(node, seen=None):
     """Every $ref under a schema node (nested in items/properties/...)."""
     seen = [] if seen is None else seen

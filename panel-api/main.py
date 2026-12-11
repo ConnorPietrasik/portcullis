@@ -618,7 +618,7 @@ def uptime_s() -> Optional[float]:
         return None
 
 
-@app.get("/api/metrics", responses=_doc(schemas.Metrics, schemas.ADMIN_DOOR_REFUSALS))
+@app.get("/api/metrics", tags=["admin"], responses=_doc(schemas.Metrics, schemas.ADMIN_DOOR_REFUSALS))
 def metrics(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     mi = _meminfo()
     uname = os.uname()
@@ -645,7 +645,7 @@ def metrics(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     }
 
 
-@app.get("/api/health", responses=_doc(schemas.Health))
+@app.get("/api/health", tags=["public"], responses=_doc(schemas.Health))
 def health() -> dict[str, Any]:
     # Deliberately UNauthenticated (liveness-probe pattern): fixed minimal
     # body, no state, no privileges, and the docker0 bind is only reachable
@@ -753,7 +753,7 @@ def _audit(user: Optional[str], action: str, args: list[str], result: int | str,
     print(line, flush=True)
 
 
-@app.get("/api/containers", responses=_doc(schemas.Containers, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get("/api/containers", tags=["admin"], responses=_doc(schemas.Containers, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
 def containers(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     managed = [
         _container_view(x)
@@ -905,7 +905,7 @@ def _procs_top() -> list[dict[str, Any]]:
     return _proc_union(rows, PROCS_TOP_N)
 
 
-@app.get("/api/procs", responses=_doc(schemas.Procs, schemas.ADMIN_DOOR_REFUSALS))
+@app.get("/api/procs", tags=["admin"], responses=_doc(schemas.Procs, schemas.ADMIN_DOOR_REFUSALS))
 def procs(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"ts": int(time.time()), "procs": _procs_top()}
 
@@ -947,13 +947,18 @@ def stack_services_cached() -> list[dict[str, Any]]:
     return data
 
 
-@app.get("/api/stack-services", responses=_doc(schemas.StackServices, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get(
+    "/api/stack-services",
+    tags=["admin"],
+    responses=_doc(schemas.StackServices, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)),
+)
 def stack_services(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"services": stack_services_cached()}
 
 
 @app.post(
     "/api/containers/{cid}/{action}",
+    tags=["admin"],
     responses=_doc(schemas.ContainerAction, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502, 504)),
 )
 def container_action(cid: str, action: str, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -1008,7 +1013,7 @@ def panel_do_actions() -> list[dict[str, Any]]:
     return data
 
 
-@app.get("/api/actions", responses=_doc(schemas.Actions, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500)))
+@app.get("/api/actions", tags=["admin"], responses=_doc(schemas.Actions, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500)))
 def actions(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"actions": panel_do_actions()}
 
@@ -1019,6 +1024,7 @@ class ActionBody(BaseModel):
 
 @app.post(
     "/api/action/{name}",
+    tags=["admin"],
     responses=_doc(
         schemas.ActionResult, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 504),
         schemas.not_found("No such action."),
@@ -1284,7 +1290,7 @@ class UpdateRunBody(BaseModel):
     force: bool = False
 
 
-@app.post("/api/update", responses=_doc(schemas.ActionResult, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 504)))
+@app.post("/api/update", tags=["admin"], responses=_doc(schemas.ActionResult, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 504)))
 def update_run(body: UpdateRunBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     # Returns in seconds: the action launches the script DETACHED (the update
     # restarts this service — the trigger cannot be in its process tree).
@@ -1292,12 +1298,16 @@ def update_run(body: UpdateRunBody, _admin: Optional[str] = Depends(require_admi
     return _update_action(name, _admin, 120.0)
 
 
-@app.post("/api/update/rollback", responses=_doc(schemas.ActionResult, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 504)))
+@app.post(
+    "/api/update/rollback",
+    tags=["admin"],
+    responses=_doc(schemas.ActionResult, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 504)),
+)
 def update_rollback(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return _update_action("update-rollback", _admin, 120.0)
 
 
-@app.get("/api/update", responses=_doc(schemas.UpdateReport, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get("/api/update", tags=["admin"], responses=_doc(schemas.UpdateReport, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
 def update_status(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     # The dashboard's control-plane poll; rows are classified here (panel-do
     # emits raw facts).
@@ -1308,7 +1318,11 @@ def update_status(_admin: Optional[str] = Depends(require_admin)) -> dict[str, A
     return data
 
 
-@app.get("/api/update/preview", responses=_doc(schemas.UpdatePreview, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get(
+    "/api/update/preview",
+    tags=["admin"],
+    responses=_doc(schemas.UpdatePreview, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)),
+)
 def update_preview(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     data = _update_fetch("update-preview")
     data["changes"] = _preview_changes(data)
@@ -1653,7 +1667,7 @@ def search_gate(request: Request):
     return JSONResponse({"error": "invalid api key"}, status_code=401)
 
 
-@app.get("/", responses=_doc(schemas.Root))
+@app.get("/", tags=["public"], responses=_doc(schemas.Root))
 def root() -> dict[str, str]:
     # Direct bind only: the llm.pietrasik.top router is scoped to /v1 and
     # panel.pietrasik.top serves / from panel-web. Handy for a sanity curl.
@@ -1754,7 +1768,11 @@ class LLMSettingsBody(BaseModel):
     order: list[str] = []
 
 
-@app.get("/api/settings/llm", responses=_doc(schemas.LlmSettings, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get(
+    "/api/settings/llm",
+    tags=["admin"],
+    responses=_doc(schemas.LlmSettings, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)),
+)
 def llm_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     order = _llm_load()
     status, active = _llm_status_view(order)
@@ -1769,6 +1787,7 @@ def llm_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str
 
 @app.put(
     "/api/settings/llm",
+    tags=["admin"],
     responses=_doc(schemas.LlmSettingsSaved, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def llm_settings_put(body: LLMSettingsBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2006,7 +2025,7 @@ def _gen_idle_conflict_stops(
     return sorted(out)
 
 
-@app.get("/api/gpus", responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get("/api/gpus", tags=["admin"], responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
 def gpus_view(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     defs = _fleet_defs()
     live = _live_fleet()
@@ -2029,6 +2048,7 @@ class GpuAssignBody(BaseModel):
 
 @app.post(
     "/api/gpus/assign",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502, 504)),
 )
 def gpus_assign(body: GpuAssignBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2064,6 +2084,7 @@ class GpuServiceBody(BaseModel):
 
 @app.post(
     "/api/gpus/start",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502, 504)),
 )
 def gpus_start(body: GpuServiceBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2108,6 +2129,7 @@ def gpus_start(body: GpuServiceBody, _admin: Optional[str] = Depends(require_adm
 
 @app.post(
     "/api/gpus/stop",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502, 504)),
 )
 def gpus_stop(body: GpuServiceBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2125,6 +2147,7 @@ class GpuAutostartBody(BaseModel):
 
 @app.post(
     "/api/gpus/autostart",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def gpus_autostart(body: GpuAutostartBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2150,6 +2173,7 @@ class GpuOrderBody(BaseModel):
 
 @app.post(
     "/api/gpus/order",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def gpus_order(body: GpuOrderBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2185,6 +2209,7 @@ class GpuReserveBody(BaseModel):
 
 @app.post(
     "/api/gpus/reserve",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def gpus_reserve(body: GpuReserveBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -2224,6 +2249,7 @@ class GpuUnreserveBody(BaseModel):
 
 @app.post(
     "/api/gpus/unreserve",
+    tags=["admin"],
     responses=_doc(schemas.GpuPool, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -3796,7 +3822,11 @@ def _gen_overview_payload(
     }
 
 
-@app.get("/api/gen", responses=_doc(schemas.GenOverview, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502), schemas.NOT_MODIFIED))
+@app.get(
+    "/api/gen",
+    tags=["admin"],
+    responses=_doc(schemas.GenOverview, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502), schemas.NOT_MODIFIED),
+)
 def gen_overview(
     who: Optional[str] = Depends(require_admin),
     # Declared so the export carries the parameter the 304 is conditional on
@@ -3843,6 +3873,7 @@ def _gen_media_door(kind: str, model: str, body: GenJobBody) -> tuple[str, list[
 
 @app.post(
     "/api/gen/jobs", status_code=201,
+    tags=["admin"],
     responses=_doc(
         schemas.GenJob, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.TOO_LARGE,
         schemas.host_faults(500, 502), status=201,
@@ -4091,7 +4122,11 @@ def _gen_job_seq(jid: str) -> Optional[int]:
         return None
 
 
-@app.get("/api/gen/jobs", responses=_doc(schemas.GenPage, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.NOT_MODIFIED))
+@app.get(
+    "/api/gen/jobs",
+    tags=["admin"],
+    responses=_doc(schemas.GenPage, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.NOT_MODIFIED),
+)
 def gen_jobs_list(
     limit: int = 50,
     cursor: int = 0,
@@ -4180,7 +4215,7 @@ def gen_jobs_list(
     return reply(None)
 
 
-@app.get("/api/gen/jobs/{jid}", responses=_doc(schemas.GenJob, schemas.ADMIN_DOOR_REFUSALS, schemas.JOB_NOT_FOUND))
+@app.get("/api/gen/jobs/{jid}", tags=["admin"], responses=_doc(schemas.GenJob, schemas.ADMIN_DOOR_REFUSALS, schemas.JOB_NOT_FOUND))
 def gen_job_get(jid: str, who: Optional[str] = Depends(require_admin)) -> Response:
     """The FULL record — the page's card projection's other half: the modal
     and the remix fetch it per id for a terminal job (a clipped prompt is
@@ -4195,7 +4230,7 @@ def gen_job_get(jid: str, who: Optional[str] = Depends(require_admin)) -> Respon
     return JSONResponse(job, headers={"Cache-Control": "no-cache"})
 
 
-@app.delete("/api/gen/jobs/{jid}", responses=_doc(schemas.GenRemoved, schemas.ADMIN_DOOR_REFUSALS, schemas.JOB_NOT_FOUND))
+@app.delete("/api/gen/jobs/{jid}", tags=["admin"], responses=_doc(schemas.GenRemoved, schemas.ADMIN_DOOR_REFUSALS, schemas.JOB_NOT_FOUND))
 def gen_job_delete(jid: str, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"ok": True, "action": _gen_remove(jid, who)}
 
@@ -4247,7 +4282,11 @@ class GenBatchBody(BaseModel):
     ids: list[str] = []
 
 
-@app.post("/api/gen/jobs/remove", responses=_doc(schemas.GenBatchResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST))
+@app.post(
+    "/api/gen/jobs/remove",
+    tags=["admin"],
+    responses=_doc(schemas.GenBatchResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST),
+)
 def gen_jobs_remove(body: GenBatchBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Batch cancel/delete — every id through the same _gen_remove path as the
     single endpoint (in flight or queued → cancel, terminal → record + files).
@@ -4271,6 +4310,7 @@ def gen_jobs_remove(body: GenBatchBody, _admin: Optional[str] = Depends(require_
 # `application/json: {}` next to the bytes (no response_model to fill it).
 @app.post(
     "/api/gen/jobs/archive",
+    tags=["admin"],
     response_class=Response,
     responses=_doc(
         schemas.ARCHIVE_ZIP[200], schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500),
@@ -4376,6 +4416,7 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
 
 @app.get(
     "/api/gen/jobs/{jid}/content", response_class=Response,
+    tags=["admin"],
     responses=_doc(schemas.ARTIFACT_BYTES[200], schemas.ADMIN_DOOR_REFUSALS, schemas.ARTIFACT_NOT_FOUND, schemas.ARTIFACT_GONE),
 )
 def gen_job_content(jid: str, who: Optional[str] = Depends(require_admin)):
@@ -4430,7 +4471,11 @@ class GenSettingsBody(BaseModel):
     gc_days: int = 14
 
 
-@app.get("/api/gen/settings", responses=_doc(schemas.GenSettingsView, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)))
+@app.get(
+    "/api/gen/settings",
+    tags=["admin"],
+    responses=_doc(schemas.GenSettingsView, schemas.ADMIN_DOOR_REFUSALS, schemas.host_faults(500, 502)),
+)
 def gen_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     w = _gen_world()
     return {"settings": gen_jobs.load_settings(), "models": gen_jobs.known_models(w["slots"])}
@@ -4438,6 +4483,7 @@ def gen_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str
 
 @app.put(
     "/api/gen/settings",
+    tags=["admin"],
     responses=_doc(schemas.GenSettingsSaved, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
 )
 def gen_settings_put(body: GenSettingsBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
@@ -4489,7 +4535,7 @@ def machine_job_content(jid: str, who: str = Depends(require_machine)):
     return gen_job_content(jid=jid, who=who)
 
 
-machine_gen = APIRouter(prefix="/machine/gen")
+machine_gen = APIRouter(prefix="/machine/gen", tags=["machine"])
 # The same SUCCESS docs as the admin door (schemas.py) — they must not drift,
 # and tests/test_schemas.py checks the exported spec path by path.
 machine_gen.add_api_route(
