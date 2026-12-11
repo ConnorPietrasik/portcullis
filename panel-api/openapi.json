@@ -1,0 +1,6995 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "panel-api",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/metrics": {
+      "get": {
+        "summary": "Metrics",
+        "operationId": "metrics_api_metrics_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Metrics Api Metrics Get",
+                  "$ref": "#/components/schemas/Metrics"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health",
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Api Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/containers": {
+      "get": {
+        "summary": "Containers",
+        "operationId": "containers_api_containers_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Containers Api Containers Get",
+                  "$ref": "#/components/schemas/Containers"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/procs": {
+      "get": {
+        "summary": "Procs",
+        "operationId": "procs_api_procs_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Procs Api Procs Get",
+                  "$ref": "#/components/schemas/Procs"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stack-services": {
+      "get": {
+        "summary": "Stack Services",
+        "operationId": "stack_services_api_stack_services_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Stack Services Api Stack Services Get",
+                  "$ref": "#/components/schemas/StackServices"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/containers/{cid}/{action}": {
+      "post": {
+        "summary": "Container Action",
+        "operationId": "container_action_api_containers__cid___action__post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Action"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Container Action Api Containers  Cid   Action  Post",
+                  "$ref": "#/components/schemas/ContainerAction"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/actions": {
+      "get": {
+        "summary": "Actions",
+        "operationId": "actions_api_actions_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Actions Api Actions Get",
+                  "$ref": "#/components/schemas/Actions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/action/{name}": {
+      "post": {
+        "summary": "Run Action",
+        "operationId": "run_action_api_action__name__post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Run Action Api Action  Name  Post",
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update": {
+      "post": {
+        "summary": "Update Run",
+        "operationId": "update_run_api_update_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRunBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Run Api Update Post",
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Update Status",
+        "operationId": "update_status_api_update_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Status Api Update Get",
+                  "$ref": "#/components/schemas/UpdateReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/rollback": {
+      "post": {
+        "summary": "Update Rollback",
+        "operationId": "update_rollback_api_update_rollback_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Rollback Api Update Rollback Post",
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/preview": {
+      "get": {
+        "summary": "Update Preview",
+        "operationId": "update_preview_api_update_preview_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Preview Api Update Preview Get",
+                  "$ref": "#/components/schemas/UpdatePreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Root",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Root  Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/llm": {
+      "get": {
+        "summary": "Llm Settings Get",
+        "operationId": "llm_settings_get_api_settings_llm_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Llm Settings Get Api Settings Llm Get",
+                  "$ref": "#/components/schemas/LlmSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Llm Settings Put",
+        "operationId": "llm_settings_put_api_settings_llm_put",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMSettingsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Llm Settings Put Api Settings Llm Put",
+                  "$ref": "#/components/schemas/LlmSettingsSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus": {
+      "get": {
+        "summary": "Gpus View",
+        "operationId": "gpus_view_api_gpus_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus View Api Gpus Get",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/assign": {
+      "post": {
+        "summary": "Gpus Assign",
+        "description": "Assign cards and (re)create the instance on them \u2014 GPU env only exists\nat container creation, so \"set cards\" and \"run on them\" are one\noperation. Running instance \u2192 brief downtime (the model reloads).",
+        "operationId": "gpus_assign_api_gpus_assign_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuAssignBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Assign Api Gpus Assign Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/start": {
+      "post": {
+        "summary": "Gpus Start",
+        "description": "GPU-aware start (also the create+start path for a container-less\ninstance): the saved set when it is free, else the lowest free set \u2014\nnever a raw `docker start`, which would reuse the create-time env and\ncould resurrect cards another instance now owns. A conflict with an IDLE\ngen slot yields to the start (that slot is stopped \u2014 it is idle, nothing\nin flight); a lane the yield can't cover (a busy holder, an LLM occupant,\na fenced card, a short pool) is not stopped into \u2014 the start fails with\nthe shortage named.",
+        "operationId": "gpus_start_api_gpus_start_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuServiceBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Start Api Gpus Start Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/stop": {
+      "post": {
+        "summary": "Gpus Stop",
+        "description": "Stop (container kept \u2014 the panel starts it again; cards free on exit).\nThe ledger's assignment is untouched: a later start re-uses it when free.",
+        "operationId": "gpus_stop_api_gpus_stop_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuServiceBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Stop Api Gpus Stop Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/autostart": {
+      "post": {
+        "summary": "Gpus Autostart",
+        "description": "Toggle the boot-autostart list (applied by gpu-autostart.service on\nboot, in list order; overlaps are resolved there by re-grabbing).",
+        "operationId": "gpus_autostart_api_gpus_autostart_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuAutostartBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Autostart Api Gpus Autostart Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/order": {
+      "post": {
+        "summary": "Gpus Order",
+        "description": "Persist the instances' display order (drag-reorder on the GPUs page) \u2014\npresentation only; names outside the current fleet are dropped on write.",
+        "operationId": "gpus_order_api_gpus_order_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuOrderBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Order Api Gpus Order Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/reserve": {
+      "post": {
+        "summary": "Gpus Reserve",
+        "description": "Reserve a card. The BDF is captured at reserve time: the view WARNS\nwhen the tile's BDF later moves \u2014 a card add/remove renumbers the tiles,\nso an un-warned reservation could point at the wrong physical card.\nRe-reserving the same owner re-records it.",
+        "operationId": "gpus_reserve_api_gpus_reserve_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuReserveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Reserve Api Gpus Reserve Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gpus/unreserve": {
+      "post": {
+        "summary": "Gpus Unreserve",
+        "description": "Remove a reservation \u2014 the card rejoins the auto-grab pool for everyone.",
+        "operationId": "gpus_unreserve_api_gpus_unreserve_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GpuUnreserveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gpus Unreserve Api Gpus Unreserve Post",
+                  "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen": {
+      "get": {
+        "summary": "Gen Overview",
+        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
+        "operationId": "gen_overview_api_gen_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs": {
+      "post": {
+        "summary": "Gen Job Create",
+        "operationId": "gen_job_create_api_gen_jobs_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenJobBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Job Create Api Gen Jobs Post",
+                  "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Gen Jobs List",
+        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
+        "operationId": "gen_jobs_list_api_gen_jobs_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Filter"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/{jid}": {
+      "get": {
+        "summary": "Gen Job Get",
+        "description": "The FULL record \u2014 the page's card projection's other half: the modal\nand the remix fetch it per id for a terminal job (a clipped prompt is\nexactly what they must never show). Not _gen_conditional: nothing\nrevalidates it (no ETag), but no-cache \u2014 an aggressive cache must not\nserve a stale copy of a record the store has since deleted. 404 also\nanswers a job OUTSIDE the caller's namespace (the machine door sees its\nown jobs only) \u2014 never 403: ids are guessable, so no existence leak.",
+        "operationId": "gen_job_get_api_gen_jobs__jid__get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Gen Job Delete",
+        "operationId": "gen_job_delete_api_gen_jobs__jid__delete",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Job Delete Api Gen Jobs  Jid  Delete",
+                  "$ref": "#/components/schemas/GenRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/remove": {
+      "post": {
+        "summary": "Gen Jobs Remove",
+        "description": "Batch cancel/delete \u2014 every id through the same _gen_remove path as the\nsingle endpoint (in flight or queued \u2192 cancel, terminal \u2192 record + files).\nNo cap: the selection is what the operator picked, and the store bounds\nit. Every id gets an answer \u2014 an unknown one fails per id, never aborting\nthe rest.",
+        "operationId": "gen_jobs_remove_api_gen_jobs_remove_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenBatchBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Jobs Remove Api Gen Jobs Remove Post",
+                  "$ref": "#/components/schemas/GenBatchResults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/archive": {
+      "post": {
+        "summary": "Gen Jobs Archive",
+        "description": "Batch download: the selected jobs' artifacts in one ZIP (stored, not\ndeflated \u2014 PNG/MP4 are already compressed) plus a prompts.txt manifest; an\nedit's source pictures ride along. No size cap (the selection is explicit;\nthe store bounds it); files gone from disk are skipped; nothing to pack is\na 404.",
+        "operationId": "gen_jobs_archive_api_gen_jobs_archive_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenBatchBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "application/zip \u2014 the selected artifacts plus a prompts.txt manifest.",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/{jid}/content": {
+      "get": {
+        "summary": "Gen Job Content",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
+        "operationId": "gen_job_content_api_gen_jobs__jid__content_get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/settings": {
+      "get": {
+        "summary": "Gen Settings Get",
+        "operationId": "gen_settings_get_api_gen_settings_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Settings Get Api Gen Settings Get",
+                  "$ref": "#/components/schemas/GenSettingsView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Gen Settings Put",
+        "operationId": "gen_settings_put_api_gen_settings_put",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenSettingsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Settings Put Api Gen Settings Put",
+                  "$ref": "#/components/schemas/GenSettingsSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/machine/gen": {
+      "get": {
+        "summary": "Gen Overview",
+        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
+        "operationId": "gen_overview_machine_gen_get",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenOverviewMachine"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/machine/gen/jobs": {
+      "post": {
+        "summary": "Gen Job Create",
+        "operationId": "gen_job_create_machine_gen_jobs_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenJobBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Job Create Machine Gen Jobs Post",
+                  "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Gen Jobs List",
+        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
+        "operationId": "gen_jobs_list_machine_gen_jobs_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Filter"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/machine/gen/jobs/{jid}": {
+      "get": {
+        "summary": "Gen Job Get",
+        "description": "The FULL record \u2014 the page's card projection's other half: the modal\nand the remix fetch it per id for a terminal job (a clipped prompt is\nexactly what they must never show). Not _gen_conditional: nothing\nrevalidates it (no ETag), but no-cache \u2014 an aggressive cache must not\nserve a stale copy of a record the store has since deleted. 404 also\nanswers a job OUTSIDE the caller's namespace (the machine door sees its\nown jobs only) \u2014 never 403: ids are guessable, so no existence leak.",
+        "operationId": "gen_job_get_machine_gen_jobs__jid__get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Gen Job Delete",
+        "operationId": "gen_job_delete_machine_gen_jobs__jid__delete",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Job Delete Machine Gen Jobs  Jid  Delete",
+                  "$ref": "#/components/schemas/GenRemoved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/machine/gen/jobs/{jid}/content": {
+      "get": {
+        "summary": "Gen Job Content",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
+        "operationId": "gen_job_content_machine_gen_jobs__jid__content_get",
+        "parameters": [
+          {
+            "name": "jid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Jid"
+            }
+          },
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/webm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Action": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "arity": {
+            "type": "integer",
+            "title": "Arity"
+          },
+          "patterns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Patterns"
+          },
+          "timeout_sec": {
+            "type": "integer",
+            "title": "Timeout Sec"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "summary",
+          "group",
+          "arity",
+          "patterns",
+          "timeout_sec",
+          "confirm"
+        ],
+        "title": "Action",
+        "description": "One entry of panel-do's registry \u2014 what the binary enforces."
+      },
+      "ActionBody": {
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Args",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ActionBody"
+      },
+      "ActionResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "exit_code": {
+            "type": "integer",
+            "title": "Exit Code"
+          },
+          "stdout": {
+            "type": "string",
+            "title": "Stdout"
+          },
+          "stderr": {
+            "type": "string",
+            "title": "Stderr"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok",
+          "exit_code",
+          "stdout",
+          "stderr"
+        ],
+        "title": "ActionResult",
+        "description": "A privileged action's outcome (a non-zero exit is 200 here \u2014 the\ncaller renders stdout/stderr; a spawn failure is a 5xx)."
+      },
+      "Actions": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": "array",
+            "title": "Actions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "actions"
+        ],
+        "title": "Actions"
+      },
+      "Container": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "private",
+          "image",
+          "state",
+          "status"
+        ],
+        "title": "Container"
+      },
+      "ContainerAction": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "ContainerAction",
+        "description": "A container verb's success \u2014 a failure is a 502 carrying panel-do's\nstderr."
+      },
+      "Containers": {
+        "properties": {
+          "containers": {
+            "items": {
+              "$ref": "#/components/schemas/Container"
+            },
+            "type": "array",
+            "title": "Containers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "containers"
+        ],
+        "title": "Containers"
+      },
+      "Cpu": {
+        "properties": {
+          "temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp C"
+          },
+          "cores": {
+            "type": "integer",
+            "title": "Cores"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "freq_mhz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freq Mhz"
+          },
+          "usage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Pct"
+          },
+          "procs_running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Procs Running"
+          },
+          "procs_blocked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Procs Blocked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cores",
+          "model"
+        ],
+        "title": "Cpu"
+      },
+      "Disk": {
+        "properties": {
+          "mount": {
+            "type": "string",
+            "title": "Mount"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "fstype": {
+            "type": "string",
+            "title": "Fstype"
+          },
+          "total_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Mib"
+          },
+          "used_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Mib"
+          },
+          "avail_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avail Mib"
+          },
+          "read_bytes_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Bytes S"
+          },
+          "write_bytes_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Bytes S"
+          },
+          "temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp C"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mount",
+          "device",
+          "fstype"
+        ],
+        "title": "Disk"
+      },
+      "GenArtifact": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "mime",
+          "size"
+        ],
+        "title": "GenArtifact"
+      },
+      "GenBatchBody": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "GenBatchBody"
+      },
+      "GenBatchResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "canceled",
+                  "deleted",
+                  "done"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ok"
+        ],
+        "title": "GenBatchResult",
+        "description": "One id's answer from the batch endpoint \u2014 an unknown id fails per id."
+      },
+      "GenBatchResults": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GenBatchResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "GenBatchResults"
+      },
+      "GenCond": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "t2v",
+              "i2v",
+              "fl2v",
+              "ref2v",
+              "v2v"
+            ],
+            "title": "Mode"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/GenCondPart"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "parts"
+        ],
+        "title": "GenCond",
+        "description": "The COND block: a video job's conditioning media (absent = t2v)."
+      },
+      "GenCondPart": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "part": {
+            "type": "string",
+            "title": "Part"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "mime",
+          "size",
+          "part"
+        ],
+        "title": "GenCondPart"
+      },
+      "GenCounts": {
+        "properties": {
+          "all": {
+            "type": "integer",
+            "title": "All"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "image": {
+            "type": "integer",
+            "title": "Image"
+          },
+          "video": {
+            "type": "integer",
+            "title": "Video"
+          },
+          "edit": {
+            "type": "integer",
+            "title": "Edit"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "all",
+          "active",
+          "image",
+          "video",
+          "edit",
+          "failed"
+        ],
+        "title": "GenCounts"
+      },
+      "GenEdit": {
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/GenMedia"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_size": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Size"
+          },
+          "size_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Origin"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "images"
+        ],
+        "title": "GenEdit",
+        "description": "The EDIT block: set on a job that went to /v1/images/edits (its kind\nstays \"image\" \u2014 this says the request read pictures)."
+      },
+      "GenEnhance": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "prompts": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/GenPrompt"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Prompts"
+          },
+          "instance": {
+            "type": "string",
+            "title": "Instance"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "prompts",
+          "instance",
+          "model"
+        ],
+        "title": "GenEnhance"
+      },
+      "GenEnhanceTarget": {
+        "properties": {
+          "instance": {
+            "type": "string",
+            "title": "Instance"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "ip": {
+            "type": "string",
+            "title": "Ip"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instance",
+          "model",
+          "running",
+          "ip",
+          "ok",
+          "reason"
+        ],
+        "title": "GenEnhanceTarget",
+        "description": "The settings' enhance target resolved against the current fleet."
+      },
+      "GenInstance": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display": {
+            "type": "string",
+            "title": "Display"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "assigned": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned"
+          },
+          "holding": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          },
+          "ip": {
+            "type": "string",
+            "title": "Ip"
+          },
+          "models": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "llm",
+                    "image",
+                    "video"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "mlens": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Mlens"
+          },
+          "max_px": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Max Px"
+          },
+          "llms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Llms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "display",
+          "cards",
+          "running",
+          "ip",
+          "models",
+          "mlens",
+          "max_px",
+          "llms"
+        ],
+        "title": "GenInstance",
+        "description": "A fleet instance hosting llm entries \u2014 an enhance-target candidate."
+      },
+      "GenJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "enhance": {
+            "type": "boolean",
+            "title": "Enhance"
+          },
+          "enhance_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance Variant"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "starting",
+              "enhancing",
+              "loading",
+              "running",
+              "completed",
+              "failed",
+              "canceled"
+            ],
+            "title": "State"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "enhanced_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Prompt"
+          },
+          "enhanced_negative": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Negative"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenArtifact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cond": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenCond"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "radiance_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radiance Video Id"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "kind",
+          "prompt",
+          "enhance",
+          "params",
+          "state",
+          "created_at"
+        ],
+        "title": "GenJob",
+        "description": "The full job record (GET by id, POST create)."
+      },
+      "GenJobBody": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "enhance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance"
+          },
+          "enhance_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance Variant"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params",
+            "default": {}
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images",
+            "default": []
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "clips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Clips",
+            "default": []
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "prompt"
+        ],
+        "title": "GenJobBody"
+      },
+      "GenJobCard": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "enhance": {
+            "type": "boolean",
+            "title": "Enhance"
+          },
+          "enhance_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance Variant"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "starting",
+              "enhancing",
+              "loading",
+              "running",
+              "completed",
+              "failed",
+              "canceled"
+            ],
+            "title": "State"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "enhanced_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Prompt"
+          },
+          "enhanced_negative": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Negative"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenArtifact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cond": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenCond"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "radiance_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radiance Video Id"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "kind",
+          "prompt",
+          "enhance",
+          "state",
+          "created_at"
+        ],
+        "title": "GenJobCard",
+        "description": "The gallery page's projection of a record: the JOB_CARD_FIELDS of it\n(gen_jobs classifies; main._gen_card projects), the remaining text\nclipped. The modal-only four are absent from the card's wire \u2014 but\nPydantic can't drop inherited fields, so they're re-declared nullable\nhere and stay listed in the contract; gen_jobs.JOB_CARD_HIDDEN names\nexactly them (tests/test_schemas.py ties the two together), and a new\nrecord field lands on the card without being re-declared."
+      },
+      "GenMedia": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "url",
+          "mime",
+          "size"
+        ],
+        "title": "GenMedia",
+        "description": "A stored file (an artifact, an edit's source, a conditioning part)."
+      },
+      "GenModelInfo": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "slots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "edits": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edits"
+          },
+          "mlen": {
+            "type": "integer",
+            "title": "Mlen"
+          },
+          "mlen_min": {
+            "type": "integer",
+            "title": "Mlen Min"
+          },
+          "max_px": {
+            "type": "integer",
+            "title": "Max Px"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "slots",
+          "mlen",
+          "mlen_min",
+          "max_px"
+        ],
+        "title": "GenModelInfo",
+        "description": "One gen model across the slots that host it."
+      },
+      "GenOverview": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/GenSlot"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/GenInstance"
+            },
+            "type": "array",
+            "title": "Instances"
+          },
+          "enhance_target": {
+            "$ref": "#/components/schemas/GenEnhanceTarget"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/GenJob"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GenCounts"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GenModelInfo"
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "row_model": {
+            "$ref": "#/components/schemas/GenRowModel"
+          },
+          "purposes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Purposes"
+          },
+          "enhance": {
+            "$ref": "#/components/schemas/GenEnhance"
+          },
+          "negative": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Negative"
+          },
+          "gc_days": {
+            "type": "integer",
+            "title": "Gc Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slots",
+          "instances",
+          "enhance_target",
+          "active",
+          "counts",
+          "models",
+          "row_model",
+          "purposes",
+          "enhance",
+          "negative",
+          "gc_days"
+        ],
+        "title": "GenOverview",
+        "description": "GET /api/gen \u2014 the admin door (everything)."
+      },
+      "GenOverviewMachine": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/GenSlot"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/GenJob"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GenCounts"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GenModelInfo"
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "row_model": {
+            "$ref": "#/components/schemas/GenRowModel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slots",
+          "active",
+          "counts",
+          "models",
+          "row_model"
+        ],
+        "title": "GenOverviewMachine",
+        "description": "GET /machine/gen \u2014 the fleet-key door: the slots it prices against, its\nown live jobs and the counts. The operator state (purposes, enhance, the\nGC age) and the fleet's llm view stay admin-only (main.MACHINE_OVERVIEW_KEYS\nis the allowlist \u2014 a new payload key stays admin-only until named).\nDeliberately NOT a subclass of GenOverview: the machine document must\nnot advertise keys the door never sends."
+      },
+      "GenPage": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/GenJobCard"
+            },
+            "type": "array",
+            "title": "Jobs"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "jobs"
+        ],
+        "title": "GenPage",
+        "description": "One window of the history, newest first \u2014 both doors (the machine\ncard is the admin's minus gen_jobs.MACHINE_CARD_DROP, empty today)."
+      },
+      "GenPrompt": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "json": {
+            "type": "boolean",
+            "title": "Json"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "json"
+        ],
+        "title": "GenPrompt"
+      },
+      "GenRemoved": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "canceled",
+              "deleted",
+              "done"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok",
+          "action"
+        ],
+        "title": "GenRemoved",
+        "description": "DELETE /api/gen/jobs/{id}: canceled (queued or in flight \u2014 the record\nstays as history), deleted (terminal \u2014 record + files gone) or done (it\nfinished while the cancel was in flight)."
+      },
+      "GenRowModel": {
+        "properties": {
+          "row_px": {
+            "type": "integer",
+            "title": "Row Px"
+          },
+          "ref_rows": {
+            "type": "integer",
+            "title": "Ref Rows"
+          },
+          "prompt_rows": {
+            "type": "integer",
+            "title": "Prompt Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "row_px",
+          "ref_rows",
+          "prompt_rows"
+        ],
+        "title": "GenRowModel",
+        "description": "The row model both sides price a pass with."
+      },
+      "GenSettings": {
+        "properties": {
+          "purposes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Purposes"
+          },
+          "enhance": {
+            "$ref": "#/components/schemas/GenEnhance"
+          },
+          "negative": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Negative"
+          },
+          "gc_days": {
+            "type": "integer",
+            "title": "Gc Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "purposes",
+          "enhance",
+          "negative",
+          "gc_days"
+        ],
+        "title": "GenSettings"
+      },
+      "GenSettingsBody": {
+        "properties": {
+          "purposes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Purposes",
+            "default": {}
+          },
+          "enhance": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Enhance",
+            "default": {}
+          },
+          "negative": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Negative",
+            "default": {}
+          },
+          "gc_days": {
+            "type": "integer",
+            "title": "Gc Days",
+            "default": 14
+          }
+        },
+        "type": "object",
+        "title": "GenSettingsBody"
+      },
+      "GenSettingsSaved": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/GenSettings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "settings"
+        ],
+        "title": "GenSettingsSaved",
+        "description": "PUT /api/gen/settings \u2014 what was validated and stored."
+      },
+      "GenSettingsView": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/GenSettings"
+          },
+          "models": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GenModelInfo"
+            },
+            "type": "object",
+            "title": "Models"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "settings",
+          "models"
+        ],
+        "title": "GenSettingsView",
+        "description": "GET /api/gen/settings."
+      },
+      "GenSlot": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display": {
+            "type": "string",
+            "title": "Display"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "assigned": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned"
+          },
+          "holding": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          },
+          "ip": {
+            "type": "string",
+            "title": "Ip"
+          },
+          "models": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "llm",
+                    "image",
+                    "video"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Models"
+          },
+          "mlens": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Mlens"
+          },
+          "max_px": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Max Px"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GenSlotStatus"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "display",
+          "cards",
+          "running",
+          "ip",
+          "models",
+          "mlens",
+          "max_px",
+          "status"
+        ],
+        "title": "GenSlot",
+        "description": "A gen slot: a gpu.private instance hosting an image/video model."
+      },
+      "GenSlotStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "down",
+              "down-idle-stops",
+              "blocked"
+            ],
+            "title": "State"
+          },
+          "stops": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stops"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "busy": {
+            "type": "boolean",
+            "title": "Busy"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "stops",
+          "blockers",
+          "busy"
+        ],
+        "title": "GenSlotStatus"
+      },
+      "GpuAssignBody": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "gpus": {
+            "type": "string",
+            "title": "Gpus",
+            "default": "auto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service"
+        ],
+        "title": "GpuAssignBody"
+      },
+      "GpuAutostartBody": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service",
+          "enabled"
+        ],
+        "title": "GpuAutostartBody"
+      },
+      "GpuCard": {
+        "properties": {
+          "card": {
+            "type": "string",
+            "title": "Card"
+          },
+          "rocr_index": {
+            "type": "integer",
+            "title": "Rocr Index"
+          },
+          "driver": {
+            "type": "string",
+            "title": "Driver"
+          },
+          "pci_id": {
+            "type": "string",
+            "title": "Pci Id"
+          },
+          "pci_slot": {
+            "type": "string",
+            "title": "Pci Slot"
+          },
+          "temp_edge_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp Edge C"
+          },
+          "temp_junction_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp Junction C"
+          },
+          "temp_mem_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp Mem C"
+          },
+          "util_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Util Pct"
+          },
+          "vram_used_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Used Mib"
+          },
+          "vram_total_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Total Mib"
+          },
+          "power_w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power W"
+          },
+          "power_cap_w": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Cap W"
+          },
+          "fan_rpm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fan Rpm"
+          },
+          "clock_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Mhz"
+          },
+          "mem_clock_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Clock Mhz"
+          },
+          "reserved_for": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved For"
+          },
+          "reserved_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "card",
+          "rocr_index",
+          "driver",
+          "pci_id",
+          "pci_slot"
+        ],
+        "title": "GpuCard",
+        "description": "One AMD card (sysfs; `rocr_index` is the KFD order the pool counts\nin \u2014 the sysfs card NUMBER is not)."
+      },
+      "GpuInstance": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display": {
+            "type": "string",
+            "title": "Display"
+          },
+          "cards_needed": {
+            "type": "integer",
+            "title": "Cards Needed"
+          },
+          "assigned": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned"
+          },
+          "holding": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holding"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "autostart": {
+            "type": "boolean",
+            "title": "Autostart"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "display",
+          "cards_needed",
+          "state",
+          "running",
+          "autostart",
+          "private"
+        ],
+        "title": "GpuInstance"
+      },
+      "GpuOrderBody": {
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order"
+        ],
+        "title": "GpuOrderBody"
+      },
+      "GpuPool": {
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "pool": {
+            "items": {
+              "$ref": "#/components/schemas/GpuPoolCard"
+            },
+            "type": "array",
+            "title": "Pool"
+          },
+          "instances": {
+            "items": {
+              "$ref": "#/components/schemas/GpuInstance"
+            },
+            "type": "array",
+            "title": "Instances"
+          },
+          "autostart": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Autostart"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cards",
+          "pool",
+          "instances",
+          "autostart",
+          "warnings"
+        ],
+        "title": "GpuPool",
+        "description": "The GPUs view \u2014 also the reply of every /api/gpus mutation (a fresh\nview, so the caller needs no second round-trip)."
+      },
+      "GpuPoolCard": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "holder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder"
+          },
+          "reserved": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GpuReservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "GpuPoolCard"
+      },
+      "GpuReservation": {
+        "properties": {
+          "for": {
+            "type": "string",
+            "title": "For"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "for"
+        ],
+        "title": "GpuReservation"
+      },
+      "GpuReserveBody": {
+        "properties": {
+          "card": {
+            "type": "integer",
+            "title": "Card"
+          },
+          "for": {
+            "type": "string",
+            "title": "For"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "for"
+        ],
+        "title": "GpuReserveBody",
+        "description": "Dedicate a card to one instance (the physically-odd card \u2014 e.g. the\nPCIe5 x8 one \u2014 that must never be mixed into the others' pool): the\nauto-grab never hands it out, another instance's explicit assign is\nrefused, and the owner's own grab lands on it first. ``for`` is an\nalias (reserved word)."
+      },
+      "GpuServiceBody": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service"
+        ],
+        "title": "GpuServiceBody"
+      },
+      "GpuUnreserveBody": {
+        "properties": {
+          "card": {
+            "type": "integer",
+            "title": "Card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card"
+        ],
+        "title": "GpuUnreserveBody"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "dev": {
+            "type": "boolean",
+            "title": "Dev"
+          },
+          "ts": {
+            "type": "integer",
+            "title": "Ts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ok",
+          "dev",
+          "ts"
+        ],
+        "title": "Health"
+      },
+      "HostInfo": {
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "title": "Hostname"
+          },
+          "kernel": {
+            "type": "string",
+            "title": "Kernel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "hostname",
+          "kernel"
+        ],
+        "title": "HostInfo"
+      },
+      "LLMSettingsBody": {
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Order",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "LLMSettingsBody"
+      },
+      "LlmFleetEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "display": {
+            "type": "string",
+            "title": "Display"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "display",
+          "state"
+        ],
+        "title": "LlmFleetEntry",
+        "description": "A gpu-* instance (the router's add-list): name = compose service."
+      },
+      "LlmSettings": {
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Order"
+          },
+          "status": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "up",
+                "down",
+                "unknown"
+              ]
+            },
+            "type": "object",
+            "title": "Status"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "fleet": {
+            "items": {
+              "$ref": "#/components/schemas/LlmFleetEntry"
+            },
+            "type": "array",
+            "title": "Fleet"
+          },
+          "probe_interval_s": {
+            "type": "number",
+            "title": "Probe Interval S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order",
+          "status",
+          "fleet",
+          "probe_interval_s"
+        ],
+        "title": "LlmSettings"
+      },
+      "LlmSettingsSaved": {
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Order"
+          },
+          "status": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "up",
+                "down",
+                "unknown"
+              ]
+            },
+            "type": "object",
+            "title": "Status"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order",
+          "status"
+        ],
+        "title": "LlmSettingsSaved",
+        "description": "PUT /api/settings/llm \u2014 the stored order re-read, no fleet list."
+      },
+      "Metrics": {
+        "properties": {
+          "ts": {
+            "type": "integer",
+            "title": "Ts"
+          },
+          "host": {
+            "$ref": "#/components/schemas/HostInfo"
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/GpuCard"
+            },
+            "type": "array",
+            "title": "Gpus"
+          },
+          "cpu": {
+            "$ref": "#/components/schemas/Cpu"
+          },
+          "ram": {
+            "$ref": "#/components/schemas/Ram"
+          },
+          "swap": {
+            "$ref": "#/components/schemas/Swap"
+          },
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/Disk"
+            },
+            "type": "array",
+            "title": "Disks"
+          },
+          "load": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Load"
+          },
+          "uptime_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime S"
+          },
+          "net": {
+            "$ref": "#/components/schemas/Net"
+          },
+          "sensors": {
+            "items": {
+              "$ref": "#/components/schemas/Sensor"
+            },
+            "type": "array",
+            "title": "Sensors"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ts",
+          "host",
+          "gpus",
+          "cpu",
+          "ram",
+          "swap",
+          "disks",
+          "load",
+          "net",
+          "sensors"
+        ],
+        "title": "Metrics"
+      },
+      "Net": {
+        "properties": {
+          "ifaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifaces"
+          },
+          "rx_bits_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rx Bits S"
+          },
+          "tx_bits_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tx Bits S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Net",
+        "description": "Empty object when no physical interface has readable counters."
+      },
+      "PreviewChange": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "base",
+              "npm",
+              "pip"
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "old": {
+            "type": "string",
+            "title": "Old"
+          },
+          "new": {
+            "type": "string",
+            "title": "New"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "major",
+              "minor",
+              "moved",
+              "rebuilt",
+              "unchanged",
+              "removed",
+              "changed"
+            ],
+            "title": "Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "old",
+          "new",
+          "change"
+        ],
+        "title": "PreviewChange"
+      },
+      "Proc": {
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "title": "Pid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "cpu_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Pct"
+          },
+          "rss_mib": {
+            "type": "integer",
+            "title": "Rss Mib"
+          },
+          "threads": {
+            "type": "integer",
+            "title": "Threads"
+          },
+          "container": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Container"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pid",
+          "name",
+          "rss_mib",
+          "threads"
+        ],
+        "title": "Proc"
+      },
+      "Procs": {
+        "properties": {
+          "ts": {
+            "type": "integer",
+            "title": "Ts"
+          },
+          "procs": {
+            "items": {
+              "$ref": "#/components/schemas/Proc"
+            },
+            "type": "array",
+            "title": "Procs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ts",
+          "procs"
+        ],
+        "title": "Procs"
+      },
+      "Ram": {
+        "properties": {
+          "total_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Mib"
+          },
+          "used_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Mib"
+          },
+          "avail_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avail Mib"
+          },
+          "free_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Mib"
+          },
+          "cache_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Mib"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Ram",
+        "description": "Empty object when /proc/meminfo is unreadable \u2014 every field optional."
+      },
+      "Root": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "llm": {
+            "type": "string",
+            "title": "Llm"
+          },
+          "panel": {
+            "type": "string",
+            "title": "Panel"
+          },
+          "machine": {
+            "type": "string",
+            "title": "Machine"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "service",
+          "llm",
+          "panel",
+          "machine"
+        ],
+        "title": "Root"
+      },
+      "Sensor": {
+        "properties": {
+          "chip": {
+            "type": "string",
+            "title": "Chip"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "temp_c": {
+            "type": "number",
+            "title": "Temp C"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "chip",
+          "device",
+          "label",
+          "temp_c"
+        ],
+        "title": "Sensor",
+        "description": "One hwmon chip, reduced to its hottest reading."
+      },
+      "StackService": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "display": {
+            "type": "string",
+            "title": "Display"
+          },
+          "restart": {
+            "type": "string",
+            "title": "Restart"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "image",
+          "display",
+          "restart",
+          "category"
+        ],
+        "title": "StackService"
+      },
+      "StackServices": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/StackService"
+            },
+            "type": "array",
+            "title": "Services"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "services"
+        ],
+        "title": "StackServices"
+      },
+      "Swap": {
+        "properties": {
+          "total_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Mib"
+          },
+          "used_mib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Mib"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Swap",
+        "description": "Empty object when no swap is configured."
+      },
+      "UpdatePreview": {
+        "properties": {
+          "repo_root": {
+            "type": "string",
+            "title": "Repo Root"
+          },
+          "deployed_head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed Head"
+          },
+          "clone_head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clone Head"
+          },
+          "deployed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "commits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Commits"
+          },
+          "commit_count": {
+            "type": "integer",
+            "title": "Commit Count"
+          },
+          "dirty": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dirty"
+          },
+          "git_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Error"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "repo_root",
+          "commits",
+          "commit_count",
+          "dirty",
+          "changes"
+        ],
+        "title": "UpdatePreview",
+        "description": "What the NEXT update would apply (panel-do update-preview; the raw\n`files` diff input is stripped before it is sent)."
+      },
+      "UpdateReport": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timer_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timer Enabled"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/UpdateRow"
+            },
+            "type": "array",
+            "title": "Services"
+          },
+          "log_tail": {
+            "type": "string",
+            "title": "Log Tail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "services",
+          "log_tail"
+        ],
+        "title": "UpdateReport"
+      },
+      "UpdateRow": {
+        "properties": {
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "pre_image": {
+            "type": "string",
+            "title": "Pre Image"
+          },
+          "pre_tags": {
+            "type": "string",
+            "title": "Pre Tags"
+          },
+          "pre_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Version"
+          },
+          "post_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Image"
+          },
+          "post_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Version"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "major",
+              "minor",
+              "moved",
+              "rebuilt",
+              "unchanged",
+              "removed",
+              "changed"
+            ],
+            "title": "Change"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "service",
+          "pre_image",
+          "pre_tags",
+          "state",
+          "change"
+        ],
+        "title": "UpdateRow",
+        "description": "One service's before\u2192after of the LAST update (`change` classified\nhere; panel-do emits the raw facts)."
+      },
+      "UpdateRunBody": {
+        "properties": {
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "UpdateRunBody"
+      },
+      "UpdateState": {
+        "properties": {
+          "snapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "repo_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Root"
+          },
+          "repo_head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Head"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "services": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/UpdateStateServices"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Services"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UpdateState",
+        "description": "The raw state file (absent before the first update)."
+      },
+      "UpdateStateServices": {
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "title": "Image Id"
+          },
+          "rollback_image": {
+            "type": "string",
+            "title": "Rollback Image"
+          },
+          "image_tags": {
+            "type": "string",
+            "title": "Image Tags"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image_id",
+          "rollback_image",
+          "image_tags"
+        ],
+        "title": "UpdateStateServices",
+        "description": "One snapshotted service: the rollback anchor for it."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

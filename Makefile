@@ -1,4 +1,4 @@
-.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint typecheck shellcheck go-check
+.PHONY: preflight secrets deploy api panel-do ddns promote stack status logs verify doctor update rollback autoupdate test lint openapi typecheck shellcheck go-check
 
 preflight:
 	bash setup/00-preflight.sh
@@ -61,11 +61,12 @@ autoupdate:
 	bash setup/11-autoupdate.sh
 
 ## behavioral tests for the pure panel-api logic (dev-only: pytest in a local
-## venv — never deployed, never touches the state files; needs network once)
+## venv — never deployed, never touches the state files; needs network once;
+## PANEL_DEV scrubbed — the dev-only route would break the contract tests)
 test:
 	@test -x .venv-test/bin/python && .venv-test/bin/python -m pip --version >/dev/null 2>&1 || { rm -rf .venv-test; python3 -m venv .venv-test; }
 	@.venv-test/bin/pip install --quiet -r requirements-dev.txt
-	@.venv-test/bin/python -m pytest
+	@env -u PANEL_DEV .venv-test/bin/python -m pytest
 	@rm -rf panel-api/__pycache__ tests/__pycache__
 	@echo "test: ok"
 
@@ -83,6 +84,17 @@ lint:
 	@.venv-test/bin/python -m ruff check .
 	@echo "lint: ok"
 
+## the panel-api contract for client codegen (dev-only: .venv-test builds the
+## app in-process, so no server and no .env). Committed — the diff of this
+## file is the review surface for an API change (make test fails on a stale
+## export).
+openapi:
+	@test -x .venv-test/bin/python && .venv-test/bin/python -m pip --version >/dev/null 2>&1 || { rm -rf .venv-test; python3 -m venv .venv-test; }
+	@.venv-test/bin/pip install --quiet -r requirements-dev.txt
+	@.venv-test/bin/python tools/export_openapi.py
+	@rm -rf panel-api/__pycache__
+	@echo "openapi: ok"
+
 ## panel-frontend typecheck (dev-only: the checkout's node_modules — one-time
 ## `npm install` in compose/panel-frontend; the same tsc runs in the Docker
 ## build at step 5/7 of `make update`, so a failure there costs a full update
@@ -96,8 +108,8 @@ typecheck:
 verify:
 	@set -e; for f in setup/*.sh tools/*.sh; do bash -n "$$f"; done
 	@make --no-print-directory shellcheck
-	@python3 -m py_compile panel-api/main.py panel-api/drm.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py ddns/ddns.py
-	@rm -rf panel-api/__pycache__ ddns/__pycache__  # py_compile always writes bytecode — don't litter
+	@python3 -m py_compile panel-api/main.py panel-api/drm.py panel-api/gpu_pool.py panel-api/gpu_autostart.py panel-api/gen_jobs.py panel-api/schemas.py ddns/ddns.py tools/export_openapi.py
+	@rm -rf panel-api/__pycache__ ddns/__pycache__ tools/__pycache__  # py_compile always writes bytecode — don't litter
 	@make --no-print-directory go-check
 	@echo "verify: ok"
 

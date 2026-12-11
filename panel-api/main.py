@@ -40,6 +40,7 @@ from starlette.background import BackgroundTask
 import drm
 import gen_jobs
 import gpu_pool
+import schemas
 
 PANEL_TOKEN = os.environ.get("PANEL_TOKEN", "")
 PANEL_DO = "/usr/local/libexec/panel-do"
@@ -98,6 +99,13 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="panel-api", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+
+def _doc(model: type[BaseModel]) -> dict[int, dict[str, object]]:
+    """A route's documented JSON 200. Docs only, on purpose — see schemas.py:
+    a `response_model` would filter unlisted keys and validate readings that
+    are allowed to be junk."""
+    return {200: {"model": model}}
 
 
 # ───────────────────────────── auth ─────────────────────────────
@@ -601,7 +609,7 @@ def uptime_s() -> Optional[float]:
         return None
 
 
-@app.get("/api/metrics")
+@app.get("/api/metrics", responses=_doc(schemas.Metrics))
 def metrics(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     mi = _meminfo()
     uname = os.uname()
@@ -628,7 +636,7 @@ def metrics(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     }
 
 
-@app.get("/api/health")
+@app.get("/api/health", responses=_doc(schemas.Health))
 def health() -> dict[str, Any]:
     # Deliberately UNauthenticated (liveness-probe pattern): fixed minimal
     # body, no state, no privileges, and the docker0 bind is only reachable
@@ -736,7 +744,7 @@ def _audit(user: Optional[str], action: str, args: list[str], result: int | str,
     print(line, flush=True)
 
 
-@app.get("/api/containers")
+@app.get("/api/containers", responses=_doc(schemas.Containers))
 def containers(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     managed = [
         _container_view(x)
@@ -888,7 +896,7 @@ def _procs_top() -> list[dict[str, Any]]:
     return _proc_union(rows, PROCS_TOP_N)
 
 
-@app.get("/api/procs")
+@app.get("/api/procs", responses=_doc(schemas.Procs))
 def procs(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"ts": int(time.time()), "procs": _procs_top()}
 
@@ -930,12 +938,12 @@ def stack_services_cached() -> list[dict[str, Any]]:
     return data
 
 
-@app.get("/api/stack-services")
+@app.get("/api/stack-services", responses=_doc(schemas.StackServices))
 def stack_services(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"services": stack_services_cached()}
 
 
-@app.post("/api/containers/{cid}/{action}")
+@app.post("/api/containers/{cid}/{action}", responses=_doc(schemas.ContainerAction))
 def container_action(cid: str, action: str, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     if action not in CONTAINER_VERBS:
         raise HTTPException(400, f"action must be one of {sorted(CONTAINER_VERBS)}")
@@ -988,7 +996,7 @@ def panel_do_actions() -> list[dict[str, Any]]:
     return data
 
 
-@app.get("/api/actions")
+@app.get("/api/actions", responses=_doc(schemas.Actions))
 def actions(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return {"actions": panel_do_actions()}
 
@@ -997,7 +1005,7 @@ class ActionBody(BaseModel):
     args: list[str] = []
 
 
-@app.post("/api/action/{name}")
+@app.post("/api/action/{name}", responses=_doc(schemas.ActionResult))
 def run_action(name: str, body: ActionBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     # Light sanity checks (panel-do re-validates authoritatively).
     if not ACTION_NAME_RE.match(name):
@@ -1258,7 +1266,7 @@ class UpdateRunBody(BaseModel):
     force: bool = False
 
 
-@app.post("/api/update")
+@app.post("/api/update", responses=_doc(schemas.ActionResult))
 def update_run(body: UpdateRunBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     # Returns in seconds: the action launches the script DETACHED (the update
     # restarts this service — the trigger cannot be in its process tree).
@@ -1266,12 +1274,12 @@ def update_run(body: UpdateRunBody, _admin: Optional[str] = Depends(require_admi
     return _update_action(name, _admin, 120.0)
 
 
-@app.post("/api/update/rollback")
+@app.post("/api/update/rollback", responses=_doc(schemas.ActionResult))
 def update_rollback(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     return _update_action("update-rollback", _admin, 120.0)
 
 
-@app.get("/api/update")
+@app.get("/api/update", responses=_doc(schemas.UpdateReport))
 def update_status(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     # The dashboard's control-plane poll; rows are classified here (panel-do
     # emits raw facts).
@@ -1282,7 +1290,7 @@ def update_status(_admin: Optional[str] = Depends(require_admin)) -> dict[str, A
     return data
 
 
-@app.get("/api/update/preview")
+@app.get("/api/update/preview", responses=_doc(schemas.UpdatePreview))
 def update_preview(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     data = _update_fetch("update-preview")
     data["changes"] = _preview_changes(data)
@@ -1627,7 +1635,7 @@ def search_gate(request: Request):
     return JSONResponse({"error": "invalid api key"}, status_code=401)
 
 
-@app.get("/")
+@app.get("/", responses=_doc(schemas.Root))
 def root() -> dict[str, str]:
     # Direct bind only: the llm.pietrasik.top router is scoped to /v1 and
     # panel.pietrasik.top serves / from panel-web. Handy for a sanity curl.
@@ -1639,7 +1647,14 @@ def root() -> dict[str, str]:
     }
 
 
-@app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
+# Out of the exported contract (tools/export_openapi.py): a passthrough to an
+# OpenAI-compatible backend, whose contract is that API and not this route — and
+# one route across six methods exports six operations sharing one operationId.
+@app.api_route(
+    "/v1/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+    include_in_schema=False,
+)
 async def llm_proxy(path: str, request: Request):
     # Same gate as the per-instance subdomains — the key, not Authelia.
     scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
@@ -1721,7 +1736,7 @@ class LLMSettingsBody(BaseModel):
     order: list[str] = []
 
 
-@app.get("/api/settings/llm")
+@app.get("/api/settings/llm", responses=_doc(schemas.LlmSettings))
 def llm_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     order = _llm_load()
     status, active = _llm_status_view(order)
@@ -1734,7 +1749,7 @@ def llm_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str
     }
 
 
-@app.put("/api/settings/llm")
+@app.put("/api/settings/llm", responses=_doc(schemas.LlmSettingsSaved))
 def llm_settings_put(body: LLMSettingsBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     known = {f["name"] for f in _gpu_fleet_view()}
     order: list[str] = []
@@ -1970,7 +1985,7 @@ def _gen_idle_conflict_stops(
     return sorted(out)
 
 
-@app.get("/api/gpus")
+@app.get("/api/gpus", responses=_doc(schemas.GpuPool))
 def gpus_view(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     defs = _fleet_defs()
     live = _live_fleet()
@@ -1991,7 +2006,7 @@ class GpuAssignBody(BaseModel):
     gpus: str = "auto"  # "auto" (lowest free set) or "0,1" (explicit)
 
 
-@app.post("/api/gpus/assign")
+@app.post("/api/gpus/assign", responses=_doc(schemas.GpuPool))
 def gpus_assign(body: GpuAssignBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Assign cards and (re)create the instance on them — GPU env only exists
     at container creation, so "set cards" and "run on them" are one
@@ -2023,7 +2038,7 @@ class GpuServiceBody(BaseModel):
     service: str
 
 
-@app.post("/api/gpus/start")
+@app.post("/api/gpus/start", responses=_doc(schemas.GpuPool))
 def gpus_start(body: GpuServiceBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """GPU-aware start (also the create+start path for a container-less
     instance): the saved set when it is free, else the lowest free set —
@@ -2064,7 +2079,7 @@ def gpus_start(body: GpuServiceBody, _admin: Optional[str] = Depends(require_adm
     return _gpu_pool_now()
 
 
-@app.post("/api/gpus/stop")
+@app.post("/api/gpus/stop", responses=_doc(schemas.GpuPool))
 def gpus_stop(body: GpuServiceBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Stop (container kept — the panel starts it again; cards free on exit).
     The ledger's assignment is untouched: a later start re-uses it when free."""
@@ -2078,7 +2093,7 @@ class GpuAutostartBody(BaseModel):
     enabled: bool
 
 
-@app.post("/api/gpus/autostart")
+@app.post("/api/gpus/autostart", responses=_doc(schemas.GpuPool))
 def gpus_autostart(body: GpuAutostartBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Toggle the boot-autostart list (applied by gpu-autostart.service on
     boot, in list order; overlaps are resolved there by re-grabbing)."""
@@ -2100,7 +2115,7 @@ class GpuOrderBody(BaseModel):
     order: list[str]
 
 
-@app.post("/api/gpus/order")
+@app.post("/api/gpus/order", responses=_doc(schemas.GpuPool))
 def gpus_order(body: GpuOrderBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Persist the instances' display order (drag-reorder on the GPUs page) —
     presentation only; names outside the current fleet are dropped on write."""
@@ -2132,7 +2147,7 @@ class GpuReserveBody(BaseModel):
     note: str = ""
 
 
-@app.post("/api/gpus/reserve")
+@app.post("/api/gpus/reserve", responses=_doc(schemas.GpuPool))
 def gpus_reserve(body: GpuReserveBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Reserve a card. The BDF is captured at reserve time: the view WARNS
     when the tile's BDF later moves — a card add/remove renumbers the tiles,
@@ -2168,7 +2183,7 @@ class GpuUnreserveBody(BaseModel):
     card: int
 
 
-@app.post("/api/gpus/unreserve")
+@app.post("/api/gpus/unreserve", responses=_doc(schemas.GpuPool))
 def gpus_unreserve(body: GpuUnreserveBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Remove a reservation — the card rejoins the auto-grab pool for everyone."""
     with gpu_pool.gpu_lock():
@@ -3766,7 +3781,7 @@ def _gen_overview_payload(
     }
 
 
-@app.get("/api/gen")
+@app.get("/api/gen", responses=_doc(schemas.GenOverview))
 def gen_overview(request: Request, who: Optional[str] = Depends(gen_gate)) -> Response:
     """The tab's small half: slots, settings, counts and the in-flight set.
     Never the whole store — the history is a windowed /api/gen/jobs (the tab
@@ -3807,7 +3822,7 @@ def _gen_media_door(kind: str, model: str, body: GenJobBody) -> tuple[str, list[
     return vmode, gen_jobs.video_parts(vmode, len(body.images), len(body.clips))
 
 
-@app.post("/api/gen/jobs", status_code=201)
+@app.post("/api/gen/jobs", status_code=201, responses={201: {"model": schemas.GenJob}})
 def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(gen_gate)) -> dict[str, Any]:
     prompt = (body.prompt or "").strip()
     if not prompt:
@@ -4051,7 +4066,7 @@ def _gen_job_seq(jid: str) -> Optional[int]:
         return None
 
 
-@app.get("/api/gen/jobs")
+@app.get("/api/gen/jobs", responses=_doc(schemas.GenPage))
 def gen_jobs_list(
     request: Request,
     limit: int = 50,
@@ -4140,7 +4155,7 @@ def gen_jobs_list(
     return reply(None)
 
 
-@app.get("/api/gen/jobs/{jid}")
+@app.get("/api/gen/jobs/{jid}", responses=_doc(schemas.GenJob))
 def gen_job_get(jid: str, who: Optional[str] = Depends(gen_gate)) -> Response:
     """The FULL record — the page's card projection's other half: the modal
     and the remix fetch it per id for a terminal job (a clipped prompt is
@@ -4155,7 +4170,7 @@ def gen_job_get(jid: str, who: Optional[str] = Depends(gen_gate)) -> Response:
     return JSONResponse(job, headers={"Cache-Control": "no-cache"})
 
 
-@app.delete("/api/gen/jobs/{jid}")
+@app.delete("/api/gen/jobs/{jid}", responses=_doc(schemas.GenRemoved))
 def gen_job_delete(jid: str, who: Optional[str] = Depends(gen_gate)) -> dict[str, Any]:
     return {"ok": True, "action": _gen_remove(jid, who)}
 
@@ -4207,7 +4222,7 @@ class GenBatchBody(BaseModel):
     ids: list[str] = []
 
 
-@app.post("/api/gen/jobs/remove")
+@app.post("/api/gen/jobs/remove", responses=_doc(schemas.GenBatchResults))
 def gen_jobs_remove(body: GenBatchBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     """Batch cancel/delete — every id through the same _gen_remove path as the
     single endpoint (in flight or queued → cancel, terminal → record + files).
@@ -4226,7 +4241,10 @@ def gen_jobs_remove(body: GenBatchBody, _admin: Optional[str] = Depends(require_
     return {"results": results}
 
 
-@app.post("/api/gen/jobs/archive")
+# The two byte paths answer a FileResponse, so their routes say
+# `response_class=Response`: without it FastAPI documents a phantom
+# `application/json: {}` next to the bytes (no response_model to fill it).
+@app.post("/api/gen/jobs/archive", response_class=Response, responses=schemas.ARCHIVE_ZIP)
 def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require_admin)) -> FileResponse:
     """Batch download: the selected jobs' artifacts in one ZIP (stored, not
     deflated — PNG/MP4 are already compressed) plus a prompts.txt manifest; an
@@ -4324,7 +4342,7 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
     )
 
 
-@app.get("/api/gen/jobs/{jid}/content")
+@app.get("/api/gen/jobs/{jid}/content", response_class=Response, responses=schemas.ARTIFACT_BYTES)
 def gen_job_content(jid: str, who: Optional[str] = Depends(gen_gate)):
     """The artifact bytes (image or video — one endpoint, as settled). The
     machine surface re-exposes this under /machine/gen/* behind the bearer
@@ -4377,13 +4395,13 @@ class GenSettingsBody(BaseModel):
     gc_days: int = 14
 
 
-@app.get("/api/gen/settings")
+@app.get("/api/gen/settings", responses=_doc(schemas.GenSettingsView))
 def gen_settings_get(_admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     w = _gen_world()
     return {"settings": gen_jobs.load_settings(), "models": gen_jobs.known_models(w["slots"])}
 
 
-@app.put("/api/gen/settings")
+@app.put("/api/gen/settings", responses=_doc(schemas.GenSettingsSaved))
 def gen_settings_put(body: GenSettingsBody, _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
     w = _gen_world()
     clean, errors = gen_jobs.validate_settings(body.model_dump(), w["slots"], w["instances"])
@@ -4405,10 +4423,16 @@ def gen_settings_put(body: GenSettingsBody, _admin: Optional[str] = Depends(requ
 # not rewrite enhance prompts or the GC age) and the batch remove/archive
 # endpoints (gallery conveniences; DELETE covers cancel).
 machine_gen = APIRouter(prefix="/machine/gen")
-machine_gen.add_api_route("", gen_overview, methods=["GET"])
-machine_gen.add_api_route("/jobs", gen_job_create, methods=["POST"], status_code=201)
-machine_gen.add_api_route("/jobs", gen_jobs_list, methods=["GET"])
-machine_gen.add_api_route("/jobs/{jid}", gen_job_get, methods=["GET"])
-machine_gen.add_api_route("/jobs/{jid}", gen_job_delete, methods=["DELETE"])
-machine_gen.add_api_route("/jobs/{jid}/content", gen_job_content, methods=["GET"])
+# The same `responses=` docs as the admin door (schemas.py) — the two must not
+# drift, and tests/test_schemas.py checks the exported spec path by path.
+machine_gen.add_api_route("", gen_overview, methods=["GET"], responses=_doc(schemas.GenOverviewMachine))
+machine_gen.add_api_route(
+    "/jobs", gen_job_create, methods=["POST"], status_code=201, responses={201: {"model": schemas.GenJob}}
+)
+machine_gen.add_api_route("/jobs", gen_jobs_list, methods=["GET"], responses=_doc(schemas.GenPage))
+machine_gen.add_api_route("/jobs/{jid}", gen_job_get, methods=["GET"], responses=_doc(schemas.GenJob))
+machine_gen.add_api_route("/jobs/{jid}", gen_job_delete, methods=["DELETE"], responses=_doc(schemas.GenRemoved))
+machine_gen.add_api_route(
+    "/jobs/{jid}/content", gen_job_content, methods=["GET"], response_class=Response, responses=schemas.ARTIFACT_BYTES
+)
 app.include_router(machine_gen)

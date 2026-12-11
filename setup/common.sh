@@ -1149,8 +1149,8 @@ wait_panel_api_healthy() { # <timeout-seconds>
 }
 
 # Update the deployed panel-api in place: new main.py + drm.py + gpu_pool.py +
-# gpu_autostart.py + gen_jobs.py + requirements.txt + both units, pip --upgrade
-# within the declared ranges, restart, verify serving. The GPU pool state files (ledger
+# gpu_autostart.py + gen_jobs.py + schemas.py + requirements.txt + both units,
+# pip --upgrade within the declared ranges, restart, verify serving. The GPU pool state files (ledger
 # + override) are NOT touched — they are runtime data owned by panel-api and
 # ride the snapshot's whole /opt/panel-api copy for rollback.
 # Deliberately does NOT re-run 03-panel-api.sh: its UFW gate is first-install
@@ -1159,7 +1159,7 @@ wait_panel_api_healthy() { # <timeout-seconds>
 update_panel_api() {
   PANEL_API_REASON=""
   local f
-  for f in main.py drm.py gpu_pool.py gpu_autostart.py gen_jobs.py requirements.txt; do
+  for f in main.py drm.py gpu_pool.py gpu_autostart.py gen_jobs.py schemas.py requirements.txt; do
     sudo cp -a "$REPO_ROOT/panel-api/$f" /opt/panel-api/ \
       || { PANEL_API_REASON="cannot install $f into /opt/panel-api"; return 1; }
   done

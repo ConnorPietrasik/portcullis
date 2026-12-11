@@ -1,0 +1,641 @@
+"""The response half of the exported contract (`make openapi`): one Pydantic
+model per 200 body panel-api answers, so a generated client knows what it
+receives and not only what it sends.
+
+DOCUMENTED, NOT ENFORCED — the routes reference these through
+`responses={200: {"model": ...}}`, never `response_model=`. A response_model
+validates on the way out: it drops every key nobody enumerated (the one way a
+contract file can quietly disagree with the wire) and turns an odd sysfs
+reading into a 500 on the metric readers, which promise the opposite
+("an unreadable metric is null/absent, never a 500"). Drift is caught where
+it's cheap instead — tests/test_schemas.py validates real producer output
+(the job record, the card projection, the gen overview, the GPU pool view)
+against these models, and the spec census fails on an undocumented endpoint.
+
+Types mirror the producers, not the UI's reading of them: a reading can be
+null because a sysfs read failed, a key can be absent because nothing has
+filled it yet (the first poll's rates, a record written before a field
+shipped). compose/panel-frontend/src/types.ts is the browser's hand-written
+mirror of the same shapes.
+"""
+
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Contract(BaseModel):
+    """extra=forbid: model_validate on a producer row is the drift check —
+    an unmodeled key must fail, not be dropped."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# ───────────────────────── host + fleet ─────────────────────────
+
+class GpuCard(Contract):
+    """One AMD card (sysfs; `rocr_index` is the KFD order the pool counts
+    in — the sysfs card NUMBER is not)."""
+
+    card: str
+    rocr_index: int
+    driver: str
+    pci_id: str
+    pci_slot: str
+    temp_edge_c: Optional[float] = None
+    temp_junction_c: Optional[float] = None
+    temp_mem_c: Optional[float] = None
+    util_pct: Optional[int] = None
+    vram_used_mib: Optional[int] = None
+    vram_total_mib: Optional[int] = None
+    power_w: Optional[float] = None
+    power_cap_w: Optional[float] = None
+    fan_rpm: Optional[int] = None
+    clock_mhz: Optional[int] = None
+    mem_clock_mhz: Optional[int] = None
+    # /api/metrics only: the pool's fence (this card belongs to that instance)
+    reserved_for: Optional[str] = None
+    reserved_note: Optional[str] = None
+
+
+class HostInfo(Contract):
+    hostname: str
+    kernel: str
+
+
+class Cpu(Contract):
+    temp_c: Optional[float] = None
+    cores: int
+    model: str
+    freq_mhz: Optional[float] = None
+    usage_pct: Optional[float] = None  # null on the first poll (a counter delta)
+    procs_running: Optional[int] = None
+    procs_blocked: Optional[int] = None
+
+
+class Ram(Contract):
+    """Empty object when /proc/meminfo is unreadable — every field optional."""
+
+    total_mib: Optional[int] = None
+    used_mib: Optional[int] = None
+    avail_mib: Optional[int] = None
+    free_mib: Optional[int] = None
+    cache_mib: Optional[int] = None
+
+
+class Swap(Contract):
+    """Empty object when no swap is configured."""
+
+    total_mib: Optional[int] = None
+    used_mib: Optional[int] = None
+
+
+class Disk(Contract):
+    mount: str
+    device: str
+    fstype: str
+    total_mib: Optional[int] = None
+    used_mib: Optional[int] = None
+    avail_mib: Optional[int] = None
+    read_bytes_s: Optional[float] = None
+    write_bytes_s: Optional[float] = None
+    temp_c: Optional[float] = None  # the drive's own sensor (NVMe always has one)
+    error: Optional[str] = None  # set INSTEAD of the usage fields when unusable
+
+
+class Sensor(Contract):
+    """One hwmon chip, reduced to its hottest reading."""
+
+    chip: str
+    device: str
+    label: str
+    temp_c: float
+
+
+class Net(Contract):
+    """Empty object when no physical interface has readable counters."""
+
+    ifaces: Optional[list[str]] = None
+    rx_bits_s: Optional[float] = None
+    tx_bits_s: Optional[float] = None
+
+
+class Metrics(Contract):
+    ts: int
+    host: HostInfo
+    gpus: list[GpuCard]
+    cpu: Cpu
+    ram: Ram
+    swap: Swap
+    disks: list[Disk]
+    load: list[float]  # 1/5/15 min; empty when unreadable
+    uptime_s: Optional[float] = None
+    net: Net
+    sensors: list[Sensor]
+
+
+class Health(Contract):
+    ok: bool
+    dev: bool
+    ts: int
+
+
+class Root(Contract):
+    service: str
+    llm: str
+    panel: str
+    machine: str
+
+
+class Container(Contract):
+    id: str  # the 12-hex short id
+    name: str
+    service: Optional[str] = None  # compose service — joins /api/stack-services
+    category: Optional[str] = None  # panel.category (None/"" render as "Other")
+    private: bool  # gpu.private=true — no public host, so no dashboard link
+    image: str
+    state: str
+    status: str
+
+
+class Containers(Contract):
+    containers: list[Container]
+
+
+class Proc(Contract):
+    pid: int
+    name: str
+    cpu_pct: Optional[float] = None  # null on the first poll / a reused pid
+    rss_mib: int
+    threads: int
+    container: Optional[str] = None  # display name of the container, null on the host
+
+
+class Procs(Contract):
+    ts: int
+    procs: list[Proc]
+
+
+class StackService(Contract):
+    name: str
+    image: str
+    display: str
+    restart: str
+    category: str  # "" = uncategorized
+
+
+class StackServices(Contract):
+    services: list[StackService]
+
+
+class Action(Contract):
+    """One entry of panel-do's registry — what the binary enforces."""
+
+    name: str
+    summary: str
+    group: str
+    arity: int
+    patterns: list[str]
+    timeout_sec: int
+    confirm: bool
+
+
+class Actions(Contract):
+    actions: list[Action]
+
+
+class ActionResult(Contract):
+    """A privileged action's outcome (a non-zero exit is 200 here — the
+    caller renders stdout/stderr; a spawn failure is a 5xx)."""
+
+    ok: bool
+    exit_code: int
+    stdout: str
+    stderr: str
+
+
+class ContainerAction(Contract):
+    """A container verb's success — a failure is a 502 carrying panel-do's
+    stderr."""
+
+    ok: bool
+
+
+# ───────────────────────── auto-update ─────────────────────────
+
+Change = Literal["major", "minor", "moved", "rebuilt", "unchanged", "removed", "changed"]
+
+
+class UpdateStateServices(Contract):
+    """One snapshotted service: the rollback anchor for it."""
+
+    image_id: str
+    rollback_image: str
+    image_tags: str
+
+
+class UpdateState(Contract):
+    """The raw state file (absent before the first update)."""
+
+    snapshot: Optional[str] = None
+    status: Optional[str] = None
+    repo_root: Optional[str] = None
+    repo_head: Optional[str] = None
+    failure: Optional[dict[str, str]] = None  # {"gate", "detail"} of the last failed gate
+    services: Optional[dict[str, UpdateStateServices]] = None
+
+
+class UpdateRow(Contract):
+    """One service's before→after of the LAST update (`change` classified
+    here; panel-do emits the raw facts)."""
+
+    service: str
+    pre_image: str
+    pre_tags: str
+    pre_version: Optional[str] = None
+    post_image: Optional[str] = None
+    post_version: Optional[str] = None
+    state: str
+    change: Change
+
+
+class UpdateReport(Contract):
+    state: Optional[UpdateState] = None
+    timer_enabled: Optional[bool] = None  # null when the unit isn't installed
+    services: list[UpdateRow]
+    log_tail: str  # ANSI-stripped tail of /opt/panel/.update-run.log
+
+
+class PreviewChange(Contract):
+    kind: Literal["image", "base", "npm", "pip"]
+    name: str
+    old: str
+    new: str
+    change: Change
+
+
+class UpdatePreview(Contract):
+    """What the NEXT update would apply (panel-do update-preview; the raw
+    `files` diff input is stripped before it is sent)."""
+
+    repo_root: str
+    deployed_head: Optional[str] = None
+    clone_head: Optional[str] = None
+    deployed_at: Optional[str] = None
+    status: Optional[str] = None
+    commits: list[str]  # the last 30
+    commit_count: int  # the FULL pending count
+    dirty: list[str]  # `git status --porcelain` — non-empty ⇒ the timer skips
+    git_error: Optional[str] = None  # set ⇒ the timer refuses (fail closed)
+    changes: list[PreviewChange]
+
+
+# ───────────────────────── LLM fallback router ─────────────────────────
+
+LlmState = Literal["up", "down", "unknown"]
+
+
+class LlmFleetEntry(Contract):
+    """A gpu-* instance (the router's add-list): name = compose service."""
+
+    name: str
+    display: str
+    state: str
+
+
+class LlmSettings(Contract):
+    order: list[str]
+    status: dict[str, LlmState]
+    active: Optional[str] = None  # the router's first candidate
+    fleet: list[LlmFleetEntry]
+    probe_interval_s: float
+
+
+class LlmSettingsSaved(Contract):
+    """PUT /api/settings/llm — the stored order re-read, no fleet list."""
+
+    order: list[str]
+    status: dict[str, LlmState]
+    active: Optional[str] = None
+
+
+# ───────────────────────── GPU pool ─────────────────────────
+
+
+class GpuReservation(Contract):
+    for_service: str = Field(alias="for")  # `for` is a reserved word
+    note: str = ""
+
+
+class GpuPoolCard(Contract):
+    index: int
+    holder: Optional[str] = None  # the instance holding it NOW (live container env)
+    reserved: Optional[GpuReservation] = None
+
+
+class GpuInstance(Contract):
+    name: str
+    display: str
+    cards_needed: int
+    assigned: Optional[list[int]] = None  # the ledger's intent (never assigned → null)
+    holding: Optional[list[int]] = None  # what its up-container actually pins
+    state: str
+    running: bool
+    autostart: bool
+    private: bool  # no public host
+
+
+class GpuPool(Contract):
+    """The GPUs view — also the reply of every /api/gpus mutation (a fresh
+    view, so the caller needs no second round-trip)."""
+
+    cards: int  # the pool size (host card count from /sys)
+    pool: list[GpuPoolCard]
+    instances: list[GpuInstance]
+    autostart: list[str]
+    warnings: list[str]
+
+
+# ───────────────────────── Gen (image/video) ─────────────────────────
+
+ModelKind = Literal["llm", "image", "video"]  # gen_jobs.KIND_DIRS, from the /models layout
+
+
+class GenMedia(Contract):
+    """A stored file (an artifact, an edit's source, a conditioning part)."""
+
+    url: str  # the /gen/ static twin (panel-web's allowlisted location)
+    mime: str
+    size: int
+
+
+class GenArtifact(GenMedia):
+    thumb: Optional[str] = None
+
+
+class GenCondPart(GenMedia):
+    part: str  # the radiance part it is sent as
+
+
+class GenEdit(Contract):
+    """The EDIT block: set on a job that went to /v1/images/edits (its kind
+    stays "image" — this says the request read pictures)."""
+
+    images: list[GenMedia]
+    mask: Optional[GenMedia] = None
+    source_size: Optional[list[int]] = None  # [w, h] of the first picture
+    size_origin: Optional[str] = None  # "fit" when the panel auto-fitted the frame
+
+
+class GenCond(Contract):
+    """The COND block: a video job's conditioning media (absent = t2v)."""
+
+    mode: Literal["t2v", "i2v", "fl2v", "ref2v", "v2v"]
+    parts: list[GenCondPart]
+
+
+class GenJob(Contract):
+    """The full job record (GET by id, POST create)."""
+
+    id: str
+    model: str
+    kind: Literal["image", "video"]
+    prompt: str
+    negative_prompt: Optional[str] = None
+    enhance: bool
+    enhance_variant: Optional[str] = None  # null = the "default" set
+    params: dict[str, object]
+    user: Optional[str] = None
+    state: Literal["queued", "starting", "enhancing", "loading", "running", "completed", "failed", "canceled"]
+    slot: Optional[str] = None
+    enhanced_prompt: Optional[str] = None
+    enhanced_negative: Optional[str] = None
+    progress: Optional[float] = None  # 0-100 while a video renders
+    error: Optional[str] = None
+    artifact: Optional[GenArtifact] = None
+    edit: Optional[GenEdit] = None
+    cond: Optional[GenCond] = None
+    radiance_video_id: Optional[str] = None
+    created_at: float
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+
+
+class GenJobCard(GenJob):
+    """The gallery page's projection of a record: the JOB_CARD_FIELDS of it
+    (gen_jobs classifies; main._gen_card projects), the remaining text
+    clipped. The modal-only four are absent from the card's wire — but
+    Pydantic can't drop inherited fields, so they're re-declared nullable
+    here and stay listed in the contract; gen_jobs.JOB_CARD_HIDDEN names
+    exactly them (tests/test_schemas.py ties the two together), and a new
+    record field lands on the card without being re-declared."""
+
+    params: Optional[dict[str, object]] = None
+    radiance_video_id: Optional[str] = None
+    enhanced_prompt: Optional[str] = None
+    enhanced_negative: Optional[str] = None
+
+
+class GenPage(Contract):
+    """One window of the history, newest first — both doors (the machine
+    card is the admin's minus gen_jobs.MACHINE_CARD_DROP, empty today)."""
+
+    jobs: list[GenJobCard]
+    next: Optional[int] = None  # cursor for the next page — null at the end
+
+
+class GenSlotStatus(Contract):
+    state: Literal["running", "down", "down-idle-stops", "blocked"]
+    stops: list[str]  # the IDLE gen slots that would have to stop — non-empty only in down-idle-stops
+    blockers: list[str]  # what holds a lane the yield can't cover
+    busy: bool  # a job is in flight on this slot
+
+
+class GenSlot(Contract):
+    """A gen slot: a gpu.private instance hosting an image/video model."""
+
+    name: str
+    display: str
+    cards: int
+    assigned: Optional[list[int]] = None
+    holding: Optional[list[int]] = None
+    running: bool
+    container: Optional[str] = None
+    ip: str  # "" when down
+    models: dict[str, Optional[ModelKind]]  # parking entry → class (null = an unusable path)
+    mlens: dict[str, int]  # entry → max-model-len (0 = unset)
+    max_px: dict[str, int]  # entry → the model's largest image (0 = undeclared)
+    status: GenSlotStatus
+
+
+class GenInstance(Contract):
+    """A fleet instance hosting llm entries — an enhance-target candidate."""
+
+    name: str
+    display: str
+    cards: int
+    assigned: Optional[list[int]] = None
+    holding: Optional[list[int]] = None
+    running: bool
+    container: Optional[str] = None
+    ip: str
+    models: dict[str, Optional[ModelKind]]
+    mlens: dict[str, int]
+    max_px: dict[str, int]
+    llms: list[str]
+
+
+class GenModelInfo(Contract):
+    """One gen model across the slots that host it."""
+
+    kind: Literal["image", "video"]
+    slots: list[str]
+    edits: Optional[bool] = None  # radiance's answer, cached; null = never probed
+    mlen: int  # the LONGEST pass any slot gives it (0 = unbounded)
+    mlen_min: int  # the SHORTEST bounded one (0 = nothing bounds it)
+    max_px: int  # its largest image in pixels (0 = not fully declared)
+
+
+class GenRowModel(Contract):
+    """The row model both sides price a pass with."""
+
+    row_px: int
+    ref_rows: int
+    prompt_rows: int
+
+
+class GenCounts(Contract):
+    all: int
+    active: int
+    image: int
+    video: int
+    edit: int  # a modifier, not a kind
+    failed: int  # failed + canceled
+
+
+class GenPrompt(Contract):
+    text: str
+    # `json` shadows BaseModel.json (a deprecation warning on every import)
+    # — the alias keeps the wire name and the schema key.
+    json_reply: bool = Field(alias="json")  # the reply is the {"positive", "negative"} object the engine splits
+
+
+class GenEnhance(Contract):
+    enabled: bool
+    prompts: dict[str, dict[str, dict[str, GenPrompt]]]  # model → variant → mode
+    instance: str
+    model: str
+
+
+class GenEnhanceTarget(Contract):
+    """The settings' enhance target resolved against the current fleet."""
+
+    instance: str
+    model: str
+    running: bool
+    ip: str
+    ok: bool
+    reason: str  # user-ready, when not ok
+
+
+class GenSettings(Contract):
+    purposes: dict[str, str]
+    enhance: GenEnhance
+    negative: dict[str, bool]  # model → the composer offers a negative field
+    gc_days: int
+
+
+class GenOverview(Contract):
+    """GET /api/gen — the admin door (everything)."""
+
+    slots: list[GenSlot]
+    instances: list[GenInstance]
+    enhance_target: GenEnhanceTarget
+    active: list[GenJob]  # the in-flight set, FULL records
+    counts: GenCounts
+    models: dict[str, GenModelInfo]
+    row_model: GenRowModel
+    purposes: dict[str, str]
+    enhance: GenEnhance
+    negative: dict[str, bool]
+    gc_days: int
+
+
+class GenOverviewMachine(Contract):
+    """GET /machine/gen — the fleet-key door: the slots it prices against, its
+    own live jobs and the counts. The operator state (purposes, enhance, the
+    GC age) and the fleet's llm view stay admin-only (main.MACHINE_OVERVIEW_KEYS
+    is the allowlist — a new payload key stays admin-only until named).
+    Deliberately NOT a subclass of GenOverview: the machine document must
+    not advertise keys the door never sends."""
+
+    slots: list[GenSlot]
+    active: list[GenJob]
+    counts: GenCounts
+    models: dict[str, GenModelInfo]
+    row_model: GenRowModel
+
+
+class GenSettingsView(Contract):
+    """GET /api/gen/settings."""
+
+    settings: GenSettings
+    models: dict[str, GenModelInfo]
+
+
+class GenSettingsSaved(Contract):
+    """PUT /api/gen/settings — what was validated and stored."""
+
+    settings: GenSettings
+
+
+class GenRemoved(Contract):
+    """DELETE /api/gen/jobs/{id}: canceled (queued or in flight — the record
+    stays as history), deleted (terminal — record + files gone) or done (it
+    finished while the cancel was in flight)."""
+
+    ok: bool
+    action: Literal["canceled", "deleted", "done"]
+
+
+class GenBatchResult(Contract):
+    """One id's answer from the batch endpoint — an unknown id fails per id."""
+
+    id: str
+    ok: bool
+    action: Optional[Literal["canceled", "deleted", "done"]] = None
+    error: Optional[str] = None
+
+
+class GenBatchResults(Contract):
+    results: list[GenBatchResult]
+
+
+# ── the two byte paths: not JSON, so no model — the content map says what
+# the wire carries. The artifact endpoint serves the record's own mime
+# (gen_jobs.sniff's outputs; octet-stream when the mime is absent), so the
+# map lists every type it can answer — one schema, since a client keys off
+# the bytes, not the header. The archive is always a ZIP. ──
+
+_ARTIFACT_BINARY = {"schema": {"type": "string", "format": "binary"}}
+
+ARTIFACT_BYTES = {
+    200: {
+        "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+        "content": {
+            media: _ARTIFACT_BINARY
+            for media in (
+                "image/png", "image/jpeg", "image/webp", "video/webm", "video/mp4", "application/octet-stream",
+            )
+        },
+    }
+}
+
+ARCHIVE_ZIP = {
+    200: {
+        "description": "application/zip — the selected artifacts plus a prompts.txt manifest.",
+        "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}

@@ -259,7 +259,7 @@ Mechanics in `setup/08-update.sh` (shared helpers in `setup/common.sh`):
   update *added* (the “add an app → `make update`” flow). A service the operator deliberately *stopped* stays stopped (and out of the
   gate) — an update doesn't resurrect it; a bare `make deploy` (ungated) still starts everything. Services *removed* from compose
   have their containers dropped, and a rollback brings them back.
-- **panel-api** = `main.py` + `drm.py` + `gpu_pool.py` + `gpu_autostart.py` + `gen_jobs.py` + `requirements.txt` + both systemd units re-deployed, `pip install --upgrade` within the declared ranges,
+- **panel-api** = `main.py` + `drm.py` + `gpu_pool.py` + `gpu_autostart.py` + `gen_jobs.py` + `schemas.py` + `requirements.txt` + both systemd units re-deployed, `pip install --upgrade` within the declared ranges,
   restarted, verified serving before the gates. (The first-install UFW gate in `make api` is deliberately not re-run — on an
   already-deployed server a firewall regression surfaces in the doctor gate → auto-rollback.)
 - **Gate** = every service that should be *running after the update* healthy (the pre-update set plus what this update *added* —
