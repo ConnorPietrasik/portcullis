@@ -73,6 +73,26 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -175,6 +195,46 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -256,6 +316,26 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -333,6 +413,46 @@
                   "additionalProperties": true,
                   "title": "Response Stack Services Api Stack Services Get",
                   "$ref": "#/components/schemas/StackServices"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -436,6 +556,66 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -513,6 +693,36 @@
                   "additionalProperties": true,
                   "title": "Response Actions Api Actions Get",
                   "$ref": "#/components/schemas/Actions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -617,6 +827,66 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -708,6 +978,46 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -783,6 +1093,46 @@
                   "additionalProperties": true,
                   "title": "Response Update Status Api Update Get",
                   "$ref": "#/components/schemas/UpdateReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -868,6 +1218,46 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -945,6 +1335,46 @@
                   "additionalProperties": true,
                   "title": "Response Update Preview Api Update Preview Get",
                   "$ref": "#/components/schemas/UpdatePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -1053,6 +1483,46 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1142,6 +1612,56 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1219,6 +1739,46 @@
                   "additionalProperties": true,
                   "title": "Response Gpus View Api Gpus Get",
                   "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -1315,6 +1875,66 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1403,6 +2023,66 @@
                   "additionalProperties": true,
                   "title": "Response Gpus Start Api Gpus Start Post",
                   "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -1499,6 +2179,66 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The host-side call timed out; it may still be running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1587,6 +2327,56 @@
                   "additionalProperties": true,
                   "title": "Response Gpus Autostart Api Gpus Autostart Post",
                   "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -1683,6 +2473,56 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1771,6 +2611,56 @@
                   "additionalProperties": true,
                   "title": "Response Gpus Reserve Api Gpus Reserve Post",
                   "$ref": "#/components/schemas/GpuPool"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -1867,6 +2757,56 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1886,6 +2826,22 @@
         "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
         "operationId": "gen_overview_api_gen_get",
         "parameters": [
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          },
           {
             "name": "x-panel-token",
             "in": "header",
@@ -1933,22 +2889,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -1961,6 +2901,49 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The If-None-Match matches the current body \u2014 unchanged, and no body."
           },
           "422": {
             "description": "Validation Error",
@@ -2027,22 +3010,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "requestBody": {
@@ -2065,6 +3032,66 @@
                   "additionalProperties": true,
                   "title": "Response Gen Job Create Api Gen Jobs Post",
                   "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the limit \u2014 fewer or smaller attachments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -2127,6 +3154,22 @@
             }
           },
           {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          },
+          {
             "name": "x-panel-token",
             "in": "header",
             "required": false,
@@ -2173,22 +3216,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -2201,6 +3228,39 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The If-None-Match matches the current body \u2014 unchanged, and no body."
           },
           "422": {
             "description": "Validation Error",
@@ -2277,22 +3337,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -2302,6 +3346,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -2378,22 +3452,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -2406,6 +3464,36 @@
                   "additionalProperties": true,
                   "title": "Response Gen Job Delete Api Gen Jobs  Jid  Delete",
                   "$ref": "#/components/schemas/GenRemoved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -2502,6 +3590,36 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2592,6 +3710,56 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing to pack: no selected job has an artifact on disk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2667,22 +3835,6 @@
               ],
               "title": "Remote-Groups"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -2723,6 +3875,46 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job, or one with no artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The job's artifact is gone from disk for good \u2014 not a server fault, not a retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -2804,6 +3996,46 @@
                   "additionalProperties": true,
                   "title": "Response Gen Settings Get Api Gen Settings Get",
                   "$ref": "#/components/schemas/GenSettingsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -2897,6 +4129,56 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2912,12 +4194,12 @@
     },
     "/machine/gen": {
       "get": {
-        "summary": "Gen Overview",
+        "summary": "Machine Overview",
         "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
-        "operationId": "gen_overview_machine_gen_get",
+        "operationId": "machine_overview_machine_gen_get",
         "parameters": [
           {
-            "name": "x-panel-token",
+            "name": "if-none-match",
             "in": "header",
             "required": false,
             "schema": {
@@ -2929,39 +4211,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
+              "title": "If-None-Match"
             }
           },
           {
@@ -2992,6 +4242,49 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The If-None-Match matches the current body \u2014 unchanged, and no body."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3007,57 +4300,9 @@
     },
     "/machine/gen/jobs": {
       "post": {
-        "summary": "Gen Job Create",
-        "operationId": "gen_job_create_machine_gen_jobs_post",
+        "summary": "Machine Job Create",
+        "operationId": "machine_job_create_machine_gen_jobs_post",
         "parameters": [
-          {
-            "name": "x-panel-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
-            }
-          },
           {
             "name": "authorization",
             "in": "header",
@@ -3093,8 +4338,68 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Gen Job Create Machine Gen Jobs Post",
+                  "title": "Response Machine Job Create Machine Gen Jobs Post",
                   "$ref": "#/components/schemas/GenJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is over the limit \u2014 fewer or smaller attachments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -3112,9 +4417,9 @@
         }
       },
       "get": {
-        "summary": "Gen Jobs List",
+        "summary": "Machine Jobs List",
         "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
-        "operationId": "gen_jobs_list_machine_gen_jobs_get",
+        "operationId": "machine_jobs_list_machine_gen_jobs_get",
         "parameters": [
           {
             "name": "limit",
@@ -3157,7 +4462,7 @@
             }
           },
           {
-            "name": "x-panel-token",
+            "name": "if-none-match",
             "in": "header",
             "required": false,
             "schema": {
@@ -3169,39 +4474,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
+              "title": "If-None-Match"
             }
           },
           {
@@ -3232,6 +4505,39 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The If-None-Match matches the current body \u2014 unchanged, and no body."
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3247,9 +4553,9 @@
     },
     "/machine/gen/jobs/{jid}": {
       "get": {
-        "summary": "Gen Job Get",
+        "summary": "Machine Job Get",
         "description": "The FULL record \u2014 the page's card projection's other half: the modal\nand the remix fetch it per id for a terminal job (a clipped prompt is\nexactly what they must never show). Not _gen_conditional: nothing\nrevalidates it (no ETag), but no-cache \u2014 an aggressive cache must not\nserve a stale copy of a record the store has since deleted. 404 also\nanswers a job OUTSIDE the caller's namespace (the machine door sees its\nown jobs only) \u2014 never 403: ids are guessable, so no existence leak.",
-        "operationId": "gen_job_get_machine_gen_jobs__jid__get",
+        "operationId": "machine_job_get_machine_gen_jobs__jid__get",
         "parameters": [
           {
             "name": "jid",
@@ -3258,54 +4564,6 @@
             "schema": {
               "type": "string",
               "title": "Jid"
-            }
-          },
-          {
-            "name": "x-panel-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
             }
           },
           {
@@ -3336,6 +4594,36 @@
               }
             }
           },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3349,8 +4637,8 @@
         }
       },
       "delete": {
-        "summary": "Gen Job Delete",
-        "operationId": "gen_job_delete_machine_gen_jobs__jid__delete",
+        "summary": "Machine Job Delete",
+        "operationId": "machine_job_delete_machine_gen_jobs__jid__delete",
         "parameters": [
           {
             "name": "jid",
@@ -3359,54 +4647,6 @@
             "schema": {
               "type": "string",
               "title": "Jid"
-            }
-          },
-          {
-            "name": "x-panel-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
             }
           },
           {
@@ -3434,8 +4674,38 @@
                 "schema": {
                   "type": "object",
                   "additionalProperties": true,
-                  "title": "Response Gen Job Delete Machine Gen Jobs  Jid  Delete",
+                  "title": "Response Machine Job Delete Machine Gen Jobs  Jid  Delete",
                   "$ref": "#/components/schemas/GenRemoved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -3455,9 +4725,9 @@
     },
     "/machine/gen/jobs/{jid}/content": {
       "get": {
-        "summary": "Gen Job Content",
+        "summary": "Machine Job Content",
         "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
-        "operationId": "gen_job_content_machine_gen_jobs__jid__content_get",
+        "operationId": "machine_job_content_machine_gen_jobs__jid__content_get",
         "parameters": [
           {
             "name": "jid",
@@ -3466,54 +4736,6 @@
             "schema": {
               "type": "string",
               "title": "Jid"
-            }
-          },
-          {
-            "name": "x-panel-token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Panel-Token"
-            }
-          },
-          {
-            "name": "remote-user",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-User"
-            }
-          },
-          {
-            "name": "remote-groups",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Remote-Groups"
             }
           },
           {
@@ -3571,6 +4793,46 @@
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job, or one with no artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The job's artifact is gone from disk for good \u2014 not a server fault, not a retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
                 }
               }
             }
@@ -3866,6 +5128,21 @@
           "model"
         ],
         "title": "Cpu"
+      },
+      "Detail": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "Detail",
+        "description": "The body of every refusal \u2014 FastAPI's own HTTPException shape."
       },
       "Disk": {
         "properties": {

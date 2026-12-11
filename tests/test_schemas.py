@@ -7,11 +7,15 @@ the two doors' parity, the gen record/card/overview, the GPU pool view, the
 metric readers.
 """
 
+import ast
+import asyncio
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.routing import APIRoute
 
 import gen_jobs as g
@@ -114,10 +118,9 @@ def _refs(node, seen=None):
     return seen
 
 
-# The machine door re-registers the admin handlers, so the two must document
-# the same shape — the overview excepted (its payload is allowlisted per door,
-# and that difference is the point of the two models). Each pair names the
-# model the MACHINE route must carry.
+# The two doors must document the same shape — the overview excepted (its payload
+# is allowlisted per door, and that difference is the point of the two models).
+# Each pair names the model the MACHINE route must carry.
 DOOR_PAIRS = {
     ("/machine/gen", "get"): ("/api/gen", "GenOverviewMachine"),
     ("/machine/gen/jobs", "get"): ("/api/gen/jobs", "GenPage"),
@@ -140,6 +143,204 @@ def test_machine_door_documents_what_it_answers():
     # the table above is only meaningful while the pairs are exhaustive
     machine_ops = {(p, m) for p, ops in spec["paths"].items() if p.startswith("/machine") for m in ops}
     assert machine_ops == set(DOOR_PAIRS), machine_ops
+    # and the same for the parameters: each machine route is a forwarding
+    # handler of its own, so the door documents its bearer and NOT the admin
+    # gate's edge-injected headers (nor the other way round)
+    for (machine_path, method), (admin_path, _) in DOOR_PAIRS.items():
+        admin = {p["name"] for p in spec["paths"][admin_path][method]["parameters"]} - {"x-panel-token", "remote-user", "remote-groups"}
+        machine = {p["name"] for p in spec["paths"][machine_path][method]["parameters"]} - {"authorization"}
+        assert machine == admin, f"{method} {machine_path}: {sorted(machine)} != admin's {sorted(admin)}"
+
+
+# ── the refusal surface: documented vs raised ─────────────────────────────────
+#
+# The census reads the codes the app can raise instead of a list of "codes so
+# far". 422 is FastAPI's own.
+NOT_REFUSALS = frozenset({200, 201, 422})
+
+_TOP: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+
+
+def _top_defs():
+    """main.py parsed once; top-level defs only — a bare call means the local
+    def first, so the scope decides which one it means."""
+    global _TOP
+    if not _TOP:
+        for node in ast.parse(Path(main.__file__).read_text()).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                assert node.name not in _TOP, f"main.py defines {node.name} twice — the census cannot tell them apart"
+                _TOP[node.name] = node
+    return _TOP
+
+
+def _fn(name: str):
+    node = _top_defs().get(name)
+    assert node is not None, f"no top-level function {name!r} in main.py — the census cannot see it"
+    return node
+
+
+def _helper(scope, name: str):
+    """The def a bare call inside `scope` means — a local one first."""
+    for node in ast.walk(scope):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    return _top_defs().get(name)
+
+
+def _calls(node, name: str) -> bool:
+    """Whether `node` calls `name` — by name, not by text."""
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name for n in ast.walk(node))
+
+
+def _follow(node):
+    """Every node in `node`'s call graph. A `try` whose handler catches the
+    HTTPException is left out: the route answers those, it does not raise them."""
+    stack, seen = [node], {node}
+    while stack:
+        current = stack.pop()
+        swallowed = _swallowed_nodes(current)
+        for child in ast.walk(current):
+            if id(child) in swallowed:
+                continue
+            yield child
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
+                callee = _helper(current, child.func.id)
+                if callee is not None and callee not in seen:
+                    seen.add(callee)
+                    stack.append(callee)
+
+
+def _is_http_exception(node) -> bool:
+    """`HTTPException` as a callee or as a raised type."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "HTTPException") or (
+        isinstance(node, ast.Name) and node.id == "HTTPException"
+    )
+
+
+_SWALLOWS = frozenset({"HTTPException", "Exception", "BaseException"})
+
+
+def _catches_http_exception(handler) -> bool:
+    """Whether `handler` keeps an HTTPException off the wire — unless it
+    re-raises. A broad `except Exception` counts: HTTPException is one."""
+    if any(isinstance(n, ast.Raise) and n.exc is None for n in ast.walk(handler)):
+        return False
+    caught = handler.type
+    types = caught.elts if isinstance(caught, ast.Tuple) else [caught]
+    return any(t is None or (isinstance(t, ast.Name) and t.id in _SWALLOWS) for t in types)
+
+
+def _swallowed_nodes(node):
+    """Every node under a `try` (or `try … except*`) body a handler swallows."""
+    swallowed = set()
+    for child in ast.walk(node):
+        if isinstance(child, (ast.Try, ast.TryStar)):
+            for handler in child.handlers:
+                if _catches_http_exception(handler):
+                    for stmt in child.body:
+                        swallowed.update(id(n) for n in ast.walk(stmt))
+    return swallowed
+
+
+def _status_of(node):
+    """The code a node raises, or None. A non-literal code is a FAILURE, not a
+    skip — hiding one would report the correctly documented code as extra."""
+    if not (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and _is_http_exception(node.exc.func)):
+        return None
+    code = node.exc.args[0] if node.exc.args else next((k.value for k in node.exc.keywords if k.arg == "status_code"), None)
+    assert isinstance(code, ast.Constant) and isinstance(code.value, int), (
+        f"main.py:{node.lineno}: HTTPException whose status code is missing or not a literal — name it, or the census cannot read it"
+    )
+    return code.value
+
+
+_RAISED_CACHE: dict[ast.FunctionDef | ast.AsyncFunctionDef, set[int]] = {}
+
+
+def _raised_codes(node):
+    """The codes `node` raises, following the helpers it calls.
+
+    Scope limit: the walk stays inside main.py, so a code raised behind an
+    attribute call is invisible. Those modules raise no refusals today; this is
+    a drift alarm, not a proof."""
+    if node not in _RAISED_CACHE:
+        _RAISED_CACHE[node] = {code for n in _follow(node) if (code := _status_of(n)) is not None}
+    return _RAISED_CACHE[node]
+
+
+def _route_of(path, method):
+    for route in _api_routes(main.app.routes):
+        if isinstance(route, APIRoute) and route.path == path and method.upper() in route.methods:
+            return route
+    raise AssertionError(f"no route for {method} {path}")
+
+
+def _gate_codes(route):
+    """What the route's dependencies answer — the gates are plain deps on both
+    doors, so each route is credited with its own door's refusals only."""
+    codes, seen, stack = set(), set(), [route.dependant]
+    while stack:
+        dep = stack.pop()
+        stack.extend(dep.dependencies)
+        if dep.call is None or dep.call.__name__ in seen:
+            continue
+        seen.add(dep.call.__name__)
+        codes |= _raised_codes(_fn(dep.call.__name__))
+    return codes
+
+
+def test_documented_refusals_are_the_ones_the_route_answers():
+    """Both directions, per operation: UNDER-documenting is the bug a generated
+    client hits, OVER-documenting is the same lie backwards — a code no path
+    through the handler can produce."""
+    spec = _spec()
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            if not isinstance(op, dict):
+                continue
+            route = _route_of(path, method)
+            raised = _raised_codes(_fn(route.endpoint.__name__)) | _gate_codes(route)
+            documented = {int(c) for c in op["responses"]} - NOT_REFUSALS
+            missing = raised - documented
+            assert not missing, f"{method} {path}: answers {sorted(missing)} but documents only {sorted(documented)}"
+            # 304 is a reply the handler returns, not a raise — the poll test owns it
+            extra = documented - raised - {304}
+            assert not extra, f"{method} {path}: documents {sorted(extra)} the route never answers"
+
+
+def test_detail_is_what_fastapi_answers_on_a_refusal():
+    """The model is the wire shape and not a guess: extra=forbid is the point —
+    a refusal body carrying a second key must fail here, not be dropped."""
+    reply = asyncio.run(http_exception_handler(None, HTTPException(404, "no such job")))
+    assert schemas.Detail.model_validate(json.loads(reply.body)).detail == "no such job"
+
+
+def test_two_refusals_cannot_share_a_code():
+    """_doc merges, and a merge that quietly dropped one of two 404s would put
+    the wrong description in the contract — so it fails at import instead."""
+    with pytest.raises(ValueError):
+        main._doc(schemas.GenJob, schemas.JOB_NOT_FOUND, schemas.ARTIFACT_NOT_FOUND)
+
+
+def test_only_the_two_gen_polls_document_304():
+    """Both directions: a route that conditional-responds documents 304, and one
+    that documents 304 conditional-responds."""
+    spec = _spec()
+    documented, conditional = set(), set()
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            if not isinstance(op, dict):
+                continue
+            endpoint = _route_of(path, method).endpoint
+            if any(_calls(n, "_gen_conditional") for n in _follow(_fn(endpoint.__name__))):
+                conditional.add(path)
+            if "304" in op["responses"]:
+                documented.add(path)
+    assert documented == conditional == {"/api/gen", "/api/gen/jobs", "/machine/gen", "/machine/gen/jobs"}
+    # and the polls declare the header the 304 is conditional on
+    for path in sorted(documented):
+        names = [prm["name"] for prm in spec["paths"][path]["get"]["parameters"]]
+        assert "if-none-match" in names, f"{path}: documents 304 with no If-None-Match parameter"
 
 
 def test_create_documents_201_not_200():

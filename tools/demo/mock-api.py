@@ -2046,18 +2046,15 @@ class Handler(BaseHTTPRequestHandler):
         """The gen polls' ETag/304 — mirrors the real _gen_conditional: the
         etag is the body hash, so an unchanged store (the idle ticks — the
         walk only moves while a job is live) answers 304, headers only. The
-        304 carries no body (RFC 7232) and echoes the etag so the client can
+        304 carries no body and echoes the etag so the client can
         refresh its copy; Cache-Control: no-cache forces the revalidation
         every poll, never a stale body.
         """
         body = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
         etag = '"' + hashlib.sha256(body).hexdigest() + '"'
-        inm = (self.headers.get("If-None-Match") or "").split(",")
-        # strong comparison (RFC 9110 §13.2.1): the tag is strong, so a
-        # W/-prefixed candidate never matches — and neither does `*` (its
-        # precondition is "no current representation", which this always
-        # has) — mirrors the real endpoint
-        if any(c.strip() == etag for c in inm):
+        # weak comparison; `*` always matches — there is always a body
+        if any(c.strip() == "*" or c.strip().removeprefix("W/") == etag
+               for c in (self.headers.get("If-None-Match") or "").split(",")):
             self.send_response(304)
             self.send_header("ETag", etag)
             self.send_header("Cache-Control", "no-cache")

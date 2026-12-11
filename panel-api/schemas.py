@@ -1,16 +1,17 @@
 """The response half of the exported contract (`make openapi`): one Pydantic
-model per 200 body panel-api answers, so a generated client knows what it
-receives and not only what it sends.
+model per response body panel-api answers — the 200s and every refusal's
+`detail` — so a generated client knows what it receives and not only what it
+sends.
 
 DOCUMENTED, NOT ENFORCED — the routes reference these through
-`responses={200: {"model": ...}}`, never `response_model=`. A response_model
-validates on the way out: it drops every key nobody enumerated (the one way a
-contract file can quietly disagree with the wire) and turns an odd sysfs
-reading into a 500 on the metric readers, which promise the opposite
-("an unreadable metric is null/absent, never a 500"). Drift is caught where
-it's cheap instead — tests/test_schemas.py validates real producer output
-(the job record, the card projection, the gen overview, the GPU pool view)
-against these models, and the spec census fails on an undocumented endpoint.
+`responses=`, never `response_model=`. A response_model validates on the way
+out: it drops every key nobody enumerated (the one way a contract file can
+quietly disagree with the wire) and turns an odd sysfs reading into a 500 on
+the metric readers, which promise the opposite ("an unreadable metric is
+null/absent, never a 500"). Drift is caught where it's cheap instead —
+tests/test_schemas.py validates real producer output (the job record, the
+card projection, the gen overview, the GPU pool view) against these models,
+and the spec census fails on an undocumented endpoint.
 
 Types mirror the producers, not the UI's reading of them: a reading can be
 null because a sysfs read failed, a key can be absent because nothing has
@@ -31,6 +32,83 @@ class Contract(BaseModel):
     an unmodeled key must fail, not be dropped."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+# ───────────────────────── the refusal surface ─────────────────────────
+#
+# Documented, not enforced, like the bodies below: a refusal's detail is free
+# text, so the model is the shape and the description is where a client's
+# options live. Merged into a route's `responses=` beside the 200 (`_doc` in
+# main.py), per door — a code a door never answers is as wrong as one it misses.
+
+
+class Detail(Contract):
+    """The body of every refusal — FastAPI's own HTTPException shape."""
+
+    detail: str
+
+
+ADMIN_DOOR_REFUSALS: dict[int, dict[str, object]] = {
+    401: {
+        "model": Detail,
+        "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+    },
+    403: {
+        "model": Detail,
+        "description": "Authenticated, but not in `admins`.",
+    },
+}
+
+MACHINE_DOOR_REFUSALS: dict[int, dict[str, object]] = {
+    401: {
+        "model": Detail,
+        "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+    },
+    503: {
+        "model": Detail,
+        "description": "LLM_API_KEY not configured on the host — the fleet is not set up. Not a key fault.",
+    },
+}
+
+
+def not_found(description: str) -> dict[int, dict[str, object]]:
+    """A 404 for whichever routes answer one — the description says what the id names."""
+    return {404: {"model": Detail, "description": description}}
+
+
+JOB_NOT_FOUND: dict[int, dict[str, object]] = not_found("No such job.")
+ARTIFACT_NOT_FOUND: dict[int, dict[str, object]] = not_found("No such job, or one with no artifact.")
+
+# The artifact path only: the record still answers 200.
+ARTIFACT_GONE: dict[int, dict[str, object]] = {
+    410: {"model": Detail, "description": "The job's artifact is gone from disk for good — not a server fault, not a retry."},
+}
+
+# The two gen polls only — a route that does not conditional-respond must not carry it.
+NOT_MODIFIED: dict[int, dict[str, object]] = {
+    304: {"description": "The If-None-Match matches the current body — unchanged, and no body."},
+}
+
+BAD_REQUEST: dict[int, dict[str, object]] = {
+    400: {"model": Detail, "description": "The request was rejected — the detail says why."},
+}
+TOO_LARGE: dict[int, dict[str, object]] = {
+    413: {"model": Detail, "description": "The body is over the limit — fewer or smaller attachments."},
+}
+
+_HOST_FAULTS: dict[int, dict[str, object]] = {
+    500: {"model": Detail, "description": "A server fault behind the route — not the request's fault."},
+    502: {"model": Detail, "description": "panel-do or the instance answered something unusable."},
+    504: {"model": Detail, "description": "The host-side call timed out; it may still be running."},
+}
+
+
+def host_faults(*codes: int) -> dict[int, dict[str, object]]:
+    """The 5xx a route answers, one entry per code — its helpers each raise a
+    different subset, so a bundle would document codes it never answers."""
+    unknown = set(codes) - _HOST_FAULTS.keys()
+    assert not unknown, f"host fault {sorted(unknown)} has no description (known: {sorted(_HOST_FAULTS)})"
+    return {c: _HOST_FAULTS[c] for c in codes}
 
 
 # ───────────────────────── host + fleet ─────────────────────────

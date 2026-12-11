@@ -545,13 +545,32 @@ def test_enhance_call_splits_the_json_reply(monkeypatch):
         asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "x", None, True))
 
 
+# ── the gen polls' conditional reply ────────────────────────────────────────
+
+
+def test_conditional_304s_on_an_equivalent_tag():
+    """Weak comparison: the W/ marker is not part of the tag's identity, so a
+    weak candidate for the body we issued is equivalent — and a list of
+    candidates works the same: any one of them may match. `*` matches too:
+    the precondition is "no current representation", and there always is one.
+    Nor may a tag for a different body 304 — that reply would be wrong, not
+    merely unhelpful."""
+    payload = {"jobs": [], "next": None}
+    first = main._gen_conditional(None, payload)
+    etag = first.headers["etag"]
+    assert etag.startswith('"') and not etag.startswith('W/'), "the tag must be strong"
+    # every poll revalidates: no-cache on the reply, or a proxy serves stale
+    assert first.headers["cache-control"] == "no-cache"
+
+    for cand in (etag, f"W/{etag}", f'"other", {etag}', "*", 'W/"other", *'):
+        hit = main._gen_conditional(cand, payload)
+        assert hit.status_code == 304 and hit.body == b"", cand
+
+    for cand in ('"' + "0" * 64 + '"', etag.strip('"'), "", None):
+        assert main._gen_conditional(cand, payload).status_code == 200, cand
+
+
 # ── the negative on the read side: the card, the search, the manifest ────────
-
-
-class _NoEtagRequest:
-    """gen_jobs_list only reads if-none-match off the request."""
-
-    headers: dict = {}
 
 
 def test_card_clips_the_negative_like_the_prompt():
@@ -579,7 +598,7 @@ def test_search_matches_the_negatives(tmp_path, monkeypatch):
     plain = g.create_job("M", "image", "a fox, no negative", False, {}, "u")["id"]
 
     def ids(q: str) -> list[str]:
-        page = json.loads(main.gen_jobs_list(_NoEtagRequest(), 50, 0, q, "all", "admin").body)
+        page = json.loads(main.gen_jobs_list(50, 0, q, "all", "admin", None).body)
         return [j["id"] for j in page["jobs"]]
 
     assert set(ids("WATERMARK")) == {typed, split}  # either negative, any case
