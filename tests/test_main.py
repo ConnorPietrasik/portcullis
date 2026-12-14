@@ -570,6 +570,44 @@ def test_conditional_304s_on_an_equivalent_tag():
         assert main._gen_conditional(cand, payload).status_code == 200, cand
 
 
+def test_a_progress_tick_leaves_the_page_tag_alone(tmp_path, monkeypatch):
+    """The page's body IS its etag, so a card field that moves WITHIN a state
+    re-sends the whole page on every tick of a long render — which is why
+    progress is hidden (gen_jobs.JOB_CARD_HIDDEN) and the bar reads the
+    overview's live set. A percentage alone must leave the tag alone; a real
+    transition must move it (an etag that never moves would be a bug too).
+    The record keeps progress — it is dropped from the WIRE, not from the
+    store."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("Vid", "video", "a fox runs", False, {}, "u")["id"]
+    g.update_job(jid, lambda j: j.update(state="running", progress=10.0))
+
+    page = main.gen_jobs_list(limit=50, cursor=0, q="", filter="all", who="admin", if_none_match=None)
+    assert "progress" not in json.loads(page.body)["jobs"][0]  # the card drops it
+    etag = page.headers["etag"]
+
+    for pct in (25.0, 60.0, 60.0):  # the render's ticks — including a repeat
+        g.update_job(jid, lambda j, p=pct: j.update(progress=p))
+        assert main.gen_jobs_list(limit=50, who="admin", if_none_match=etag).status_code == 304
+    assert g.get_job(jid)["progress"] == 60.0
+
+    g.update_job(jid, lambda j: j.update(state="completed", finished_at=1.0))
+    moved = main.gen_jobs_list(limit=50, who="admin", if_none_match=etag)
+    assert moved.status_code == 200 and moved.headers["etag"] != etag
+
+
+def test_the_machine_row_keeps_progress(tmp_path, monkeypatch):
+    """The wire budget is the page's problem (gen_jobs' note); the machine
+    door rarely polls and gets the simpler record — its row keeps progress."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("Vid", "video", "a fox runs", False, {}, "machine")["id"]
+    g.update_job(jid, lambda j: j.update(state="running", progress=40.0))
+    page = json.loads(main.gen_jobs_list(limit=50, who="machine", if_none_match=None).body)
+    assert page["jobs"][0]["progress"] == 40.0
+
+
 # ── the negative on the read side: the card, the search, the manifest ────────
 
 

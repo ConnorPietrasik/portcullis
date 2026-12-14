@@ -451,13 +451,15 @@ export interface GenCounts {
  *  minus the modal-only fields — the params the remix loads, the radiance
  *  video id the engine owns, and the ENHANCED prompts (the card previews the
  *  human ones; the rewrites are machine text, not prose — they are the
- *  modal's, shown on select) — with the remaining text clipped to the card's
- *  width. The modal and the remix fetch the full record by id for a TERMINAL
- *  job; the overview's `active` records are full, and the gallery's merge
- *  prefers them, so anything in flight is never the clipped shape. */
+ *  modal's, shown on select) — and PROGRESS, which a render's ticks would
+ *  re-send the whole page for (gen_jobs' note; the bar reads the merged live
+ *  set) — with the remaining text clipped to the card's width. The modal and
+ *  the remix fetch the full record by id for a TERMINAL job; the overview's
+ *  `active` records are full, and the gallery's merge prefers them, so
+ *  anything in flight is never the clipped shape. */
 export type GenJobCard = Omit<
   GenJob,
-  'params' | 'radiance_video_id' | 'enhanced_prompt' | 'enhanced_negative'
+  'params' | 'radiance_video_id' | 'enhanced_prompt' | 'enhanced_negative' | 'progress'
 >
 
 /** one page of the job history (GET /api/gen/jobs) — card records, newest first */

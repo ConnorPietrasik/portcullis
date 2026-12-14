@@ -504,21 +504,21 @@ class GenJob(Contract):
 class GenJobCard(GenJob):
     """The gallery page's projection of a record: the JOB_CARD_FIELDS of it
     (gen_jobs classifies; main._gen_card projects), the remaining text
-    clipped. The modal-only four are absent from the card's wire — but
-    Pydantic can't drop inherited fields, so they're re-declared nullable
-    here and stay listed in the contract; gen_jobs.JOB_CARD_HIDDEN names
-    exactly them (tests/test_schemas.py ties the two together), and a new
-    record field lands on the card without being re-declared."""
+    clipped. The gen_jobs.JOB_CARD_HIDDEN fields are absent from the card's
+    wire — but Pydantic can't drop inherited fields, so they're re-declared
+    nullable here and stay listed in the contract (tests/test_schemas.py ties
+    the two together), and a new record field lands on the card without being
+    re-declared."""
 
     params: Optional[dict[str, object]] = None
     radiance_video_id: Optional[str] = None
     enhanced_prompt: Optional[str] = None
     enhanced_negative: Optional[str] = None
+    progress: Optional[float] = None
 
 
 class GenPage(Contract):
-    """One window of the history, newest first — both doors (the machine
-    card is the admin's minus gen_jobs.MACHINE_CARD_DROP, empty today)."""
+    """One window of the history, newest first — both doors."""
 
     jobs: list[GenJobCard]
     next: Optional[int] = None  # cursor for the next page — null at the end

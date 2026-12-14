@@ -1875,15 +1875,15 @@ def gen_archive(ids: list[str]) -> bytes:
 
 
 GEN_CARD_TEXT_CHARS = 200
-GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative")
+# mirrors gen_jobs.JOB_CARD_HIDDEN (an allowlist there, a drop list here)
+GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
 
 
 def gen_card(j: dict) -> dict:
-    """The page projection — mirrors the real _gen_card: the modal-only fields
-    out (params, the radiance video id, the enhanced prompts — the card
-    previews what was typed), the remaining long text clipped. The
-    modal and the remix fetch the full record by id for a terminal job (the
-    single-job GET stays full here, like there).
+    """The page projection — mirrors the real _gen_card: the GEN_CARD_DROP
+    fields out, the remaining long text clipped. The modal and the remix fetch
+    the full record by id for a terminal job (the single-job GET stays full
+    here, like there).
     """
     c = {k: v for k, v in j.items() if k not in GEN_CARD_DROP}
     for k in ("prompt", "negative_prompt", "error"):

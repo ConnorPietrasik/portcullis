@@ -3188,7 +3188,7 @@
           "admin"
         ],
         "summary": "Gen Jobs List",
-        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
+        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`; gen_jobs classifies the\nfields): the page is the gallery's window and the card its unit \u2014 the\nsearch still matches the FULL text (it runs against the store, before the\nprojection), but the wire carries the clipped one, and the enhanced\nprompts are dropped outright (the card previews the human ones; the\nrewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 a tick that changes no card field costs headers only: the\nidle ticks, and a render in flight too (PROGRESS is off the card \u2014\ngen_jobs' note).",
         "operationId": "gen_jobs_list_api_gen_jobs_get",
         "parameters": [
           {
@@ -4526,7 +4526,7 @@
           "machine"
         ],
         "summary": "Machine Jobs List",
-        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`, the note above; the\nmachine door its subset \u2014 gen_jobs.MACHINE_CARD_DROP): the page is the\ngallery's window and the card its unit \u2014 the search still matches\nthe FULL text (it runs against the store, before the projection), but\nthe wire carries the clipped one, and the enhanced prompts are dropped\noutright (the card previews the human ones; the rewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 an unchanged store (the idle ticks) costs headers only.",
+        "description": "The machine's window of the same list \u2014 the row KEEPS progress\n(gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire\nbudget doesn't apply to it.",
         "operationId": "machine_jobs_list_machine_gen_jobs_get",
         "parameters": [
           {
@@ -6364,7 +6364,7 @@
           "created_at"
         ],
         "title": "GenJobCard",
-        "description": "The gallery page's projection of a record: the JOB_CARD_FIELDS of it\n(gen_jobs classifies; main._gen_card projects), the remaining text\nclipped. The modal-only four are absent from the card's wire \u2014 but\nPydantic can't drop inherited fields, so they're re-declared nullable\nhere and stay listed in the contract; gen_jobs.JOB_CARD_HIDDEN names\nexactly them (tests/test_schemas.py ties the two together), and a new\nrecord field lands on the card without being re-declared."
+        "description": "The gallery page's projection of a record: the JOB_CARD_FIELDS of it\n(gen_jobs classifies; main._gen_card projects), the remaining text\nclipped. The gen_jobs.JOB_CARD_HIDDEN fields are absent from the card's\nwire \u2014 but Pydantic can't drop inherited fields, so they're re-declared\nnullable here and stay listed in the contract (tests/test_schemas.py ties\nthe two together), and a new record field lands on the card without being\nre-declared."
       },
       "GenMedia": {
         "properties": {
@@ -6592,7 +6592,7 @@
           "jobs"
         ],
         "title": "GenPage",
-        "description": "One window of the history, newest first \u2014 both doors (the machine\ncard is the admin's minus gen_jobs.MACHINE_CARD_DROP, empty today)."
+        "description": "One window of the history, newest first \u2014 both doors."
       },
       "GenPrompt": {
         "properties": {

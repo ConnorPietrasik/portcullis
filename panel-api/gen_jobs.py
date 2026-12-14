@@ -548,19 +548,26 @@ def _next_id(state: dict[str, Any]) -> str:
 # The create_job record's keys, classified for the card projections
 # (main._gen_card): the ADMIN card (the gallery page's wire unit — the modal
 # takes the full record by id) keeps JOB_CARD_FIELDS, the rest stays off it in
-# JOB_CARD_HIDDEN; the MACHINE card (/machine/gen/jobs rows) is the same minus
-# MACHINE_CARD_DROP — today empty, because the machine's boundary is the
-# namespace (job_visible: its own jobs only, their full records one GET away).
-# Every record key is named in the card fields or a hidden tuple, and the
-# census in tests/test_gen_jobs.py pins exact coverage: an unclassified new
-# field fails make test instead of riding every card (a drop list's failure)
-# or vanishing from one (an allowlist's).
+# JOB_CARD_HIDDEN; the MACHINE card (/machine/gen/jobs rows) is JOB_CARD_FIELDS
+# plus MACHINE_CARD_ADD minus MACHINE_CARD_DROP (empty today — the machine's
+# boundary is the namespace: job_visible, its own jobs only, their full records
+# one GET away). Every record key is named in the card fields or a hidden
+# tuple, and the census in tests/test_gen_jobs.py pins exact coverage: an
+# unclassified new field fails make test instead of riding every card (a drop
+# list's failure) or vanishing from one (an allowlist's).
+#
+# PROGRESS is hidden for the wire, not the UI: the page's body IS its etag
+# (main._gen_conditional) and a percentage ticks WITHIN one state, so on the
+# card it would re-send the whole page every tick of a long render — the
+# gallery's bar reads the overview's `active` instead (Gen.tsx). The machine
+# row keeps it (MACHINE_CARD_ADD): that door rarely polls.
 JOB_CARD_FIELDS = (
     "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
-    "user", "state", "slot", "progress", "error", "artifact", "edit", "cond",
+    "user", "state", "slot", "error", "artifact", "edit", "cond",
     "created_at", "started_at", "finished_at",
 )
-JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative")
+JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
+MACHINE_CARD_ADD = ("progress",)
 MACHINE_CARD_DROP = ()
 
 

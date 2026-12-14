@@ -428,9 +428,14 @@ def test_gen_card_is_the_card_field_set(store):
     assert set(schemas.GenJobCard.model_fields) - set(g.JOB_CARD_HIDDEN) == set(g.JOB_CARD_FIELDS)
     for field in g.JOB_CARD_HIDDEN:
         assert not schemas.GenJobCard.model_fields[field].is_required()
-    # the machine card is the admin's minus MACHINE_CARD_DROP — same model
-    # only while that set is empty (else the contract needs its own shape)
-    assert set(main._MACHINE_CARD_KEEP) == set(g.JOB_CARD_FIELDS) - set(g.MACHINE_CARD_DROP)
+    # the machine card is the admin's plus MACHINE_CARD_ADD minus
+    # MACHINE_CARD_DROP — same model while the projection still validates as
+    # GenJobCard (progress is a nullable field of it)
+    assert set(main._MACHINE_CARD_KEEP) == (
+        (set(g.JOB_CARD_FIELDS) | set(g.MACHINE_CARD_ADD)) - set(g.MACHINE_CARD_DROP)
+    )
+    machine = main._gen_card(job, main._MACHINE_CARD_KEEP)
+    assert "progress" in machine and schemas.GenJobCard.model_validate(machine)
 
 
 # A slot hosting a gen model, and the llm instance the enhance target names.

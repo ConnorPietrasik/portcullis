@@ -3717,23 +3717,24 @@ def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
 # rewrites are usually machine text rather than prose (the Minimax ones read
 # "integrated_multimodal_description: [Shot 1]…") — the modal shows them on
 # select. Clipped, never dropped: the card's tooltip shows the clipped text,
-# the modal never does. The
-# overview's `active` set stays FULL — it is the gallery's live source
-# (progress + the prompt the modal/remix read off the poll), and the merge
-# that overwrites the page with it is what keeps a long render's bar on
-# every page.
+# the modal never does. PROGRESS is hidden too (gen_jobs' note): the gallery's
+# bar reads it from the overview's `active`, which stays FULL and is merged
+# over the page.
 #
 # (2) The two polls are ETag/304'd: the body hash IS the etag, so an
 # unchanged store (the idle ticks — nothing in flight, no card changing
 # hands, no instance flapping) answers 304 — headers only — and the browser
-# reuses the body it has. Cache-Control: no-cache forces the revalidation
-# every tick: the poll always reaches the server, it never serves a stale
-# body.
+# reuses the body it has. The page holds that through a render too, now that
+# nothing on it moves within a state. Cache-Control: no-cache forces the
+# revalidation every tick: the poll always reaches the server, it never
+# serves a stale body.
 GEN_CARD_TEXT_CHARS = 200
 # The card field sets live in gen_jobs beside the record shape (the note
-# there): the machine card is a subset of the admin's.
+# there): the machine card is the admin's plus MACHINE_CARD_ADD.
 _GEN_CARD_KEEP = gen_jobs.JOB_CARD_FIELDS
-_MACHINE_CARD_KEEP = tuple(k for k in gen_jobs.JOB_CARD_FIELDS if k not in gen_jobs.MACHINE_CARD_DROP)
+_MACHINE_CARD_KEEP = tuple(
+    k for k in gen_jobs.JOB_CARD_FIELDS + gen_jobs.MACHINE_CARD_ADD if k not in gen_jobs.MACHINE_CARD_DROP
+)
 
 
 def _gen_card(j: dict[str, Any], keep: tuple[str, ...] = _GEN_CARD_KEEP) -> dict[str, Any]:
@@ -4143,15 +4144,17 @@ def gen_jobs_list(
     The scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
     search is a few hundred dict checks.
 
-    The records are CARD projections (`_gen_card`, the note above; the
-    machine door its subset — gen_jobs.MACHINE_CARD_DROP): the page is the
-    gallery's window and the card its unit — the search still matches
-    the FULL text (it runs against the store, before the projection), but
-    the wire carries the clipped one, and the enhanced prompts are dropped
-    outright (the card previews the human ones; the rewrites are the modal's);
+    The records are CARD projections (`_gen_card`; gen_jobs classifies the
+    fields): the page is the gallery's window and the card its unit — the
+    search still matches the FULL text (it runs against the store, before the
+    projection), but the wire carries the clipped one, and the enhanced
+    prompts are dropped outright (the card previews the human ones; the
+    rewrites are the modal's);
     the modal and the remix take the full record from the single-job GET,
     per id, for a terminal job. The reply is
-    ETag/304'd — an unchanged store (the idle ticks) costs headers only."""
+    ETag/304'd — a tick that changes no card field costs headers only: the
+    idle ticks, and a render in flight too (PROGRESS is off the card —
+    gen_jobs' note)."""
     limit = max(1, min(limit, 200))
     cursor = max(0, cursor)
     if filter not in GEN_JOB_FILTERS:
@@ -4520,6 +4523,9 @@ def machine_jobs_list(
     limit: int = 50, cursor: int = 0, q: str = "", filter: str = "all",
     if_none_match: Optional[str] = Header(default=None), who: str = Depends(require_machine),
 ) -> Response:
+    """The machine's window of the same list — the row KEEPS progress
+    (gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire
+    budget doesn't apply to it."""
     return gen_jobs_list(limit=limit, cursor=cursor, q=q, filter=filter, who=who, if_none_match=if_none_match)
 
 
@@ -4550,7 +4556,7 @@ machine_gen.add_api_route(
     ),
 )
 machine_gen.add_api_route(
-    "/jobs", machine_jobs_list, methods=["GET"], description=gen_jobs_list.__doc__,
+    "/jobs", machine_jobs_list, methods=["GET"], description=machine_jobs_list.__doc__,
     responses=_doc(schemas.GenPage, schemas.MACHINE_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.NOT_MODIFIED),
 )
 machine_gen.add_api_route(

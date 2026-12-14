@@ -577,6 +577,7 @@ def test_card_field_census(monkeypatch):
     assert card | hidden == set(job)  # every record key is classified
     assert not (card & hidden)  # a key is on the card or hidden, not both
     assert set(g.MACHINE_CARD_DROP) <= card  # the machine drops card fields only
+    assert set(g.MACHINE_CARD_ADD) <= hidden and not (set(g.MACHINE_CARD_ADD) & card)
     # the negative pair follows the positive one's rule: what was typed
     # previews on the card, the rewrite is the modal's
     assert "negative_prompt" in card and "enhanced_negative" in hidden

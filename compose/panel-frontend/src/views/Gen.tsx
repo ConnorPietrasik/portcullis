@@ -14,7 +14,8 @@
 // usePoll's NotModified path covers a 304 that reaches the app directly.
 // The page's records are CARD projections: the human prompts (positive + the
 // negative one) clipped — the enhanced rewrites are dropped, they are machine
-// text and the modal's — and no params. The in-flight set is FULL and is merged
+// text and the modal's — and no params or progress (the bar reads it from the
+// merged live set — gen_jobs' note). The in-flight set is FULL and is merged
 // into whatever page is showing (so a long video keeps its progress bar on
 // every page), and the modal + remix fetch the full record by id for a
 // TERMINAL job. Every mutation just re-polls.
@@ -63,6 +64,12 @@ function paramsOf(j: GenJob | GenJobCard): Record<string, unknown> {
  *  none). */
 function enhancedOf(j: GenJob | GenJobCard): string | null {
   return 'enhanced_prompt' in j ? ((j as GenJob).enhanced_prompt ?? null) : null
+}
+
+/** The render's percentage — cards carry none (gen_jobs' note); it arrives
+ *  from the overview's `active` through the merge. */
+function progressOf(j: GenJob | GenJobCard): number | null {
+  return 'progress' in j ? ((j as GenJob).progress ?? null) : null
 }
 
 /** the typed negative — on the card shape (the rewrite is not) */
@@ -1683,6 +1690,7 @@ function JobCard({
   const st = STATE[job.state]
   const inf = IN_FLIGHT.has(job.state)
   const negative = negativeOf(job)
+  const prog = progressOf(job)
   const ago = relTime(Date.now(), (inf ? job.created_at : (job.finished_at ?? job.created_at)) * 1000)
   return (
     <div
@@ -1697,10 +1705,10 @@ function JobCard({
         <span className="jkind">{modeOf(job)}</span>
         <SrcChip job={job} />
         {inf &&
-          (job.progress != null ? (
+          (prog != null ? (
             <span className="jprog">
-              <Meter pct={job.progress / 100} tone="load" />
-              <em>{job.progress}%</em>
+              <Meter pct={prog / 100} tone="load" />
+              <em>{prog}%</em>
             </span>
           ) : (
             <span className="jbar" />
@@ -1839,6 +1847,7 @@ function JobModal({
   const enhanced = enhancedOf(j)
   const negative = negativeOf(j)
   const enhancedNegative = enhancedNegativeOf(j)
+  const prog = progressOf(j)
   const st = STATE[j.state]
   const jVariant = j.enhance_variant || 'default'
   const jMode = modeOf(j) // the strict prompt mode this job ran under
@@ -1917,12 +1926,15 @@ function JobModal({
             ) : (
               <Thumb job={j} big />
             )}
-            {j.state === 'running' && j.progress != null && (
-              <span className="jprog under">
-                <Meter pct={j.progress / 100} tone="load" />
-                <em>{j.progress}%</em>
-              </span>
-            )}
+            {j.state === 'running' &&
+              (prog != null ? (
+                <span className="jprog under">
+                  <Meter pct={prog / 100} tone="load" />
+                  <em>{prog}%</em>
+                </span>
+              ) : (
+                <span className="jbar" />
+              ))}
           </div>
           {/* an edit's before/after: the pictures it worked from, stored beside
               its result — flip the big view between them */}
