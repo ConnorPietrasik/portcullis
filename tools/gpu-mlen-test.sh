@@ -21,7 +21,8 @@
 #   tools/gpu-mlen-test.sh --base FILE --set-mlen NAME=ROWS [--set-mlen NAME=ROWS ...]
 #                          [--unbounded NAME]... [--drop-entry NAME]... [options]
 #   tools/gpu-mlen-test.sh --model PATH [--entry NAME] [--tp N] [--mlen ROWS]
-#                          [--with PATH[:NAME[:TP]]]... [options]
+#                          [--ngram-disk] [--placement STRATEGY] [--vision-ram]
+#                          [--host-pool-mib N] [--with PATH[:NAME[:TP]]]... [options]
 #
 #   --base FILE           start from a real config (the repo's compose/gpu-configs/... or the
 #                         deployed /opt/panel/... — read-only), rewriting only the named
@@ -33,6 +34,17 @@
 #   --entry NAME          its name in the generated config (default: the file's base name)
 #   --tp N                its tp (minimal mode; default: the number of cards)
 #   --mlen ROWS           its max-model-len (minimal mode; default: none — own length)
+#   --ngram-disk          force its ngram-placement to disk (minimal mode; default: none —
+#                         radiance's auto, which pins the table in host RAM and starves
+#                         the weights pool and the disk tier's file buffers)
+#   --placement STRATEGY  its placement (minimal mode; the tp4 file runs expert_tiered —
+#                         radiance's default here resolved expert_tiered by itself, but a
+#                         model that auto-resolves wrong needs it stated)
+#   --vision-ram          force its vision-tower-placement to ram (minimal mode; default:
+#                         none — radiance's auto, which keeps the towers in VRAM: 856 MiB
+#                         a rank off the KV cache)
+#   --host-pool-mib N     its host-pool-mib (minimal mode; distinct from --host-mib, which
+#                         is the whole pinned pool: this is the weights/expert host tier)
 #   --with PATH[:NAME[:TP]]
 #                         another entry in the same file (minimal mode, repeatable) — pass
 #                         the video model to test the pair as deployed; a path matching
@@ -53,7 +65,7 @@
 set -euo pipefail
 
 BASE=""
-MODEL="" ENTRY="" TP="" MLEN=""
+MODEL="" ENTRY="" TP="" MLEN="" NGRAM="" PLACEMENT="" VISION_RAM=0 HOST_POOL=""
 CARDS="" IMAGE="" TIMEOUT=600 HOST_MIB=24576
 KEEP=0 FORCE=0
 SET_MLENS=() DROP_ENTRIES=() WITHS=()
@@ -67,6 +79,11 @@ while (( $# )); do
     --entry)     ENTRY=${2:?--entry needs a name}; shift 2 ;;
     --tp)        TP=${2:?--tp needs a number}; shift 2 ;;
     --mlen)      MLEN=${2:?--mlen needs a row count}; shift 2 ;;
+    --ngram-disk) NGRAM=disk; shift ;;
+    --placement)  PLACEMENT=${2:?--placement needs a strategy}; shift 2 ;;
+    --vision-ram) VISION_RAM=1; shift ;;
+    --host-pool-mib)
+                  HOST_POOL=${2:?--host-pool-mib needs a MiB count}; shift 2 ;;
     --set-mlen)  SET_MLENS+=("${2:?--set-mlen needs NAME=ROWS}"); shift 2 ;;
     --unbounded) SET_MLENS+=("${2:?--unbounded needs a name}=0"); shift 2 ;;
     --drop-entry) DROP_ENTRIES+=("${2:?--drop-entry needs a name}"); shift 2 ;;
@@ -176,6 +193,10 @@ gen_minimal_config() {
     echo "    model: $path"
     echo "    tp: $TP"
     [[ -n ${MLEN:-} ]] && echo "    max-model-len: $MLEN"
+    [[ -n ${NGRAM:-} ]] && echo "    ngram-placement: $NGRAM"
+    [[ -n ${PLACEMENT:-} ]] && echo "    placement: $PLACEMENT"
+    (( VISION_RAM )) && echo "    vision-tower-placement: ram"
+    [[ -n ${HOST_POOL:-} ]] && echo "    host-pool-mib: $HOST_POOL"
     echo "    park: {ram: never}"
     for w in ${WITHS[@]+"${WITHS[@]}"}; do
       IFS=':' read -r wpath wname wtp <<<"$w"
