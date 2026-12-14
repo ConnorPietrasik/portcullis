@@ -5587,6 +5587,233 @@
         ],
         "title": "Disk"
       },
+      "GenActiveJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "enhance": {
+            "type": "boolean",
+            "title": "Enhance"
+          },
+          "enhance_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance Variant"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "starting",
+              "enhancing",
+              "loading",
+              "running",
+              "completed",
+              "failed",
+              "canceled"
+            ],
+            "title": "State"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "enhanced_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Prompt"
+          },
+          "enhanced_negative": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhanced Negative"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "artifact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cond": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenCond"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "radiance_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radiance Video Id"
+          },
+          "created_at": {
+            "type": "number",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "eta_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "kind",
+          "prompt",
+          "enhance",
+          "params",
+          "state",
+          "created_at"
+        ],
+        "title": "GenActiveJob",
+        "description": "An in-flight record as the overviews' `active` rows carry it: the record\nplus `eta_s`, which is DERIVED rather than stored (the render tail's\nestimate \u2014 main._GEN_ETA, in memory), so it is on those rows only, never\non a stored record, a card or a single-job GET. A video with a rate to\nstand on; null for everything else (an image, a queued video, the first\npoll of a render)."
+      },
       "GenBatchBody": {
         "properties": {
           "ids": {
@@ -6677,7 +6904,7 @@
           },
           "active": {
             "items": {
-              "$ref": "#/components/schemas/GenJob"
+              "$ref": "#/components/schemas/GenActiveJob"
             },
             "type": "array",
             "title": "Active"
@@ -6746,7 +6973,7 @@
           },
           "active": {
             "items": {
-              "$ref": "#/components/schemas/GenJob"
+              "$ref": "#/components/schemas/GenActiveJob"
             },
             "type": "array",
             "title": "Active"

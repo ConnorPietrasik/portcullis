@@ -541,6 +541,19 @@ def test_gen_overview_payload_is_the_modeled_overview(world):
     assert admin.active[1].cond.parts[0].part == "image"
 
 
+def test_gen_overview_rows_carry_the_derived_eta(world, monkeypatch):
+    """`eta_s` rides the in-flight rows and nothing else: not the store, not a
+    card, not the single-job GET (it is the render tail's figure, in memory)."""
+    jid = next(iter(world["store"]["jobs"]))
+    assert all("eta_s" in row for row in main._gen_overview_payload(world, g.load_settings(), None)["active"])
+    assert "eta_s" not in main._gen_card(world["store"]["jobs"][jid])
+    monkeypatch.setitem(main._GEN_ETA, jid, 42.5)
+    payload = main._gen_overview_payload(world, g.load_settings(), None)
+    row = next(r for r in payload["active"] if r["id"] == jid)
+    assert set(schemas.GenActiveJob.model_fields) == set(row)  # the model names the row exactly
+    assert schemas.GenActiveJob.model_validate(row).eta_s == 42.5
+
+
 def test_gen_settings_view_is_the_modeled_settings(world):
     """load_settings coerces a file into exactly the settings shape."""
     settings = g.load_settings()

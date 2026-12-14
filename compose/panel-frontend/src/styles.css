@@ -2761,8 +2761,18 @@ button.go:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* the render's ETA — the same strip, quieter than the percentage it follows */
+.jprog .jeta {
+  margin-left: 5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
 .jprog.under {
   position: static;
+  /* the modal's frame centers what it holds — the strip must still span it,
+     or the meter has no width to fill and only the figure shows */
+  justify-self: stretch;
   background: none;
   padding: 8px 2px 0;
 }

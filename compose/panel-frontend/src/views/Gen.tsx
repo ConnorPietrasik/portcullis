@@ -36,6 +36,7 @@ import type {
   GenEditInput,
   GenRowModel,
   GenInstance,
+  GenActiveJob,
   GenJob,
   GenJobCard,
   GenModelInfo,
@@ -70,6 +71,23 @@ function enhancedOf(j: GenJob | GenJobCard): string | null {
  *  from the overview's `active` through the merge. */
 function progressOf(j: GenJob | GenJobCard): number | null {
   return 'progress' in j ? ((j as GenJob).progress ?? null) : null
+}
+
+/** Seconds the render has left — the live row's derived `eta_s` (GenActiveJob),
+ *  so a card and a stored record carry none. */
+function etaOf(j: GenJob | GenJobCard): number | null {
+  return 'eta_s' in j ? ((j as GenActiveJob).eta_s ?? null) : null
+}
+
+/** The ETA's display — coarse on purpose: the figure is a rate over the last
+ *  few polls of a render, and a number that jitters every second reads as
+ *  wrong even when it is right. */
+function fmtEta(s: number): string {
+  if (s < 60) return `~${Math.max(1, Math.round(s))}s`
+  if (s < 3600) return `~${Math.round(s / 60)}m`
+  const h = Math.floor(s / 3600)
+  const m = Math.round((s % 3600) / 60)
+  return `~${h}h${m ? ` ${m}m` : ''}`
 }
 
 /** the typed negative — on the card shape (the rewrite is not) */
@@ -1693,6 +1711,7 @@ function JobCard({
   const inf = IN_FLIGHT.has(job.state)
   const negative = negativeOf(job)
   const prog = progressOf(job)
+  const eta = etaOf(job)
   const ago = relTime(Date.now(), (inf ? job.created_at : (job.finished_at ?? job.created_at)) * 1000)
   return (
     <div
@@ -1710,7 +1729,10 @@ function JobCard({
           (prog != null ? (
             <span className="jprog">
               <Meter pct={prog / 100} tone="load" />
-              <em>{prog}%</em>
+              <em>
+                {prog}%
+                {eta != null && <span className="jeta">{fmtEta(eta)}</span>}
+              </em>
             </span>
           ) : (
             <span className="jbar" />
@@ -1850,6 +1872,7 @@ function JobModal({
   const negative = negativeOf(j)
   const enhancedNegative = enhancedNegativeOf(j)
   const prog = progressOf(j)
+  const eta = etaOf(j)
   const st = STATE[j.state]
   const jVariant = j.enhance_variant || 'default'
   const jMode = modeOf(j) // the strict prompt mode this job ran under
@@ -1936,7 +1959,10 @@ function JobModal({
               (prog != null ? (
                 <span className="jprog under">
                   <Meter pct={prog / 100} tone="load" />
-                  <em>{prog}%</em>
+                  <em>
+                    {prog}%
+                    {eta != null && <span className="jeta">{fmtEta(eta)}</span>}
+                  </em>
                 </span>
               ) : (
                 <span className="jbar" />

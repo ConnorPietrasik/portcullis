@@ -354,6 +354,13 @@ export interface GenJob {
   finished_at: number | null
 }
 
+/** An in-flight record as the overview's `active` rows carry it: the record
+ *  plus the render's ETA — derived server-side (the tail's figure, held in
+ *  memory), so it rides the live rows only, never a stored record or a card.
+ *  Null until there is a rate to stand on (an image, a queued video, a
+ *  render's first poll). */
+export type GenActiveJob = GenJob & { eta_s?: number | null }
+
 export interface GenSlotStatus {
   state: 'running' | 'down' | 'down-idle-stops' | 'blocked'
   /** idle gen slots that would have to stop to free this slot's lane cards */
@@ -459,7 +466,8 @@ export interface GenCounts {
  *  set) — with the remaining text clipped to the card's width. The modal and
  *  the remix fetch the full record by id for a TERMINAL job; the overview's
  *  `active` records are full, and the gallery's merge prefers them, so
- *  anything in flight is never the clipped shape. */
+ *  anything in flight is never the clipped shape (eta_s is no record field at
+ *  all — it belongs to the live row, GenActiveJob). */
 export type GenJobCard = Omit<
   GenJob,
   'params' | 'radiance_video_id' | 'enhanced_prompt' | 'enhanced_negative' | 'progress'
@@ -484,7 +492,7 @@ export interface GenOverview {
    *  the store cap MAX_JOBS_KEPT bounds the whole. Merged into the gallery
    *  page through its current filter/search, so a long render keeps its
    *  progress bar wherever you are on a tab that shows it */
-  active: GenJob[]
+  active: GenActiveJob[]
   /** whole-store counts (the gallery's filter tabs) */
   counts: GenCounts
   /** model name → info (the address space: purposes must point here) */

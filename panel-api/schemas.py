@@ -627,13 +627,24 @@ class GenSettings(Contract):
     gc_days: int
 
 
+class GenActiveJob(GenJob):
+    """An in-flight record as the overviews' `active` rows carry it: the record
+    plus `eta_s`, which is DERIVED rather than stored (the render tail's
+    estimate — main._GEN_ETA, in memory), so it is on those rows only, never
+    on a stored record, a card or a single-job GET. A video with a rate to
+    stand on; null for everything else (an image, a queued video, the first
+    poll of a render)."""
+
+    eta_s: Optional[float] = None
+
+
 class GenOverview(Contract):
     """GET /api/gen — the admin door (everything)."""
 
     slots: list[GenSlot]
     instances: list[GenInstance]
     enhance_target: GenEnhanceTarget
-    active: list[GenJob]  # the in-flight set, FULL records
+    active: list[GenActiveJob]  # the in-flight set, FULL records + eta_s
     counts: GenCounts
     models: dict[str, GenModelInfo]
     row_model: GenRowModel
@@ -652,7 +663,7 @@ class GenOverviewMachine(Contract):
     not advertise keys the door never sends."""
 
     slots: list[GenSlot]
-    active: list[GenJob]
+    active: list[GenActiveJob]
     counts: GenCounts
     models: dict[str, GenModelInfo]
     row_model: GenRowModel

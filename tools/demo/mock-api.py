@@ -723,6 +723,7 @@ JOBS: dict[str, dict] = {}
 ORDER: list[str] = []
 ARTS: dict[str, tuple[bytes, str]] = {}  # filename → (bytes, mime)
 STAGE: dict[str, float] = {}  # job id → when it entered its current state
+GEN_SPAN = {"video": 150.0, "image": 25.0}  # a render's simulated seconds, by kind
 SEQ = 0
 
 
@@ -1362,6 +1363,16 @@ def _claim(j: dict) -> None:
     STAGE[j["id"]] = time.time()
 
 
+def gen_eta(j: dict) -> float | None:
+    """The mock's stand-in for the tail's estimate, on the in-flight rows only
+    (gen_jobs' note — a card never carries one): the simulated span's
+    remaining share. An image has no progress to stand on, like a real one."""
+    p = j.get("progress")
+    if j["state"] != "running" or j["kind"] != "video" or p is None:
+        return None
+    return round(max(0.0, GEN_SPAN["video"] * (1 - p / 100.0)), 1)
+
+
 def gen_advance() -> None:
     """Advance every non-terminal job by wall-clock time (the tab's poll drives
     it — no threads, and the mock never needs an idle tick)."""
@@ -1394,7 +1405,7 @@ def gen_advance() -> None:
             j["progress"] = 0 if j["kind"] == "video" else None
             STAGE[j["id"]] = now
         elif st == "running":
-            span = 150.0 if j["kind"] == "video" else 25.0
+            span = GEN_SPAN[j["kind"]]
             p = (now - t) / span * 100
             if p >= 100:
                 j["progress"] = None
@@ -1411,7 +1422,7 @@ def gen_view() -> dict:
     with GEN_LOCK:
         gen_advance()
         jobs = [JOBS[i] for i in ORDER if i in JOBS]
-        active = [j for j in jobs if j["state"] not in ("completed", "failed", "canceled")]
+        active = [{**j, "eta_s": gen_eta(j)} for j in jobs if j["state"] not in ("completed", "failed", "canceled")]
         counts = {
             "all": len(jobs),
             "active": len(active),

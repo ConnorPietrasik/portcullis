@@ -2353,6 +2353,19 @@ _GEN_THUMB_FAILED: set[str] = set()
 GEN_SLOT_START_TIMEOUT_S = 600.0  # container start + engine boot budget per job
 GEN_VIDEO_POLL_S = 5.0
 GEN_CANCEL_POLL_S = 2.0  # how fast an in-flight radiance request notices a cancel (drop → the slot's ticket cancel)
+# A running video's ETA. Radiance counts its denoise steps and reports the
+# count beside `progress` (GET /v1/videos/{id}: steps_done/steps_total), so
+# the remainder is arithmetic on its own counters — `progress` alone maps 0-90
+# onto the steps and the last 10 onto the frames' decode (videos.cpp), which
+# is not linear in time.
+GEN_ETA_WINDOW = 5  # polls the rate is taken over (~25 s at GEN_VIDEO_POLL_S)
+GEN_ETA_KEEP = 24  # polls kept: the window's fallback needs a longer history than the window
+GEN_ETA_MAX_S = 6 * 3600  # a slower "rate" than this is noise, not an estimate
+GEN_PROGRESS_DECODE = 90  # radiance's steps/frames split of `progress`
+# job id → seconds left, written by the tail that renders it, read by the
+# overview's `active` rows. Never the store: a derived figure, re-derived
+# within one poll after a restart and dropped when the tail returns.
+_GEN_ETA: dict[str, float] = {}
 # The batch endpoints (remove/archive) take the whole selection: no id or
 # size cap. The admin double gate is the authorization, one operator is the
 # audience, and the selection itself comes from the windowed gallery (a page
@@ -2907,7 +2920,82 @@ async def _gen_video_status(base: str, vid: str) -> dict[str, Any]:
         why = "radiance lost the job (slot restarted?)" if r.status_code == 404 else f"HTTP {r.status_code}"
         raise _GenError(f"video poll: {why}")
     d = r.json()
-    return {"status": str(d.get("status", "unknown")), "progress": d.get("progress"), "error": d.get("error")}
+    return {
+        "status": str(d.get("status", "unknown")),
+        "progress": d.get("progress"),
+        "steps_done": d.get("steps_done"),
+        "steps_total": d.get("steps_total"),
+        "error": d.get("error"),
+    }
+
+
+def _gen_finite(v: Any) -> Optional[float]:
+    """A number radiance may report as ANY JSON value (progress, the step
+    counters): a bool, a string or a non-finite float is junk — None."""
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _gen_eta_cap(sec: float) -> Optional[float]:
+    return round(sec, 1) if 0.0 <= sec <= GEN_ETA_MAX_S else None
+
+
+def _gen_slope(points: list[tuple[float, float]]) -> Optional[float]:
+    """Units per second over the last GEN_ETA_WINDOW points, or over all of
+    them when the window holds no advance (a slow step between two polls).
+    None when even the whole history has nothing to stand on."""
+    if len(points) < 2:
+        return None
+    for span in (points[-GEN_ETA_WINDOW:], points):
+        (t0, v0), (t1, v1) = span[0], span[-1]
+        if t1 > t0 and v1 > v0:
+            return (v1 - v0) / (t1 - t0)
+    return None
+
+
+class _GenEta:
+    """One running video's remaining seconds, fed its in_progress polls as
+    they arrive (the tail owns one per job; nothing is stored — a restart
+    re-derives it within one poll).
+
+    While steps remain the answer is arithmetic on radiance's own counters at
+    the recent rate (a WINDOW, not the mean since the first step: an upscaled
+    video's small steps run faster than its full ones, so an old sample would
+    misprice the rest); once they are done, the remaining `progress` points at
+    the observed rate — the decode band, which is the only part of the render
+    whose length nothing counts. The steps figure EXCLUDES that tail: it is
+    unobservable before it starts, and the panel shows the number as "~".
+
+    No estimate until a rate can stand on one (the first poll, a stall, junk
+    from the slot): the panel shows a bar, and a wrong number is worse."""
+
+    def __init__(self) -> None:
+        self._samples: list[tuple[float, Optional[float], Optional[float], Optional[float]]] = []
+
+    def push(self, t: float, prog: Optional[float], done: Optional[float], total: Optional[float]) -> Optional[float]:
+        """One poll (monotonic seconds, progress, steps done, steps total —
+        each already through _gen_finite); the estimate now."""
+        self._samples.append((t, prog, done, total))
+        del self._samples[:-GEN_ETA_KEEP]
+        return self._value()
+
+    def _value(self) -> Optional[float]:
+        # the newest poll that still counts steps (a junk one must not blind
+        # the render to what the previous poll knew)
+        done = total = None
+        for s in reversed(self._samples):
+            if s[3] and s[2] is not None and s[2] >= 0:
+                done, total = s[2], s[3]
+                break
+        if total is not None and done is not None and done < total:
+            rate = _gen_slope([(s[0], s[2]) for s in self._samples if s[2] is not None and s[2] >= 0])
+            if rate:
+                return _gen_eta_cap((total - done) / rate)
+        prog = self._samples[-1][1]
+        if prog is None or prog >= 100:
+            return None
+        pts = [(s[0], s[1]) for s in self._samples if s[1] is not None and s[1] >= 0]
+        rate = _gen_slope([q for q in pts if q[1] >= GEN_PROGRESS_DECODE]) or _gen_slope(pts)
+        return _gen_eta_cap((100.0 - prog) / rate) if rate else None
 
 
 async def _gen_video_content(base: str, vid: str) -> tuple[bytes, Optional[bytes]]:
@@ -3299,7 +3387,8 @@ def _gen_thumb_backfill(limit: int = GEN_THUMB_BACKFILL) -> list[str]:
 async def _gen_video_tail(jid: str, base: str, final_prompt: str) -> None:
     """Submit (if not done) → poll → download → complete. Also the re-attach
     path after a restart (radiance_video_id already set → straight to the
-    poll)."""
+    poll). Owns the job's ETA for its lifetime (_GEN_ETA — what the overview's
+    in-flight rows read)."""
     job = await asyncio.to_thread(gen_jobs.get_job, jid)
     if job is None:
         return
@@ -3307,6 +3396,16 @@ async def _gen_video_tail(jid: str, base: str, final_prompt: str) -> None:
     if not vid:
         vid = await _gen_video_submit(base, job, final_prompt)
         await _gen_mark(jid, radiance_video_id=vid)
+    eta = _GenEta()
+    try:
+        await _gen_video_poll(jid, base, vid, eta)
+    finally:
+        _GEN_ETA.pop(jid, None)  # the row leaves `active` either way
+
+
+async def _gen_video_poll(jid: str, base: str, vid: str, eta: _GenEta) -> None:
+    """The tail's body: poll the video radiance is rendering, then download it
+    and complete the job. Split out so the ETA has one exit to clear at."""
     while True:
         job_now = await asyncio.to_thread(gen_jobs.get_job, jid)
         if job_now is None or job_now["state"] == gen_jobs.CANCELED:
@@ -3337,12 +3436,17 @@ async def _gen_video_tail(jid: str, base: str, final_prompt: str) -> None:
                 finished_at=time.time(),
             )
             return
-        p = v["progress"]
-        # a non-finite progress would blow the mark (save_jobs refuses bare
-        # NaN) and fail the job; a bool/string is junk the UI bar can't
-        # render — skip the mark, don't store it
-        if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p):
+        # junk must not ride into the store (save_jobs refuses a bare NaN) and
+        # fail the job — the mark is skipped, the record keeps its shape
+        p = _gen_finite(v["progress"])
+        if p is not None:
             await _gen_mark(jid, progress=p)
+        if v["status"] == "in_progress":  # queued: radiance has not reached the steps yet
+            e = eta.push(time.monotonic(), p, _gen_finite(v.get("steps_done")), _gen_finite(v.get("steps_total")))
+            if e is None:
+                _GEN_ETA.pop(jid, None)
+            else:
+                _GEN_ETA[jid] = e
         await asyncio.sleep(GEN_VIDEO_POLL_S)
     try:
         mp4, thumb = await _gen_await_request(_gen_video_content(base, vid), jid)
@@ -3925,7 +4029,11 @@ def _gen_overview_payload(
     everything."""
     jobs = [w["jobs"][i] for i in w["store"]["order"] if i in w["jobs"]]
     jobs = [j for j in jobs if gen_jobs.job_visible(j, who)]
-    active = [j for j in jobs if j["state"] not in gen_jobs.TERMINAL_STATES]
+    # `eta_s` is DERIVED, not stored (the render tail's estimate, in memory):
+    # the in-flight rows carry it, the cards and the single-job GETs never do
+    active = [
+        {**j, "eta_s": _GEN_ETA.get(j["id"])} for j in jobs if j["state"] not in gen_jobs.TERMINAL_STATES
+    ]
     return {
         # `paths` stays server-side (the capability probe reads the world
         # in-process; the tab uses none of it).

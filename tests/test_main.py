@@ -132,12 +132,17 @@ def test_proc_union_caps_both_sorts_and_dedupes():
     assert not (set(range(50, 70)) & pids)  # neither top — out
 
 
-def test_video_tail_refuses_junk_progress(tmp_path, monkeypatch):
+def _seed_video_job(tmp_path, monkeypatch) -> str:
     p = tmp_path / "gen-jobs.json"
     monkeypatch.setattr(g, "JOBS_PATH", p)
     monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")  # the real update_job takes the store lock
-    jid = g.create_job("M", "video", "prompt", False, {}, "u")["id"]
+    jid = g.create_job("Vid", "video", "prompt", False, {}, "u")["id"]
     g.update_job(jid, lambda j: j.update(radiance_video_id="vid"))  # skip the submit
+    return jid
+
+
+def test_video_tail_refuses_junk_progress(tmp_path, monkeypatch):
+    jid = _seed_video_job(tmp_path, monkeypatch)
 
     polls = iter([
         {"status": "in_progress", "progress": float("nan")},   # the poison
@@ -171,12 +176,128 @@ def test_video_tail_refuses_junk_progress(tmp_path, monkeypatch):
     asyncio.run(main._gen_video_tail(jid, "http://slot", "prompt"))
 
     assert marked == [57.0]  # only the finite number marked
-    text = p.read_text()
+    text = (tmp_path / "gen-jobs.json").read_text()
     assert "NaN" not in text and "Infinity" not in text  # the file was never poisoned
     job = g.get_job(jid)
     assert job["state"] == g.COMPLETED
     assert job["progress"] == 57.0
     json.dumps(job, allow_nan=False)  # the poll serializer survives the record
+
+
+def test_video_status_passes_the_step_counters_through(monkeypatch):
+    """The ETA stands on radiance's own step counters (the video object carries
+    steps_done/steps_total beside progress) — the poll must not drop them."""
+
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return {"id": "v1", "status": "in_progress", "progress": 30, "steps_done": 9, "steps_total": 30}
+
+    class Client:
+        async def get(self, *a, **k):
+            return Reply()
+
+    monkeypatch.setattr(main, "_gen_http", Client())
+    v = asyncio.run(main._gen_video_status("http://slot", "v1"))
+    assert (v["status"], v["progress"], v["steps_done"], v["steps_total"]) == ("in_progress", 30, 9, 30)
+
+
+def test_video_tail_publishes_and_clears_the_eta(tmp_path, monkeypatch):
+    """The ETA's plumbing: the tail feeds its in_progress polls (junk and all)
+    to the estimator, publishes the figure on _GEN_ETA — what the overview's
+    in-flight rows serve — and clears it on the way out."""
+    jid = _seed_video_job(tmp_path, monkeypatch)
+    polls = [
+        {"status": "queued", "progress": 0},  # radiance has not reached the steps
+        {"status": "in_progress", "progress": 10.0, "steps_done": 3, "steps_total": 30},
+        {"status": "in_progress", "progress": 20.0, "steps_done": "6", "steps_total": True},  # junk counters
+        {"status": "completed", "progress": None},
+    ]
+    served, pushed = [], []
+
+    async def status(base, vid):
+        served.append(dict(main._GEN_ETA))  # what the overview would answer right now
+        return polls.pop(0)
+
+    class FakeEta:
+        def push(self, t, prog, done, total):
+            pushed.append((prog, done, total))
+            return None if len(pushed) == 1 else 12.0
+
+    async def content(base, vid):
+        return (b"mp4", None)
+
+    monkeypatch.setattr(main, "_GenEta", FakeEta)
+    monkeypatch.setattr(main, "GEN_VIDEO_POLL_S", 0.0)
+    monkeypatch.setattr(main, "_gen_video_status", status)
+    monkeypatch.setattr(main, "_gen_video_content", content)
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", tmp_path / "art")
+
+    asyncio.run(main._gen_video_tail(jid, "http://slot", "prompt"))
+
+    assert pushed == [(10.0, 3.0, 30.0), (20.0, None, None)]  # junk counters arrive as None
+    assert served == [{}, {}, {}, {jid: 12.0}]  # queued: no push · no rate yet · the figure · completion
+    assert main._GEN_ETA == {}
+
+
+# ── the render's ETA (main._GenEta) ────────────────────────────────────────
+
+
+def _eta_run(samples):
+    eta = main._GenEta()
+    out = None
+    for s in samples:
+        out = eta.push(*s)
+    return out
+
+
+def _steps(total: int, t0: float, dt: float, upto: int):
+    """One render's in_progress polls: `upto` of `total` steps, one every `dt`
+    seconds from t0, progress on radiance's 0-90 mapping."""
+    return [(t0 + i * dt, 90.0 * i / total, float(i), float(total)) for i in range(upto + 1)]
+
+
+def test_video_eta_is_the_steps_remainder():
+    # 20 of 40 steps done at a steady 5 s/step → 20 steps left at 0.2/s
+    assert _eta_run(_steps(40, 0.0, 5.0, 20)) == 100.0
+
+
+def test_video_eta_prices_the_rest_at_the_recent_rate():
+    """An upscaled video's small steps run faster than its full ones, so the
+    rate is the WINDOW's: the mean since the first step would price the
+    remaining full steps at the small ones' speed."""
+    slow = [(15.0 + (i - 11) * 5.0, 90.0 * i / 40, float(i), 40.0) for i in range(11, 21)]
+    got = _eta_run(_steps(40, 0.0, 1.0, 10) + slow)
+    assert got == 100.0  # 20 steps left at the recent 5 s/step …
+    assert got != 60.0  # … not at the whole run's 3 s/step
+
+
+def test_video_eta_a_junk_poll_does_not_blind_it():
+    """A poll whose counters are junk still knows the steps of the one before."""
+    assert _eta_run(_steps(40, 0.0, 5.0, 19) + [(100.0, None, None, None)]) == 105.0
+
+
+def test_video_eta_a_stall_falls_back_to_the_longer_history():
+    """No step inside the window (a slow one between polls): the rate is the
+    whole history's, rather than a span of zero."""
+    pts = _steps(40, 0.0, 5.0, 4) + [(25.0 + i * 5.0, 11.25, 5.0, 40.0) for i in range(5)]
+    assert _eta_run(pts) == 315.0  # 35 steps left at the history's 5 steps / 45 s
+
+
+def test_video_eta_the_decode_band_is_the_remaining_progress():
+    """The steps are done and nothing counts the frames' work: the last 10
+    progress points are extrapolated at their own rate."""
+    pts = [(i * 5.0, 90.0 + 2.0 * i, 40.0, 40.0) for i in range(4)]
+    assert _eta_run(pts) == 10.0  # 4 points left at 2 points / 5 s
+
+
+def test_video_eta_needs_a_rate_to_stand_on():
+    assert _eta_run([]) is None
+    assert _eta_run([(0.0, 0.0, 0.0, 40.0)]) is None  # one poll — nothing to compare
+    assert _eta_run([(0.0, None, None, None), (5.0, None, None, None)]) is None  # junk from the slot
+    # a rate so slow the figure would be nonsense rather than an estimate
+    assert _eta_run([(0.0, 0.0, 0.0, 1000.0), (20000.0, 0.09, 1.0, 1000.0)]) is None
 
 
 def test_validate_params_seconds_refuses_non_finite():
