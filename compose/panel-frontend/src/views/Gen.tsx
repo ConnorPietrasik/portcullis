@@ -7,7 +7,7 @@
 // Two polls, both small (the tab may sit on a phone on a metered line — the
 // whole 500-job store never crosses the wire):
 //   /api/gen        counts + the in-flight set (bounded by the admission caps)
-//   /api/gen/jobs   ONE page of history (newest first; cursor/q/filter)
+//   /api/gen/jobs   ONE page of history (newest first; cursor/q/filter/since)
 // Both are ETag/304'd — an idle tick (nothing in flight, no card changing
 // hands, no instance flapping) answers 304, headers only; the browser's
 // cache re-serves its stored body for the app (the wire is what shrinks), and
@@ -2592,21 +2592,29 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
 
 type Filter = 'all' | 'active' | 'image' | 'video' | 'edit' | 'failed'
 
+// The recency window (`since`, epoch seconds — the unit created_at is in). A
+// chip's width is a guess at "a day/week/month", not a calendar rule: the
+// server takes an instant, so the chips stay honest about what they send.
+const SINCE_S: Record<'day' | 'week' | 'month', number> = { day: 86_400, week: 604_800, month: 2_592_000 }
+type Since = 'all' | keyof typeof SINCE_S
+
 const PAGE = 24 // the gallery's window: one screenful of cards per transfer
 
 type BatchResult = { id: string; ok: boolean; action?: string; error?: string }
 
-/** The page's context, as the server applies it (filter + q — same haystack,
- *  same 200-char needle) — the in-flight merge honors it too, so the tabs and
- *  search filter everything on screen: "failed" never floats a render in
- *  flight into the results (nothing in flight can be failed), and neither
- *  does a search. */
-function pageMatches(j: GenJob, filter: Filter, q: string): boolean {
+/** The page's context, as the server applies it (filter + q + the `since`
+ *  window — same haystack, same 200-char needle) — the in-flight merge honors
+ *  it too, so the tabs, the search and the window filter everything on screen:
+ *  "failed" never floats a render in flight into the results (nothing in
+ *  flight can be failed), and neither does a search or a job older than the
+ *  window (a render that has been stuck for three days is not "the last day"). */
+function pageMatches(j: GenJob, filter: Filter, q: string, since: number): boolean {
   if (filter === 'image' && j.kind !== 'image') return false
   if (filter === 'video' && j.kind !== 'video') return false
   // "edit" is a modifier on the image class (its artifact is a picture too)
   if (filter === 'edit' && !j.edit) return false
   if (filter === 'failed') return false
+  if (since && j.created_at < since) return false
   const needle = q.trim().toLowerCase().slice(0, 200)
   if (needle) {
     const hay = `${j.id} ${j.model} ${j.prompt} ${j.negative_prompt || ''} ${j.enhanced_prompt || ''} ${
@@ -2630,26 +2638,37 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
   // duplicate it.
   const navigating = useRef(false)
   const [filter, setFilter] = useState<Filter>('all')
+  // The recency window: which chip is on, and the INSTANT it starts at. The
+  // click pins the instant (a re-derived `now` would rewrite the URL every
+  // tick and slide records out from under the page); read during render like
+  // the cursor stack above. 0 = no window = the whole history.
+  const sinceCut = useRef(0)
+  const [since, setSince] = useState<Since>('all')
+  function pickSince(s: Since) {
+    sinceCut.current = s === 'all' ? 0 : Math.floor(Date.now() / 1000 - SINCE_S[s])
+    setSince(s)
+  }
   const [qIn, setQIn] = useState('')
   const [q, setQ] = useState('')
   const page = usePoll(
     () =>
       api<GenPage>(
-        `/gen/jobs?limit=${PAGE}&cursor=${cursors.current[pageIdx] ?? 0}&filter=${filter}&q=${encodeURIComponent(q)}`,
+        `/gen/jobs?limit=${PAGE}&cursor=${cursors.current[pageIdx] ?? 0}&filter=${filter}&q=${encodeURIComponent(q)}` +
+          (sinceCut.current ? `&since=${sinceCut.current}` : ''),
       ),
     intervalMs,
   )
   const pageRefresh = page.refresh
   const pageBooted = useRef(false)
-  // A filter/search change starts a fresh walk from the newest page — the
+  // A filter/search/window change starts a fresh walk from the newest page — the
   // cursor stack belongs to the previous filter context and is stale the
-  // moment either changes. Declared BEFORE the refetch effect below: that
+  // moment any of them changes. Declared BEFORE the refetch effect below: that
   // fetch must see the reset stack (and `?? 0` covers the one render before
   // pageIdx itself settles — a truncated stack reads as the newest page).
   useEffect(() => {
     cursors.current = [0]
     setPageIdx(0)
-  }, [filter, q])
+  }, [filter, q, since])
   // usePoll's first fetch covers the initial params; refetch immediately when
   // the user navigates / refilters / searches instead of waiting for the tick
   useEffect(() => {
@@ -2658,12 +2677,12 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       return
     }
     void pageRefresh()
-  }, [pageIdx, filter, q, pageRefresh])
+  }, [pageIdx, filter, q, since, pageRefresh])
   // older()'s guard lifts when the page's fetch lands (a `last` bump) or the
   // context changes — a fetch that fails just leaves → off until one succeeds
   useEffect(() => {
     navigating.current = false
-  }, [page.last, filter, q])
+  }, [page.last, filter, q, since])
   // the search is server-side (the whole store is searched, not the page) —
   // debounce the keystrokes so a search doesn't become a poll per character
   useEffect(() => {
@@ -2716,9 +2735,9 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
   const jobs = useMemo(() => {
     const m = new Map<string, GenJob | GenJobCard>()
     for (const j of page.data?.jobs ?? []) m.set(j.id, j)
-    for (const j of o?.active ?? []) if (pageMatches(j, filter, q)) m.set(j.id, j)
+    for (const j of o?.active ?? []) if (pageMatches(j, filter, q, sinceCut.current)) m.set(j.id, j)
     return [...m.values()].sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.created_at - a.created_at)
-  }, [page.data, o, filter, q])
+  }, [page.data, o, filter, q, since])
 
   // keep the selection's byte/artifact total current for what is on screen
   useEffect(() => {
@@ -2934,6 +2953,16 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
             title="id, model, prompt — searches the whole history, not just this page"
           />
           <span className="sp" />
+          <Segmented
+            value={since}
+            onChange={pickSince}
+            options={[
+              { value: 'day', label: '24h', title: 'queued in the last day' },
+              { value: 'week', label: '7d', title: 'queued in the last week' },
+              { value: 'month', label: '30d', title: 'queued in the last 30 days' },
+              { value: 'all', label: 'all', title: 'the whole history — no window' },
+            ]}
+          />
           <span className="pgnp">
             <button
               className="mini"
@@ -2993,7 +3022,9 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
             />
           ))}
           {jobs.length === 0 && (
-            <div className="empty">{q || filter !== 'all' ? 'nothing matches' : 'queue something above'}</div>
+            <div className="empty">
+              {q || filter !== 'all' || since !== 'all' ? 'nothing matches' : 'queue something above'}
+            </div>
           )}
         </div>
       </div>

@@ -3188,7 +3188,7 @@
           "admin"
         ],
         "summary": "Gen Jobs List",
-        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`; gen_jobs classifies the\nfields): the page is the gallery's window and the card its unit \u2014 the\nsearch still matches the FULL text (it runs against the store, before the\nprojection), but the wire carries the clipped one, and the enhanced\nprompts are dropped outright (the card previews the human ones; the\nrewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 a tick that changes no card field costs headers only: the\nidle ticks, and a render in flight too (PROGRESS is off the card \u2014\ngen_jobs' note).",
+        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics);\n`since` drops what was queued at or before that instant. EPOCH SECONDS, the\nunit created_at is already in, so a client's \"past week\" is `now - 604800`\nand any window \u2014 not just a day/week/month bucket \u2014 is one subtraction;\nomit it for all history. It bounds created_at, not finished_at: the queue's\nown line, which is also the order the seq cursor walks (finished_at is not\nmonotone with it \u2014 a slow render finishes out of order).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`; gen_jobs classifies the\nfields): the page is the gallery's window and the card its unit \u2014 the\nsearch still matches the FULL text (it runs against the store, before the\nprojection), but the wire carries the clipped one, and the enhanced\nprompts are dropped outright (the card previews the human ones; the\nrewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 a tick that changes no card field costs headers only: the\nidle ticks, and a render in flight too (PROGRESS is off the card \u2014\ngen_jobs' note).",
         "operationId": "gen_jobs_list_api_gen_jobs_get",
         "parameters": [
           {
@@ -3229,6 +3229,22 @@
               "type": "string",
               "default": "all",
               "title": "Filter"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {
@@ -4567,6 +4583,22 @@
               "type": "string",
               "default": "all",
               "title": "Filter"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           },
           {

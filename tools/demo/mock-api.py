@@ -1893,10 +1893,11 @@ def gen_card(j: dict) -> dict:
     return c
 
 
-def gen_page(limit: int, cursor: int, q: str, flt: str) -> dict:
+def gen_page(limit: int, cursor: int, q: str, flt: str, since: float = 0.0) -> dict:
     """One window of the history (newest first) — mirrors /api/gen/jobs: same
     cursor (seq of the record to start BEFORE), the same `q`/`filter` semantics
-    (the search matches the FULL text, before the projection), and the same
+    (the search matches the FULL text, before the projection), the same `since`
+    (epoch seconds — a lower bound on created_at), and the same
     `next` (the seq of the last job on the page when it is full — resume
     before it — or None at the end). The records are card projections.
     """
@@ -1912,6 +1913,8 @@ def gen_page(limit: int, cursor: int, q: str, flt: str) -> dict:
         if flt == "edit" and not j.get("edit"):
             return False
         if flt == "failed" and j["state"] not in ("failed", "canceled"):
+            return False
+        if since and (j.get("created_at") or 0) < since:
             return False
         if needle:
             hay = (
@@ -2101,10 +2104,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 limit = max(1, min(int(params.get("limit", "50")), 200))
                 cursor = max(0, int(params.get("cursor", "0")))
+                since = float(params.get("since", "0"))
             except ValueError:
-                self._json({"detail": "bad limit/cursor"}, 400)
+                self._json({"detail": "bad limit/cursor/since"}, 400)
                 return
-            self._json_conditional(gen_page(limit, cursor, params.get("q", ""), flt))
+            self._json_conditional(gen_page(limit, cursor, params.get("q", ""), flt, since))
             return
         if p.startswith("/api/gen/jobs/"):
             # the single-job GET (the real endpoint 404s on an unknown id) —

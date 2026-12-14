@@ -4111,6 +4111,15 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
 GEN_JOB_FILTERS = ("all", "active", "image", "video", "edit", "failed")
 
 
+def _gen_born(j: dict[str, Any]) -> Optional[float]:
+    """A record's created_at as a float, or None when the store's copy is junk
+    (a hand-edited file) — the same treatment _gen_job_seq gives an id that
+    carries no seq: the recency line can't place it, so a `since` window skips
+    it."""
+    born = j.get("created_at")
+    return born if isinstance(born, (int, float)) and not isinstance(born, bool) else None
+
+
 def _gen_job_seq(jid: str) -> Optional[int]:
     """The store sequence a job id carries (job-000123 → 123) — the page
     cursor: ids are minted in order, so seq order IS history order. None for
@@ -4133,6 +4142,7 @@ def gen_jobs_list(
     cursor: int = 0,
     q: str = "",
     filter: str = "all",  # query param named after the UI's filter tabs
+    since: Optional[float] = None,  # epoch seconds — the unit created_at is in
     who: Optional[str] = Depends(require_admin),
     if_none_match: Optional[str] = Header(default=None),  # documented, see gen_overview
 ) -> Response:
@@ -4140,7 +4150,13 @@ def gen_jobs_list(
     `cursor` resumes BEFORE the record with that seq (the previous page's
     `next`); `q` is a case-insensitive substring over id/model/prompt (typed and
     rewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =
-    anything not terminal, failed includes canceled — the UI's tab semantics).
+    anything not terminal, failed includes canceled — the UI's tab semantics);
+    `since` drops what was queued at or before that instant. EPOCH SECONDS, the
+    unit created_at is already in, so a client's "past week" is `now - 604800`
+    and any window — not just a day/week/month bucket — is one subtraction;
+    omit it for all history. It bounds created_at, not finished_at: the queue's
+    own line, which is also the order the seq cursor walks (finished_at is not
+    monotone with it — a slow render finishes out of order).
     The scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
     search is a few hundred dict checks.
 
@@ -4174,6 +4190,10 @@ def gen_jobs_list(
             return False
         if filter == "failed" and j["state"] not in (gen_jobs.FAILED, gen_jobs.CANCELED):
             return False
+        if since is not None:
+            born = _gen_born(j)
+            if born is None or born < since:
+                return False
         if needle:
             hay = (
                 f"{j['id']} {j['model']} {j['prompt']} {j.get('negative_prompt') or ''} "
@@ -4520,13 +4540,15 @@ def machine_job_create(body: GenJobBody, who: str = Depends(require_machine)) ->
 
 
 def machine_jobs_list(
-    limit: int = 50, cursor: int = 0, q: str = "", filter: str = "all",
+    limit: int = 50, cursor: int = 0, q: str = "", filter: str = "all", since: Optional[float] = None,
     if_none_match: Optional[str] = Header(default=None), who: str = Depends(require_machine),
 ) -> Response:
     """The machine's window of the same list — the row KEEPS progress
     (gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire
     budget doesn't apply to it."""
-    return gen_jobs_list(limit=limit, cursor=cursor, q=q, filter=filter, who=who, if_none_match=if_none_match)
+    return gen_jobs_list(
+        limit=limit, cursor=cursor, q=q, filter=filter, since=since, who=who, if_none_match=if_none_match
+    )
 
 
 def machine_job_get(jid: str, who: str = Depends(require_machine)) -> Response:

@@ -636,7 +636,7 @@ def test_search_matches_the_negatives(tmp_path, monkeypatch):
     plain = g.create_job("M", "image", "a fox, no negative", False, {}, "u")["id"]
 
     def ids(q: str) -> list[str]:
-        page = json.loads(main.gen_jobs_list(50, 0, q, "all", "admin", None).body)
+        page = json.loads(main.gen_jobs_list(limit=50, cursor=0, q=q, filter="all", who="admin", if_none_match=None).body)
         return [j["id"] for j in page["jobs"]]
 
     assert set(ids("WATERMARK")) == {typed, split}  # either negative, any case
@@ -644,6 +644,59 @@ def test_search_matches_the_negatives(tmp_path, monkeypatch):
     assert ids("captions") == [split]  # the split one
     assert ids("no negative") == [plain]  # the prompt still counts
     assert ids("nothing matches this") == []
+
+
+def test_since_windows_the_history_by_queue_time(tmp_path, monkeypatch):
+    """`since` is the recency filter the apps page by: an epoch-seconds lower
+    bound on created_at (the unit the card is already in), composing with
+    filter/q/cursor rather than replacing them. It bounds the QUEUE's line, so
+    a job still rendering counts by when it was queued, not when it finished."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    old = g.create_job("M", "image", "last month", False, {}, "u")["id"]
+    g.update_job(old, lambda j: j.update(state="completed", created_at=1000.0, finished_at=1000.0))
+    mid = g.create_job("M", "image", "last week", False, {}, "u")["id"]
+    g.update_job(mid, lambda j: j.update(state="completed", created_at=5000.0, finished_at=9000.0))
+    fresh = g.create_job("Vid", "video", "just now", False, {}, "u")["id"]
+    g.update_job(fresh, lambda j: j.update(state="running", created_at=9000.0))
+
+    def ids(**kw) -> list[str]:
+        page = json.loads(main.gen_jobs_list(who="admin", if_none_match=None, **kw).body)
+        return [j["id"] for j in page["jobs"]]
+
+    assert ids() == [fresh, mid, old]  # omitted = all history, newest first
+    assert ids(since=5000.0) == [fresh, mid]  # the bound is inclusive
+    assert ids(since=5000.1) == [fresh]  # and exclusive just above it
+    assert ids(since=0.0) == [fresh, mid, old]
+    # a window composes with the tabs and the search, and walks the cursor
+    assert ids(since=5000.0, filter="video") == [fresh]
+    assert ids(since=5000.0, q="just") == [fresh]
+    page = json.loads(main.gen_jobs_list(limit=1, since=5000.0, who="admin", if_none_match=None).body)
+    assert [j["id"] for j in page["jobs"]] == [fresh] and page["next"] == int(fresh.rsplit("-", 1)[1])
+    older = json.loads(
+        main.gen_jobs_list(limit=1, cursor=page["next"], since=5000.0, who="admin", if_none_match=None).body
+    )
+    assert [j["id"] for j in older["jobs"]] == [mid] and older["next"] is None
+
+
+def test_since_skips_a_record_with_no_readable_created_at(tmp_path, monkeypatch):
+    """A hand-edited store can hold a created_at that isn't a number (a string,
+    null) — the recency line can't place it, so a window drops it (the same
+    treatment a seq-less id gets) instead of guessing it in or out."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    real = g.create_job("M", "image", "a fox", False, {}, "u")["id"]
+    g.update_job(real, lambda j: j.update(created_at=9000.0))
+    junk = g.create_job("M", "image", "a fox, no clock", False, {}, "u")["id"]
+
+    def listed(**kw) -> list[str]:
+        page = json.loads(main.gen_jobs_list(who="admin", if_none_match=None, **kw).body)
+        return [j["id"] for j in page["jobs"]]
+
+    for bad in (None, "9000", True):
+        g.update_job(junk, lambda j, b=bad: j.update(created_at=b))
+        assert listed(since=0.0) == [real]  # the window can't place it
+        assert listed() == [junk, real]  # but the unbounded page still shows it
 
 
 def test_archive_manifest_carries_the_negatives(tmp_path, monkeypatch):
