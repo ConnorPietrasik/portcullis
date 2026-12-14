@@ -34,6 +34,10 @@
 #   --entry NAME          its name in the generated config (default: the file's base name)
 #   --tp N                its tp (minimal mode; default: the number of cards)
 #   --mlen ROWS           its max-model-len (minimal mode; default: none — own length)
+#   --max-seqs N          its max-num-seqs (minimal mode; default: none — radiance's 256.
+#                         A hybrid-attention model's linear/conv state scales with it and
+#                         is charged against the KV pool at startup: 256 refused a tp2 seat
+#                         that 10 (the fleet's tp4 value) fits)
 #   --ngram-disk          force its ngram-placement to disk (minimal mode; default: none —
 #                         radiance's auto, which pins the table in host RAM and starves
 #                         the weights pool and the disk tier's file buffers)
@@ -65,7 +69,7 @@
 set -euo pipefail
 
 BASE=""
-MODEL="" ENTRY="" TP="" MLEN="" NGRAM="" PLACEMENT="" VISION_RAM=0 HOST_POOL=""
+MODEL="" ENTRY="" TP="" MLEN="" MAXSEQS="" NGRAM="" PLACEMENT="" VISION_RAM=0 HOST_POOL=""
 CARDS="" IMAGE="" TIMEOUT=600 HOST_MIB=24576
 KEEP=0 FORCE=0
 SET_MLENS=() DROP_ENTRIES=() WITHS=()
@@ -79,6 +83,7 @@ while (( $# )); do
     --entry)     ENTRY=${2:?--entry needs a name}; shift 2 ;;
     --tp)        TP=${2:?--tp needs a number}; shift 2 ;;
     --mlen)      MLEN=${2:?--mlen needs a row count}; shift 2 ;;
+    --max-seqs)  MAXSEQS=${2:?--max-seqs needs a number}; shift 2 ;;
     --ngram-disk) NGRAM=disk; shift ;;
     --placement)  PLACEMENT=${2:?--placement needs a strategy}; shift 2 ;;
     --vision-ram) VISION_RAM=1; shift ;;
@@ -193,6 +198,7 @@ gen_minimal_config() {
     echo "    model: $path"
     echo "    tp: $TP"
     [[ -n ${MLEN:-} ]] && echo "    max-model-len: $MLEN"
+    [[ -n ${MAXSEQS:-} ]] && echo "    max-num-seqs: $MAXSEQS"
     [[ -n ${NGRAM:-} ]] && echo "    ngram-placement: $NGRAM"
     [[ -n ${PLACEMENT:-} ]] && echo "    placement: $PLACEMENT"
     (( VISION_RAM )) && echo "    vision-tower-placement: ram"
