@@ -849,6 +849,79 @@ def test_validate_settings_shape_refusals(monkeypatch):
     assert any("enhance must be an object" in e for e in errors)
 
 
+# ── the PATCH merge ────────────────────────────────────────────────────────
+
+
+def stored() -> dict:
+    """A deep copy of BASE_SETTINGS (the merge must not touch what it is given)."""
+    return json.loads(json.dumps(BASE_SETTINGS))
+
+
+def test_merge_touches_only_what_it_sends():
+    got, errors = g.merge_settings(stored(), {"gc_days": 30})
+    assert errors == []
+    assert got["gc_days"] == 30
+    assert {k: got[k] for k in ("purposes", "enhance", "negative")} == {
+        k: BASE_SETTINGS[k] for k in ("purposes", "enhance", "negative")
+    }
+    assert g.merge_settings(stored(), {})[0] == BASE_SETTINGS  # an empty patch is a no-op
+
+
+def test_merge_leaves_a_partially_sent_section_alone():
+    """The reason PATCH exists: a client that sends one field of a section
+    cannot wipe the rest of it (the PUT rebuilds the file from the body)."""
+    got, errors = g.merge_settings(stored(), {"enhance": {"enabled": False}})
+    assert errors == []
+    assert got["enhance"]["enabled"] is False
+    assert got["enhance"]["prompts"] == BASE_SETTINGS["enhance"]["prompts"]
+    assert (got["enhance"]["instance"], got["enhance"]["model"]) == ("gpu-s", "Writer")
+
+
+@pytest.mark.parametrize(
+    ("patch", "want"),
+    [
+        ({"purposes": {"image": None}}, lambda s: s["purposes"].pop("image")),
+        ({"negative": {"M": None}}, lambda s: s["negative"].clear()),
+        ({"enhance": {"prompts": {"M": None}}}, lambda s: s["enhance"]["prompts"].clear()),
+        # a variant under a kept model
+        ({"enhance": {"prompts": {"M": {"default": None}}}},
+         lambda s: s["enhance"]["prompts"]["M"].clear()),
+    ],
+)
+def test_merge_null_deletes_a_key(patch, want):
+    """null is how a PATCH unsets — omitting a key only leaves it (that's the
+    whole point), so an unset prompt / purpose / negative override needs a
+    value to say so."""
+    base = stored()
+    want(base)
+    got, errors = g.merge_settings(base, patch)
+    assert errors == []
+    assert got == base
+
+
+@pytest.mark.parametrize(
+    ("patch", "want"),
+    [
+        ({"gc_day": 30}, "'gc_day' is not a settings key"),  # a typo'd key reads as applied otherwise
+        ({"enhance": {"coloured": True}}, "'coloured' is not a settings key"),
+    ],
+)
+def test_merge_refuses_an_unknown_key_by_name(patch, want):
+    got, errors = g.merge_settings(stored(), patch)
+    assert any(want in e for e in errors), errors
+    assert got == BASE_SETTINGS  # an unknown key applies nothing
+
+
+def test_patched_document_still_goes_through_validation(monkeypatch):
+    """The merge is not a validation bypass: a patch that would leave the
+    settings inconsistent fails whole, like a PUT that sent the same body."""
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {"M": {"edits": False, "path": "", "at": 1.0}}})
+    merged, errors = g.merge_settings(stored(), {"enhance": {"instance": "gpu-x"}})
+    assert errors == []
+    _, errors = g.validate_settings(merged, V_SLOTS, INSTANCES)
+    assert any("is not a deployed gpu-* instance" in e for e in errors), errors
+
+
 # ── prompt + visibility basics ──────────────────────────────────────────────
 
 PROMPTS_SETTINGS = {"enhance": {"prompts": {"M": {

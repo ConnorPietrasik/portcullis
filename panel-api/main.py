@@ -4520,14 +4520,42 @@ def gen_settings_put(body: GenSettingsBody, _admin: Optional[str] = Depends(requ
     return {"settings": clean}
 
 
+@app.patch(
+    "/api/gen/settings",
+    tags=["admin"],
+    responses=_doc(schemas.GenSettingsSaved, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502)),
+)
+def gen_settings_patch(body: dict[str, Any], _admin: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """The partial write: only the keys this body SENDS change
+    (gen_jobs.merge_settings — a dict merges into what is stored, null deletes
+    a key, anything else replaces it), and the merged document goes through
+    the same validation as a PUT, so a patch that would leave the settings
+    inconsistent applies nothing.
+
+    No body model on purpose: null is a value here, and the key sets are
+    judged by the merge (which names an unknown key) rather than by Pydantic
+    (which would drop it)."""
+    w = _gen_world()
+    merged, errors = gen_jobs.merge_settings(gen_jobs.load_settings(), body)
+    if errors:
+        raise HTTPException(400, "; ".join(errors[:5]))
+    clean, errors = gen_jobs.validate_settings(merged, w["slots"], w["instances"])
+    if errors:
+        raise HTTPException(400, "; ".join(errors[:5]))
+    with gen_jobs.gen_lock():
+        gen_jobs.save_settings(clean)
+    _audit(_admin, "gen-settings-patch", [json.dumps(clean, sort_keys=True)[:200]], 0)
+    return {"settings": clean}
+
+
 # ────────────────────────── machine surface (/machine/gen/*) ──────────────────
 # The SAME handlers over the machine door (require_machine: Bearer LLM_API_KEY,
 # never dev-bypassed). Edge-segment-only: the 172.17.0.1:8010 bind under the
 # existing UFW edge line (the servitor VM is a KVM domain on the edge bridge)
 # — NO router may route /machine (make doctor, rule-based).
 # Curated set: discover + create + track + cancel + bytes. Deliberately NOT
-# on this surface: GET/PUT settings (operator state — a shared fleet key must
-# not rewrite enhance prompts or the GC age) and the batch remove/archive
+# on this surface: GET/PUT/PATCH settings (operator state — a shared fleet key
+# must not rewrite enhance prompts or the GC age) and the batch remove/archive
 # endpoints (gallery conveniences; DELETE covers cancel).
 
 

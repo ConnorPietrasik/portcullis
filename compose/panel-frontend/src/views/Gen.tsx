@@ -2071,10 +2071,45 @@ function pruneNoEditPrompts(o: GenOverview, prompts: GenPrompts): GenPrompts {
   return out
 }
 
-// One form, two tabs. The PUT is all-or-nothing (the server rebuilds the file
-// from the body), so both tabs save the same draft and stale prompt entries —
-// keys matching no deployed model — must be copied or deleted here, because
-// the server rejects the body while any of them is in it.
+/** the settings document the modal opened with — the PATCH's baseline. NOT
+    pruned: what the form drops on open (an `edit` prompt on a model that reads
+    no pictures) has to still read as a deletion when the save goes out. */
+function storedSettings(o: GenOverview): Record<string, unknown> {
+  return structuredClone({
+    purposes: o.purposes,
+    enhance: o.enhance,
+    negative: o.negative,
+    gc_days: o.gc_days,
+  })
+}
+
+/** The PATCH body — the mirror of the server's merge (gen_jobs.merge_settings):
+    what `want` changes about `before`. Objects merge at every depth, a key
+    `want` dropped goes out as null (the server deletes it), and nothing is
+    sent for what the two agree on. `undefined` is "no change" all the way up,
+    so a section nobody touched is not on the wire at all. */
+function settingsPatch(before: unknown, want: unknown): Record<string, unknown> {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === 'object' && !Array.isArray(v)
+  const diff = (a: unknown, b: unknown): unknown => {
+    if (isObj(a) && isObj(b)) {
+      const out: Record<string, unknown> = {}
+      for (const k of Object.keys(b)) {
+        const d = diff(a[k], b[k])
+        if (d !== undefined) out[k] = d
+      }
+      for (const k of Object.keys(a)) if (!(k in b)) out[k] = null
+      return Object.keys(out).length ? out : undefined
+    }
+    return Object.is(a, b) ? undefined : b
+  }
+  return (diff(before, want) ?? {}) as Record<string, unknown>
+}
+
+// One form, two tabs. The save is one atomic PATCH of what this form changed,
+// so both tabs save the same draft and stale prompt entries — keys matching no
+// deployed model — must be copied or deleted here, because the server rejects
+// the document while any of them is in it (deleting one here is how it leaves).
 function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: boolean; onSaved: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<'gen' | 'prompts'>('gen')
   const [form, setForm] = useState<Form>({
@@ -2088,6 +2123,9 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
   })
   const [err, setErr] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  // captured once: the poll moves `o` under an open dialog, and whatever someone
+  // else changes meanwhile is not this form's to write back
+  const [opened] = useState(() => storedSettings(o))
 
   const imageModels = Object.entries(o.models)
     .filter(([, m]) => m.kind === 'image')
@@ -2222,7 +2260,11 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
       }
       if (Object.keys(ve).length) clean[m] = ve
     }
-    const body = {
+    // the document the form wants — everything it leaves out is unset, which
+    // is a null in the patch, not silence (a non-finite gc_days would ride as
+    // null = a delete; 0 earns the server's refusal)
+    const gcDays = Number(form.gcDays)
+    const want = {
       purposes: Object.fromEntries(Object.entries(form.purposes).filter(([, v]) => v)),
       enhance: {
         enabled: form.enhanceEnabled,
@@ -2234,17 +2276,17 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
       // DIFFERS from the kind's default — false for an image model (offered
       // by default), true for a video model (hidden by default). A stale key
       // is dropped too (the save is blocked while one exists — the filter
-      // keeps the body clean regardless)
+      // keeps the document clean regardless)
       negative: Object.fromEntries(
         Object.entries(form.negative).filter(([m, v]) => {
           const mi = o.models[m]
           return !!mi && v === (mi.kind === 'video')
         }),
       ),
-      gc_days: Number(form.gcDays),
+      gc_days: Number.isFinite(gcDays) ? gcDays : 0,
     }
     try {
-      await api('/gen/settings', { method: 'PUT', body: JSON.stringify(body) })
+      await api('/gen/settings', { method: 'PATCH', body: JSON.stringify(settingsPatch(opened, want)) })
       onSaved()
       onClose()
       return true

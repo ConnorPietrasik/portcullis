@@ -346,7 +346,7 @@ def coerce_prompt(mv: Any) -> Optional[dict[str, Any]]:
 
 
 def parse_prompt_entry(mv: Any, where: str) -> tuple[Optional[dict[str, Any]], str]:
-    """A PUT's prompt entry → (clean entry, error)."""
+    """A prompt entry → (clean entry, error)."""
     if isinstance(mv, dict) and not isinstance(mv.get("text"), str):
         return None, f"{where}.text: must be a string"
     if isinstance(mv, dict) and not isinstance(mv.get("json", False), bool):
@@ -998,15 +998,58 @@ def parse_enhance_reply(text: str) -> tuple[str, Optional[str]]:
     return positive.strip(), negative.strip()
 
 
+# The settings key space, per level — the only two levels with a CLOSED key
+# set (a model / variant / purpose name below them is data validate_settings
+# checks against the fleet, not a key this merge could enumerate).
+SETTINGS_KEYS = ("purposes", "enhance", "negative", "gc_days")
+ENHANCE_KEYS = ("enabled", "prompts", "instance", "model")
+
+
+def merge_settings(
+    current: dict[str, Any], patch: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """A PATCH over stored settings → (merged, errors): one rule at every
+    depth — a dict merges into its stored counterpart, null DELETES the key,
+    anything else replaces it. A key the patch never sends is untouched, so a
+    client writes only what it changed and cannot clobber the rest of the
+    document (the PUT rebuilds the file from the body alone).
+
+    A closed key set is refused by name at the two levels that have one:
+    silently ignoring ``gc_day`` would read as applied. Deeper names are the
+    validator's to judge (a purpose or model key it already rejects)."""
+    errors: list[str] = []
+
+    def merge(base: Any, part: Any, where: str, allowed: Optional[tuple[str, ...]]) -> Any:
+        if not isinstance(part, dict):
+            return part  # a scalar leaf: replaced wholesale, the validator judges it
+        out = dict(base) if isinstance(base, dict) else {}
+        for k, v in part.items():
+            if allowed is not None and k not in allowed:
+                errors.append(
+                    f"{where}{k!r} is not a settings key (want one of: {', '.join(allowed)})"
+                )
+                continue
+            path = f"{where}.{k}" if where else k
+            if v is None:
+                out.pop(k, None)
+            elif isinstance(v, dict):
+                out[k] = merge(out.get(k), v, path + ".", ENHANCE_KEYS if path == "enhance" else None)
+            else:
+                out[k] = v
+        return out
+
+    return merge(current, patch, "", SETTINGS_KEYS), errors
+
+
 def validate_settings(
     s: dict[str, Any],
     slots: dict[str, dict[str, Any]],
     instances: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, Any], list[str]]:
-    """Full validation of an incoming settings PUT. Returns (clean, errors);
-    errors non-empty → nothing is applied (atomic). ``instances`` is the
-    whole-fleet view (build_instances) — the enhance target must name a
-    deployed instance + one of its llm models."""
+    """Full validation of an incoming settings PUT, or of a PATCH's merged
+    document. Returns (clean, errors); errors non-empty → nothing is applied
+    (atomic). ``instances`` is the whole-fleet view (build_instances) — the
+    enhance target must name a deployed instance + one of its llm models."""
     errors: list[str] = []
     known = known_models(slots)
     out = _empty_settings()

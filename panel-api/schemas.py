@@ -664,7 +664,8 @@ class GenSettingsView(Contract):
 
 
 class GenSettingsSaved(Contract):
-    """PUT /api/gen/settings — what was validated and stored."""
+    """PUT /api/gen/settings (the whole document) and PATCH (only the keys
+    sent) — what was validated and stored."""
 
     settings: GenSettings
 

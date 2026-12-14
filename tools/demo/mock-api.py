@@ -28,6 +28,12 @@ import time
 import urllib.parse
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# merge_settings is pure — the mock runs the real one, not a copy (validate
+# stays a copy: it judges against the mock fleet, not the deployed one)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "panel-api"))
+import gen_jobs
 
 HOST = "127.0.0.1"
 PORT = 8010
@@ -1028,9 +1034,9 @@ def mock_validate_params(kind: str, params: dict) -> dict:
 
 def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
     """The real gen_jobs.validate_settings against the mock fleet — atomic
-    (errors non-empty → nothing applied) and rebuild-from-body (a PUT is the
-    whole file, not a patch — the UI's one-draft-two-tabs saves depend on
-    that)."""
+    (errors non-empty → nothing applied). A PUT is the whole file; the UI's
+    save is a PATCH over it (gen_jobs.merge_settings), which lands here as the
+    merged document."""
     errors: list[str] = []
     out = {
         "purposes": {},
@@ -2207,6 +2213,24 @@ class Handler(BaseHTTPRequestHandler):
             # like the real endpoint: full validation, atomic (an error applies
             # nothing), rebuild-from-body (a PUT is the whole file, not a patch)
             clean, errors = mock_validate_settings(body)
+            if errors:
+                self._json({"detail": "; ".join(errors[:5])}, 400)
+                return
+            with GEN_LOCK:
+                GEN_SETTINGS.clear()
+                GEN_SETTINGS.update(clean)
+            self._json({"settings": GEN_SETTINGS})
+            return
+        self._json({"ok": True})
+
+    def do_PATCH(self) -> None:
+        body = self._read_body()
+        if self.path.split("?", 1)[0] == "/api/gen/settings":
+            # the real endpoint's two steps: merge the patch into the stored
+            # document, then validate the whole thing (atomic)
+            merged, errors = gen_jobs.merge_settings(GEN_SETTINGS, body)
+            if not errors:
+                clean, errors = mock_validate_settings(merged)
             if errors:
                 self._json({"detail": "; ".join(errors[:5])}, 400)
                 return

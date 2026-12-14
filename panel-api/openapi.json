@@ -4305,6 +4305,151 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Gen Settings Patch",
+        "description": "The partial write: only the keys this body SENDS change\n(gen_jobs.merge_settings \u2014 a dict merges into what is stored, null deletes\na key, anything else replaces it), and the merged document goes through\nthe same validation as a PUT, so a patch that would leave the settings\ninconsistent applies nothing.\n\nNo body model on purpose: null is a value here, and the key sets are\njudged by the merge (which names an unknown key) rather than by Pydantic\n(which would drop it).",
+        "operationId": "gen_settings_patch_api_gen_settings_patch",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Settings Patch Api Gen Settings Patch",
+                  "$ref": "#/components/schemas/GenSettingsSaved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/machine/gen": {
@@ -6772,7 +6917,7 @@
           "settings"
         ],
         "title": "GenSettingsSaved",
-        "description": "PUT /api/gen/settings \u2014 what was validated and stored."
+        "description": "PUT /api/gen/settings (the whole document) and PATCH (only the keys\nsent) \u2014 what was validated and stored."
       },
       "GenSettingsView": {
         "properties": {

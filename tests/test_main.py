@@ -314,6 +314,34 @@ def test_settings_body_carries_negative():
     assert clean["negative"] == {"M": False, "V": True}
 
 
+def test_settings_patch_writes_only_what_it_sends(tmp_path, monkeypatch):
+    """PATCH through the route: a partial body changes its own keys and
+    leaves the stored document's rest alone, an unknown key is refused by
+    name, and a patch that would validate badly applies nothing."""
+    monkeypatch.setattr(g, "SETTINGS_PATH", tmp_path / "gen-settings.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-settings.lock")
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {"M": {"edits": False, "path": "", "at": 1.0}}})
+    monkeypatch.setattr(
+        main, "_gen_world",
+        lambda: {"slots": {"s1": {"name": "s1", "models": {"M": "image"}, "mlens": {"M": 8000},
+                                  "running": True, "ip": "10.0.0.1"}},
+                 "instances": {"gpu-writer": {"llms": ["Writer"]}}})
+    assert main.gen_settings_put(main.GenSettingsBody(purposes={"image": "M"}, gc_days=7), "admin")["settings"]["gc_days"] == 7
+
+    got = main.gen_settings_patch({"gc_days": 30, "enhance": {"enabled": False}}, "admin")["settings"]
+    assert (got["gc_days"], got["purposes"], got["enhance"]["enabled"]) == (30, {"image": "M"}, False)
+    assert (got["enhance"]["instance"], got["enhance"]["model"]) == ("gpu-writer", "Writer")
+    assert g.load_settings()["gc_days"] == 30  # on disk, not only in the reply
+
+    with pytest.raises(HTTPException) as bad_key:
+        main.gen_settings_patch({"gc_day": 30}, "admin")
+    assert bad_key.value.status_code == 400 and "'gc_day'" in bad_key.value.detail
+    with pytest.raises(HTTPException) as bad_value:
+        main.gen_settings_patch({"purposes": {"image": "Nope"}}, "admin")
+    assert bad_value.value.status_code == 400 and "unknown model" in bad_value.value.detail
+    assert g.load_settings()["gc_days"] == 30  # neither refusal wrote
+
+
 def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
     # the dev defs carry the mounted config's basename (the service→config
     # mapping panel-do's gpu-fleet reports on the server) — slot discovery
