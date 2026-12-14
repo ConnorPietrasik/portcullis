@@ -3874,7 +3874,11 @@ async def _gen_engine_loop() -> None:
 
 
 class GenJobBody(BaseModel):
-    model: str  # a purpose key ("image"/"video"/"edit") or an exact model name
+    model: str = Field(
+        description="A purpose key (`image`/`video`/`edit`) or an exact model name — the key is "
+        "what routes the job. `edit` is the picture-reading path: it needs at least one source "
+        "picture and a model that reads pictures (radiance answers 501 for the rest)."
+    )
     prompt: str
     negative_prompt: Optional[str] = None
     enhance: Optional[bool] = None  # None → the settings' global toggle
@@ -3882,24 +3886,56 @@ class GenJobBody(BaseModel):
     # settings' "default" set). Validated against the model's prompts for
     # THIS job's mode at the door.
     enhance_variant: Optional[str] = None
-    # image: size, seed · video: seconds, size, seed, latent_upscale
-    # (a size-less edit defaults to the first picture's size — THE EDIT PATH)
-    params: dict[str, Any] = {}
-    # The job's pictures as `data:` URLs — an edit's sources on an image model
-    # (non-empty ⇒ edit; the "edit" purpose key requires at least one), the
-    # mode's conditioning pictures on a video model. `mask` is the first
-    # picture's mask.
-    images: list[str] = []
-    mask: Optional[str] = None
-    # A VIDEO job's conditioning mode (gen_jobs.VIDEO_MODES; absent = t2v) and,
-    # for v2v, the source clips (mp4/webm data: URLs).
-    mode: Optional[str] = None
-    clips: list[str] = []
-    # The tab's auto-fit's mark: `params.size` was chosen by the client's fit
-    # (the picture's own size fitted to the longest seat). A CLAIM, not truth —
-    # create honors it only when the size IS the fit it would compute itself
-    # (then the record's size_origin is "fit"), so it carries no trust.
-    fit: Optional[bool] = None
+    params: dict[str, Any] = Field(
+        {},
+        description="The model's knobs. Both classes take `size` (WIDTHxHEIGHT, e.g. "
+        "1344x768 — the string fit, the auto-fit, is an image edit's) and `seed` (integer ≥ -1, "
+        "-1 = random); a video job also takes `seconds` and `latent_upscale` (positive numbers — "
+        "the model's own range is radiance's, and its refusal lands in the job record). A key the "
+        "class doesn't take is a 400 naming the allowed set. On an edit, an omitted `size` "
+        "defaults to the FIRST picture's size — or the fit when it outruns the seats or the "
+        "model's largest image.",
+    )
+    images: list[str] = Field(
+        [],
+        description=f"The job's pictures, each a base64 `data:` URL with its mime declared "
+        "png/jpeg/webp (the bytes' magic must be one of the three too; the stored format comes "
+        f"from the bytes, not the declaration): at most {gen_jobs.EDIT_MAX_IMAGES} pictures, "
+        f"{gen_jobs.EDIT_INPUT_MAX_BYTES // 1048576} MiB and 64 MP each. What they MEAN is the "
+        "model's class: on an image model they are an EDIT's sources (the job goes to "
+        "/v1/images/edits), on a video model they are the `mode`'s conditioning (i2v takes 1, "
+        "fl2v 2, ref2v 1–9, v2v 0–9).",
+    )
+    mask: Optional[str] = Field(
+        default=None,
+        description="The FIRST picture's mask, in the same `data:` URL shape — declared "
+        "png/webp (a jpeg mask decodes fully opaque and would change nothing). An image model "
+        "only, and it needs that picture sent with it; its size must be the first picture's EXACTLY "
+        "(radiance compares the two, it does not resample).",
+    )
+    mode: Optional[str] = Field(
+        default=None,
+        description="A video model's conditioning mode (one of `"
+        + "`/`".join(gen_jobs.VIDEO_MODES)
+        + "`; absent = t2v, text to video). The rest read media: i2v/fl2v take the first/last "
+        "frame from `images`, ref2v reference pictures, v2v reference pictures plus `clips`. "
+        "Nothing conditions an image model — a mode but t2v there is refused.",
+    )
+    clips: list[str] = Field(
+        [],
+        description="A v2v job's source clips as base64 `data:` URLs (mp4/webm, magic-checked; "
+        f"{gen_jobs.CLIP_MAX_BYTES // 1048576} MiB each, 1–3 clips). A video model only.",
+    )
+    fit: Optional[bool] = Field(
+        default=None,
+        description="A mark that `params.size` came from a client's auto-fit — the LARGEST frame "
+        "the longest pass takes at the first picture's aspect, the reference pictures' and the "
+        "prompt's rows charged, clamped to the model's largest image when known. Ask for the "
+        "frame itself by sending the string fit as `params.size` and the server computes it; this "
+        "field is a CLAIM, honored only when the size sent IS that fit (then the record's "
+        "`size_origin` is fit), so it carries no trust. An image edit only; ignored with a "
+        "`mask`.",
+    )
 
 
 def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -4131,6 +4167,12 @@ def _gen_media_door(kind: str, model: str, body: GenJobBody) -> tuple[str, list[
     ),
 )
 def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """One create path for both doors. What the request CARRIES decides the way
+    to the model: pictures on an image model are an edit's sources, the same
+    pictures on a video model are the mode's conditioning, and clips only a
+    v2v. Every file rides as a base64 data: URL and is checked before a slot
+    is spent — format by magic, size, dimensions where the header reads — so a
+    job that could never run answers here rather than at submit."""
     prompt = (body.prompt or "").strip()
     if not prompt:
         raise HTTPException(400, "prompt is required")
