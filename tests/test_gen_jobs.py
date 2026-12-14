@@ -8,6 +8,7 @@ pointed at tmp files, and the entry points that reach the capability cache
 in any case is a mis-routed, mis-priced or mis-gated job.
 """
 
+import io
 import json
 import math
 import os
@@ -328,11 +329,67 @@ def test_edit_default_size():
         ("job-7-thumb.png", "job-7"),
         ("job-7-mask.webp", "job-7"),
         ("job-7-in2.png", "job-7"),
+        ("job-7-in2-thumb.webp", "job-7"),  # a source picture's own thumb
         ("job-12-in12.jpg", "job-12"),
     ],
 )
 def test_artifact_job_id(name, want):
     assert g._artifact_job_id(name) == want
+
+
+def test_thumb_name_reads_back_as_its_job():
+    """A thumb is named after the file it shrinks, so the age GC and the
+    record's delete reach it by the artifact's own rule."""
+    assert g.thumb_name("job-7") == "job-7-thumb.webp"
+    assert g.thumb_name("job-7-in0") == "job-7-in0-thumb.webp"
+    assert g._artifact_job_id(g.thumb_name("job-7-in0")) == "job-7"
+
+
+def _png(w: int, h: int, mask: bool = False) -> bytes:
+    """A real PNG: a photo-ish source (fine structure upscaled from a small
+    noise field — heavy as a PNG, light as a webp), or a mask, for the
+    transparency case."""
+    from PIL import Image
+
+    if mask:
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        im.paste((255, 255, 255, 255), (w // 8, h // 8, w - w // 8, h - h // 8))
+    else:
+        im = (
+            Image.effect_noise((max(2, w // 8), max(2, h // 8)), 80)
+            .convert("L")
+            .resize((w, h), Image.BICUBIC)
+            .convert("RGB")
+        )
+    out = io.BytesIO()
+    im.save(out, "PNG", compress_level=6)
+    return out.getvalue()
+
+
+def test_make_thumb_shrinks_and_encodes():
+    """The gallery's whole point: a heavy artifact becomes a light webp no
+    longer than THUMB_MAX_PX on its long edge, aspect kept."""
+    from PIL import Image
+
+    blob = _png(2048, 1024)
+    assert len(blob) > 400_000
+    thumb = g.make_thumb(blob)
+    assert thumb is not None
+    im = Image.open(io.BytesIO(thumb))
+    assert (im.format, im.size) == ("WEBP", (640, 320))
+    assert len(thumb) < len(blob) / 10
+
+
+def test_make_thumb_keeps_a_masks_transparency():
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(g.make_thumb(_png(512, 512, mask=True))))
+    assert im.mode == "RGBA" and im.getextrema()[3] == (0, 255)
+
+
+def test_make_thumb_is_none_for_no_picture():
+    assert g.make_thumb(b"not a picture") is None
+    assert g.make_thumb(b"") is None
 
 
 def test_input_names():

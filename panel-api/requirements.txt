@@ -2,3 +2,5 @@ fastapi>=0.115,<1
 uvicorn>=0.32,<1
 pydantic>=2.9,<3
 httpx>=0.27,<1
+# gen thumbnails (gen_jobs.make_thumb): the webp encode the gallery loads
+pillow>=11,<13

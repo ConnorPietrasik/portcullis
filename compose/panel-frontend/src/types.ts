@@ -278,6 +278,9 @@ export interface GenEditInput {
   url: string
   mime: string
   size: number
+  /** the small webp beside a picture — what the gallery loads instead of the
+   *  full file (absent for a clip, or a picture stored before thumbs) */
+  thumb?: string | null
 }
 
 /** The EDIT block: set on a job that went to /v1/images/edits, null on a plain

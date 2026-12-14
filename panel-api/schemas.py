@@ -442,14 +442,16 @@ ModelKind = Literal["llm", "image", "video"]  # gen_jobs.KIND_DIRS, from the /mo
 
 
 class GenMedia(Contract):
-    """A stored file (an artifact, an edit's source, a conditioning part)."""
+    """A stored file (an artifact, an edit's source, a conditioning part).
+
+    `thumb` is the small webp written beside a PICTURE (an artifact, a source
+    picture, a mask, a conditioning frame) — what the gallery loads instead of the
+    multi-MiB original; absent for a clip, and for a picture stored before
+    thumbs existed whose backfill hasn't reached it yet."""
 
     url: str  # the /gen/ static twin (panel-web's allowlisted location)
     mime: str
     size: int
-
-
-class GenArtifact(GenMedia):
     thumb: Optional[str] = None
 
 
@@ -492,7 +494,7 @@ class GenJob(Contract):
     enhanced_negative: Optional[str] = None
     progress: Optional[float] = None  # 0-100 while a video renders
     error: Optional[str] = None
-    artifact: Optional[GenArtifact] = None
+    artifact: Optional[GenMedia] = None
     edit: Optional[GenEdit] = None
     cond: Optional[GenCond] = None
     radiance_video_id: Optional[str] = None

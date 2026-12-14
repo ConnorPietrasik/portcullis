@@ -880,6 +880,15 @@ def _png(w: int, h: int, seed: int, mask: bool = False) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
 
 
+def put_thumb(name: str, seed: int, w: int, h: int) -> str:
+    """The picture's thumb, stored the way panel-api stores one: a small webp
+    named `<name>-thumb.webp` beside it. A downscaled placeholder here (the
+    mock has no image library — stdlib only), the same picture the full file
+    shows. Returns the URL the record carries."""
+    ARTS[f"{name}-thumb.webp"] = (art(seed, max(16, w // 4), max(16, h // 4)), "image/svg+xml")
+    return f"/gen/{name}-thumb.webp"
+
+
 def put_inputs(jid: str, n: int = 1, mask: bool = False, seed: int = 0, w: int = 1024, h: int = 1024) -> dict:
     """The EDIT block for a seeded job: the pictures an edit worked FROM, under
     the real names (`-in0…`, `-mask`) in the same served map as its result.
@@ -889,12 +898,19 @@ def put_inputs(jid: str, n: int = 1, mask: bool = False, seed: int = 0, w: int =
         blob = _png(w, h, seed * 31 + i * 977)
         name = f"{jid}-in{i}"
         ARTS[f"{name}.png"] = (blob, "image/png")
-        images.append({"url": f"/gen/{name}.png", "mime": "image/png", "size": len(blob)})
+        images.append(
+            {"url": f"/gen/{name}.png", "mime": "image/png", "size": len(blob), "thumb": put_thumb(name, seed * 31 + i * 977, w, h)}
+        )
     m = None
     if mask:
         blob = _png(w, h, seed + 7, mask=True)
         ARTS[f"{jid}-mask.png"] = (blob, "image/png")
-        m = {"url": f"/gen/{jid}-mask.png", "mime": "image/png", "size": len(blob)}
+        m = {
+            "url": f"/gen/{jid}-mask.png",
+            "mime": "image/png",
+            "size": len(blob),
+            "thumb": put_thumb(f"{jid}-mask", seed + 7, w, h),
+        }
     return {"images": images, "mask": m}
 
 
@@ -912,12 +928,20 @@ def put_cond(jid: str, mode: str, npics: int, nclips: int | None = None, seed: i
             blob, mime = _png(w, h, seed + i), "image/png"
         fname = f"{jid}-in{i}.{MIME_EXT[mime]}"
         ARTS[fname] = (blob, mime)
-        rows.append({"part": part, "url": f"/gen/{fname}", "mime": mime, "size": len(blob)})
+        rows.append(
+            {
+                "part": part,
+                "url": f"/gen/{fname}",
+                "mime": mime,
+                "size": len(blob),
+                "thumb": put_thumb(f"{jid}-in{i}", seed + i, w, h) if mime.startswith("image/") else None,
+            }
+        )
     return {"mode": mode, "parts": rows}
 
 
 def put_artifact(j: dict) -> dict:
-    """Write the job's artifact (image, or MP4 + first-frame thumb) into the
+    """Write the job's artifact (and its thumb — every kind gets one) into the
     served map — same names, same URLs the real panel uses. The bytes are
     placeholders grown to their recorded size (see mp4_bytes / _pad_svg), so
     the download link and the archive pack exactly what the record says."""
@@ -928,13 +952,15 @@ def put_artifact(j: dict) -> dict:
         ARTS[f"{j['id']}.mp4"] = (blob, "video/mp4")
         thumb = None
         if "nothumb" not in j["prompt"]:  # one row keeps the no-thumbnail path visible
-            ARTS[f"{j['id']}-thumb.webp"] = (art(seed, w, h), "image/svg+xml")
-            thumb = f"/gen/{j['id']}-thumb.webp"
+            thumb = put_thumb(j["id"], seed, w, h)
         return {"url": f"/gen/{j['id']}.mp4", "mime": "video/mp4", "size": len(blob), "thumb": thumb}
     svg = _pad_svg(art(seed, w, h), 380_000 + seed % 900_000)
     ext, mime = (".jpg", "image/jpeg") if seed % 3 == 0 else (".png", "image/png")
     ARTS[f"{j['id']}{ext}"] = (svg, "image/svg+xml")
-    return {"url": f"/gen/{j['id']}{ext}", "mime": mime, "size": len(svg), "thumb": None}
+    # the same nothumb door as a video's — a picture row keeps the
+    # no-thumbnail fallback (the UI reading the full file) demoed too
+    thumb = None if "nothumb" in j["prompt"] else put_thumb(j["id"], seed, w, h)
+    return {"url": f"/gen/{j['id']}{ext}", "mime": mime, "size": len(svg), "thumb": thumb}
 
 
 FOX = "a red fox in fresh snow, morning light"
@@ -1562,7 +1588,8 @@ def mock_media_store(jid: str, block: str, parsed, parts: list[str]) -> dict:
         raw, mime = raw_mime
         fname = f"{name}.{MIME_EXT[mime]}"
         ARTS[fname] = (raw, mime)
-        return {"url": f"/gen/{fname}", "mime": mime, "size": len(raw)}
+        # no thumb: the mock has no image library to shrink the browser's bytes with
+        return {"url": f"/gen/{fname}", "mime": mime, "size": len(raw), "thumb": None}
 
     if block == "edit":
         return {

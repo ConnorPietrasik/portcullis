@@ -67,6 +67,7 @@ run the privileged parts themselves. Operator view: docs/RUNBOOK.md → "Gen".
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import math
 import os
@@ -1749,6 +1750,50 @@ def slot_status(
 # ─────────────────────── artifacts + GC ───────────────────────
 
 
+# ── thumbnails ─────────────────────────────────────────────────────────────
+
+# One small webp per stored picture, written beside it: the gallery shows a
+# page of them at once and a raw artifact is a multi-MiB PNG (an edit's source
+# a phone photo). Sized for the two places a picture is displayed — the grid
+# card and the job modal's media box, both under ~640 CSS px wide; the full
+# file stays one click away (the download link).
+THUMB_MAX_PX = 640
+THUMB_QUALITY = 75
+# The artifact extensions that are pictures (``sniff``'s image set) — what a
+# thumb can be made of; a clip's file is never even read for one.
+PICTURE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+
+
+def thumb_name(stem: str) -> str:
+    """The thumb of the stored picture ``<stem>.<ext>``: ``job-7`` →
+    ``job-7-thumb.webp``, ``job-7-in0`` → ``job-7-in0-thumb.webp``. Named so
+    ``_artifact_job_id`` reads it back as its job's — the age GC and the
+    record's delete reach a thumb by the same rule as the file it shrinks."""
+    return f"{stem}-thumb.webp"
+
+
+def make_thumb(data: bytes, max_px: int = THUMB_MAX_PX, quality: int = THUMB_QUALITY) -> Optional[bytes]:
+    """``data`` shrunk to ``max_px`` on its long edge and re-encoded as webp,
+    or None when these bytes are no picture that can be read (a video's MP4,
+    a truncated file). A thumb is a bonus, never a job's failure — the UI
+    falls back to the full file when a row carries none."""
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((max_px, max_px))
+            if im.mode in ("P", "LA", "PA"):  # a mask's transparent pixels survive
+                im = im.convert("RGBA")
+            elif im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            out = io.BytesIO()
+            im.save(out, "WEBP", quality=quality, method=6)
+            return out.getvalue()
+    except Exception:  # unreadable / decompression bomb — no thumb, no raise
+        return None
+
+
 def sniff(data: bytes) -> tuple[str, str]:
     """(ext, mime) from magic bytes; falls back to PNG (krea-2's output)."""
     if data[:4] == b"\x89PNG":
@@ -1767,7 +1812,8 @@ def sniff(data: bytes) -> tuple[str, str]:
 def _artifact_job_id(name: str) -> str:
     """The job id an artifact FILENAME belongs to: the name minus its extension
     and a trailing ``-thumb`` / ``-mask`` / ``-in<N>`` — all job-named files age
-    GC with their record."""
+    GC with their record. A thumb stacks on the other two (``job-7-in0-thumb``
+    is job-7's), so the suffixes come off in that order."""
     stem = name.rsplit(".", 1)[0]
     for suffix in ("-thumb", "-mask"):
         if stem.endswith(suffix):

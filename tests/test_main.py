@@ -6,9 +6,12 @@ already-poisoned store is covered in test_gen_jobs (load_jobs)."""
 
 import asyncio
 import base64
+import io
 import json
+import re
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -539,15 +542,24 @@ def test_conditioning_pictures_exclude_the_clip():
 
 def test_delete_takes_the_conditioning_files(tmp_path, monkeypatch):
     """One rule drops a job's files: the record's delete reaches the mode's
-    media exactly like an edit's pictures (they share the -inN naming)."""
+    media exactly like an edit's pictures (they share the -inN naming) — and
+    every thumb written beside them."""
     art = tmp_path / "gen"
     art.mkdir()
-    for name in ("job-2.png", "job-2-in0.png", "job-2-in1.mp4", "job-2-in2.png"):
+    for name in (
+        "job-2.png",
+        "job-2-thumb.webp",
+        "job-2-in0.png",
+        "job-2-in0-thumb.webp",
+        "job-2-in1.mp4",
+        "job-2-in2.png",
+    ):
         (art / name).write_bytes(b"x")
     monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
     main._gen_delete_artifacts(
         {
-            "artifact": {"url": "/gen/job-2.png"},
+            "artifact": {"url": "/gen/job-2.png", "thumb": "/gen/job-2-thumb.webp"},
+            "edit": {"images": [{"url": "/gen/job-2-in0.png", "thumb": "/gen/job-2-in0-thumb.webp"}]},
             "cond": {
                 "mode": "v2v",
                 "parts": [
@@ -559,6 +571,306 @@ def test_delete_takes_the_conditioning_files(tmp_path, monkeypatch):
         }
     )
     assert sorted(p.name for p in art.iterdir()) == []
+
+
+# ── thumbnails: what the gallery loads instead of the full files ────────────
+
+
+def _photo(w: int = 1024, h: int = 768) -> bytes:
+    """A picture PIL can read (a thumb of it is what the test asserts on)."""
+    from PIL import Image
+
+    im = Image.effect_noise((w // 8, h // 8), 80).convert("L").resize((w, h)).convert("RGB")
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def test_every_kind_gets_a_thumb(tmp_path, monkeypatch):
+    """The grid shows a page of these at once, so an IMAGE artifact gets a thumb
+    too (not only a video's first frame) — and the video's is radiance's
+    full-resolution frame shrunk, not stored as it came."""
+    art = tmp_path / "gen"
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    pic = _photo(2048, 1024)
+
+    image = main._gen_write_artifact({"id": "job-1", "kind": "image"}, pic, None)
+    assert image["thumb"] == "/gen/job-1-thumb.webp"
+
+    frame = _photo(2048, 1024)
+    video = main._gen_write_artifact({"id": "job-2", "kind": "video"}, b"mp4-bytes", frame)
+    assert video["thumb"] == "/gen/job-2-thumb.webp"
+
+    for name, source in (("job-1-thumb.webp", pic), ("job-2-thumb.webp", frame)):
+        blob = (art / name).read_bytes()
+        assert blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"
+        assert len(blob) < len(source) / 10
+        assert (art / name).stat().st_mode & 0o777 == 0o644  # panel-web reads it as another user
+
+
+def test_an_unreadable_artifact_stands_without_a_thumb(tmp_path, monkeypatch):
+    """A thumb is a bonus: bytes no library can decode leave the job
+    completed, with the UI falling back to the full file."""
+    art = tmp_path / "gen"
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    job = main._gen_write_artifact({"id": "job-3", "kind": "image"}, b"not a picture", None)
+    assert job["thumb"] is None
+    assert (art / "job-3.png").read_bytes() == b"not a picture"
+
+
+def test_stored_inputs_carry_a_thumb_per_picture(tmp_path, monkeypatch):
+    """A source picture is the page's heaviest file (a phone photo) and the
+    gallery shows it in a chip and a strip; a clip has no thumb to give."""
+    art = tmp_path / "gen"
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    rows = main._gen_store_inputs(
+        "job-4",
+        [("job-4-in0", (_photo(1600, 1200), "image/png")), ("job-4-in1", (b"\x1a\x45\xdf\xa3clip", "video/webm"))],
+    )
+    assert rows[0]["thumb"] == "/gen/job-4-in0-thumb.webp"
+    assert (art / "job-4-in0-thumb.webp").is_file()
+    assert rows[1]["thumb"] is None
+
+
+def test_a_failed_thumb_write_never_sinks_the_job(tmp_path, monkeypatch):
+    """The thumb is a bonus at every write site: a write that fails (a full
+    disk — here a directory squatting on the thumb's name) leaves the job
+    completed with thumb None, never a FAILED record and never a lost
+    artifact."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    (art / "job-5-thumb.webp").mkdir()
+    (art / "job-6-thumb.webp").mkdir()
+    (art / "job-7-in0-thumb.webp").mkdir()
+    image = main._gen_write_artifact({"id": "job-5", "kind": "image"}, _photo(64, 64), None)
+    assert image["thumb"] is None and (art / "job-5.png").is_file()
+    video = main._gen_write_artifact({"id": "job-6", "kind": "video"}, b"mp4", _photo(64, 64))
+    assert video["thumb"] is None and (art / "job-6.mp4").is_file()
+    rows = main._gen_store_inputs("job-7", [("job-7-in0", (_photo(64, 64), "image/png"))])
+    assert rows[0]["thumb"] is None and (art / "job-7-in0.png").is_file()
+
+
+def test_a_refused_picture_is_remembered_where_it_is_stored(tmp_path, monkeypatch):
+    """A picture make_thumb refuses AT STORE time is recorded right away —
+    the backfill would otherwise re-read the same broken bytes once before
+    learning what create already knew. A clip is not a refusal (its bytes are
+    never read for one)."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    failed: set[str] = set()
+    monkeypatch.setattr(main, "_GEN_THUMB_FAILED", failed)
+    rows = main._gen_store_inputs(
+        "job-9",
+        [("job-9-in0", (b"not a picture", "image/png")), ("job-9-in1", (b"\x1a\x45\xdf\xa3clip", "video/webm"))],
+    )
+    assert rows[0]["thumb"] is None and rows[1]["thumb"] is None
+    assert failed == {"/gen/job-9-in0.png"}
+    art_art = main._gen_write_artifact({"id": "job-8", "kind": "image"}, b"not a picture", None)
+    assert art_art["thumb"] is None
+    assert failed == {"/gen/job-9-in0.png", "/gen/job-8.png"}
+
+
+def test_thumb_backfill_fills_what_predates_thumbs(tmp_path, monkeypatch):
+    """The jobs stored before thumbs existed get theirs on the engine's GC
+    window — the record and the file together, oldest first, `limit` at a
+    time; the next window carries on."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    monkeypatch.setattr(main, "_GEN_THUMB_FAILED", set())
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    photo = _photo(1024, 768)
+    for n in (3, 2, 1):  # the last job created is the oldest
+        jid = g.create_job("M", "image", "a fox", False, {}, "u")["id"]
+        (art / f"{jid}.png").write_bytes(photo)
+        (art / f"{jid}-in0.png").write_bytes(photo)
+        g.update_job(
+            jid,
+            lambda j, n=n: j.update(
+                created_at=j["created_at"] - 100 * n,
+                state=g.COMPLETED,
+                artifact={"url": f"/gen/{j['id']}.png", "mime": "image/png", "size": len(photo)},
+                edit={"images": [{"url": f"/gen/{j['id']}-in0.png", "mime": "image/png", "size": len(photo)}]},
+            ),
+        )
+
+    first = main._gen_thumb_backfill(limit=1)
+    jobs = g.load_jobs()["jobs"]
+    oldest = min(jobs, key=lambda j: jobs[j]["created_at"])
+    assert first == [f"/gen/{oldest}-thumb.webp"]  # the row budget stops it mid-job
+    assert g.get_job(oldest)["artifact"]["thumb"] == f"/gen/{oldest}-thumb.webp"
+    assert "thumb" not in g.get_job(oldest)["edit"]["images"][0]  # its second row waits for the next window
+    untouched = [j for j in jobs if j != oldest][0]
+    assert not (art / f"{untouched}-thumb.webp").exists()  # the limit stops it here
+
+    assert len(main._gen_thumb_backfill()) == 5  # the next window finishes the rest
+    for jid, job in g.load_jobs()["jobs"].items():
+        assert job["artifact"]["thumb"] == f"/gen/{jid}-thumb.webp"
+        assert (art / f"{jid}-in0-thumb.webp").is_file()
+
+
+def test_thumb_backfill_passes_over_what_it_cannot_shrink(tmp_path, monkeypatch):
+    """A video's MP4 is never read for one (nothing here decodes a frame out of
+    it) and a picture whose file is gone is skipped — neither turns the window
+    into a failure, and neither leaves a record pointing at a thumb that isn't
+    there."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    monkeypatch.setattr(main, "_GEN_THUMB_FAILED", set())
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("M", "video", "a fox", False, {}, "u")["id"]
+    g.update_job(
+        jid,
+        lambda j: j.update(
+            state=g.COMPLETED,
+            artifact={"url": "/gen/job-000001.mp4", "mime": "video/mp4", "size": 3},
+            cond={
+                "mode": "i2v",
+                "parts": [
+                    {"part": "ref_video_1", "url": "/gen/job-000001-in0.mp4", "mime": "video/mp4", "size": 3},
+                    {"part": "first_frame", "url": "/gen/job-000001-in1.png", "mime": "image/png", "size": 3},
+                ],
+            },
+        ),
+    )
+    (art / "job-000001-in0.mp4").write_bytes(b"\x1a\x45\xdf\xa3clip")  # not a picture
+    assert main._gen_thumb_backfill() == []  # the missing frame is skipped, not raised
+    assert g.get_job(jid)["artifact"] == {"url": "/gen/job-000001.mp4", "mime": "video/mp4", "size": 3}
+
+
+def test_thumb_backfill_never_re_reads_what_it_refused(tmp_path, monkeypatch):
+    """A picture no library can decode is remembered as refused: the file is
+    immutable, so every GC window re-reading it would decode the same broken
+    bytes forever (a multi-MiB read + decode per window, for nothing)."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    monkeypatch.setattr(main, "_GEN_THUMB_FAILED", set())
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("M", "image", "a fox", False, {}, "u")["id"]
+    g.update_job(
+        jid,
+        lambda j: j.update(
+            state=g.COMPLETED, artifact={"url": f"/gen/{j['id']}.png", "mime": "image/png", "size": 3}
+        ),
+    )
+    (art / f"{jid}.png").write_bytes(b"not a picture")
+    reads: list[str] = []
+    real_read = Path.read_bytes
+
+    def traced(self: Path) -> bytes:
+        reads.append(self.name)
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", traced)
+    assert main._gen_thumb_backfill() == []
+    assert f"{jid}.png" in reads  # read once, refused…
+    reads.clear()
+    assert main._gen_thumb_backfill() == []  # …and never read again
+    assert f"{jid}.png" not in reads
+    assert g.get_job(jid)["artifact"] == {"url": f"/gen/{jid}.png", "mime": "image/png", "size": 3}
+
+
+def test_thumb_backfill_forgets_refusals_of_gone_records(tmp_path, monkeypatch):
+    """The refusal set stays bounded by the store: a record that left it
+    (deleted, trimmed by the count cap) is never revisited, so its refused
+    URLs are dropped instead of standing for the process's life."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    failed: set[str] = set()
+    monkeypatch.setattr(main, "_GEN_THUMB_FAILED", failed)
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("M", "image", "a fox", False, {}, "u")["id"]
+    g.update_job(
+        jid,
+        lambda j: j.update(
+            state=g.COMPLETED, artifact={"url": f"/gen/{jid}.png", "mime": "image/png", "size": 3}
+        ),
+    )
+    (art / f"{jid}.png").write_bytes(b"not a picture")
+    assert main._gen_thumb_backfill() == []
+    assert failed == {f"/gen/{jid}.png"}  # refused once, remembered
+
+    g.remove_job(jid)
+    g.create_job("M", "image", "another", False, {}, "u")  # a record in the store
+    main._gen_thumb_backfill()
+    assert failed == set()  # the gone record's refusal is forgotten
+
+
+def test_content_variant_answers_the_thumb_bytes(tmp_path, monkeypatch):
+    """The record's thumb URL is a /gen/ one — behind Authelia. A consumer with
+    no browser session (the machine door) gets the same small webp through the
+    byte path, as radiance's own video content does."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    photo = _photo(1024, 768)
+    (art / "job-000001.png").write_bytes(photo)
+    jid = g.create_job("M", "image", "a fox", False, {}, "u")["id"]
+    g.update_job(
+        jid,
+        lambda j: j.update(
+            artifact={
+                "url": "/gen/job-000001.png",
+                "mime": "image/png",
+                "size": len(photo),
+                "thumb": "/gen/job-000001-thumb.webp",
+            }
+        ),
+    )
+    main._gen_put_thumb("job-000001", g.make_thumb(photo))
+
+    full = main.gen_job_content(jid=jid, variant="full", who=None)
+    assert (full.media_type, Path(full.path).read_bytes()) == ("image/png", photo)
+    small = main.gen_job_content(jid=jid, variant="thumbnail", who=None)
+    assert small.media_type == "image/webp"
+    assert Path(small.path).read_bytes()[:4] == b"RIFF"
+
+    with pytest.raises(HTTPException) as bad:
+        main.gen_job_content(jid=jid, variant="poster", who=None)
+    assert bad.value.status_code == 400
+
+    g.update_job(jid, lambda j: j["artifact"].pop("thumb"))
+    with pytest.raises(HTTPException) as none:
+        main.gen_job_content(jid=jid, variant="thumbnail", who=None)
+    assert none.value.status_code == 404
+
+
+def test_the_gen_allowlists_serve_every_name_the_backend_writes():
+    """The nginx allowlist and the dev static route's regex must answer every
+    file the backend stores — thumbs included, however the suffixes stack (a
+    mask's own thumb is job-N-mask-thumb.webp: two suffixes on the job id).
+    The demo mock serves its whole map with no allowlist, so nothing else
+    catches a shape one of the two refuses."""
+    stored = [
+        "job-1.png", "job-1.jpg", "job-1.webp", "job-1.mp4", "job-1.webm",
+        "job-1-thumb.webp", "job-1-in0.png", "job-1-in12.webp", "job-1-in0-thumb.webp",
+        "job-1-mask.png", "job-1-mask.webp", "job-1-mask-thumb.webp",
+    ]
+    not_ours = [
+        "job-1..png", "job-1-thumb-thumb.webp", "job-1-in-thumb.webp", "job-1-mask-in0.png",
+        "job-x.png", "panel-x.png", "job-1.IN0.PNG", "job-1.zip",
+    ]
+    conf = (Path(__file__).resolve().parents[1] / "compose/panel-frontend/nginx.conf").read_text()
+    m = re.search(r'\$uri !~ "\^/gen/([^"]+)"', conf)
+    assert m, "the /gen/ location's allowlist moved — follow it here too"
+    nginx_re = re.compile("^/gen/" + m.group(1))
+    for name in stored:
+        assert main._GEN_ARTIFACT_NAME_RE.match(name), name
+        assert nginx_re.match(f"/gen/{name}"), name
+    for name in not_ours:
+        assert not main._GEN_ARTIFACT_NAME_RE.match(name), name
+        assert not nginx_re.match(f"/gen/{name}"), name
 
 
 def test_enhance_call_splits_the_json_reply(monkeypatch):

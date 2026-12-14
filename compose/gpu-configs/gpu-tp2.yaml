@@ -39,3 +39,4 @@ models:
     max-num-batched-tokens: 2048
     park: {ram: never}
     ngram-placement: disk
+    vision-tower-placement: ram

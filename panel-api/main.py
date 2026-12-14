@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
@@ -2343,6 +2343,13 @@ GEN_ARTIFACT_DIR = Path(
     "gen-output" if DEV_MODE else "/models/gen-output"
 )
 GEN_GC_INTERVAL_S = 6 * 3600  # artifact age-GC pass (the age itself: gc_days)
+GEN_THUMB_BACKFILL = 60  # stored pictures thumb'd per GC window
+GEN_CONTENT_VARIANTS = ("full", "thumbnail")  # the content route's ?variant=
+# Picture URLs make_thumb refused — the file behind one is immutable (only
+# this service writes it), so re-reading it in every GC window would decode
+# the same un-decodable bytes forever. Bounded: a backfill pass drops the
+# refusals whose record left the store (deleted, trimmed by the count cap).
+_GEN_THUMB_FAILED: set[str] = set()
 GEN_SLOT_START_TIMEOUT_S = 600.0  # container start + engine boot budget per job
 GEN_VIDEO_POLL_S = 5.0
 GEN_CANCEL_POLL_S = 2.0  # how fast an in-flight radiance request notices a cancel (drop → the slot's ticket cancel)
@@ -3012,44 +3019,65 @@ def _gen_read_clip(field: str, value: Any) -> tuple[bytes, str]:
     return data, mime
 
 
-def _gen_store_inputs(jid: str, items: list[tuple[str, tuple[bytes, str]]]) -> list[dict[str, Any]]:
-    """Write the job's inputs under GEN_ARTIFACT_DIR, one {url, mime, size} row
-    each. Same dir, 0644 pin and `job-*` naming as the artifacts, so
-    the /gen/ allowlist, the age GC and the record's delete all reach them.
-    Sync — the caller holds gen_lock()."""
+def _gen_store_inputs(
+    jid: str, items: list[tuple[str, tuple[bytes, str]]], thumbs: Optional[list[Optional[bytes]]] = None,
+) -> list[dict[str, Any]]:
+    """Write the job's inputs under GEN_ARTIFACT_DIR, one {url, mime, size}
+    row each (+ its thumb when it is a picture). Same dir, 0644 pin and
+    `job-*` naming as the artifacts, so the /gen/ allowlist, the age GC and
+    the record's delete all reach them. `thumbs`: gen_jobs.make_thumb's bytes
+    per item, precomputed OUTSIDE gen_lock by the caller (the decode + encode
+    is the expensive part); made inline when not given. Sync — the caller
+    holds gen_lock()."""
     GEN_ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
-    def put(name: str, payload: tuple[bytes, str]) -> dict[str, Any]:
-        path = GEN_ARTIFACT_DIR / f"{name}{gen_jobs.sniff(payload[0])[0]}"
+    def row(i: int, name: str, payload: tuple[bytes, str]) -> dict[str, Any]:
+        ext = gen_jobs.sniff(payload[0])[0]
+        path = GEN_ARTIFACT_DIR / f"{name}{ext}"
         path.write_bytes(payload[0])
         path.chmod(0o644)
         written.append(path)
-        return {"url": f"/gen/{path.name}", "mime": payload[1], "size": len(payload[0])}
+        out: dict[str, Any] = {"url": f"/gen/{path.name}", "mime": payload[1], "size": len(payload[0])}
+        # A source picture is the page's heaviest file (a phone photo, up to
+        # the 16 MiB cap) and the gallery shows it in a chip and a strip — the
+        # thumb is what loads.
+        small = thumbs[i] if thumbs is not None else gen_jobs.make_thumb(payload[0])
+        if small is None and ext in gen_jobs.PICTURE_EXTS:
+            _GEN_THUMB_FAILED.add(f"/gen/{path.name}")  # the backfill must not re-read these bytes
+        out["thumb"] = _gen_put_thumb(name, small)
+        return out
 
     try:
-        return [put(name, payload) for name, payload in items]
+        return [row(i, name, payload) for i, (name, payload) in enumerate(items)]
     except OSError as e:
         for p in written:
             _gen_unlink(str(p))
+            _gen_unlink(str(GEN_ARTIFACT_DIR / gen_jobs.thumb_name(p.stem)))  # a thumb that made it in goes too
         raise HTTPException(500, f"could not store the job's media: {type(e).__name__}: {e}") from e
 
 
-def _gen_write_inputs(jid: str, images: list[tuple[bytes, str]], mask: Optional[tuple[bytes, str]]) -> dict[str, Any]:
+def _gen_write_inputs(
+    jid: str, images: list[tuple[bytes, str]], mask: Optional[tuple[bytes, str]],
+    thumbs: Optional[list[Optional[bytes]]] = None,
+) -> dict[str, Any]:
     """Store an edit's source pictures and return the record's EDIT block."""
     names, mask_name = gen_jobs.input_names(jid, len(images), mask is not None)
     items = list(zip(names, images, strict=True))
     if mask_name and mask:
         items.append((mask_name, mask))
-    rows = _gen_store_inputs(jid, items)
+    rows = _gen_store_inputs(jid, items, thumbs)
     return {"images": rows[: len(images)], "mask": rows[len(images)] if mask else None}
 
 
-def _gen_write_cond(jid: str, mode: str, parts: list[str], items: list[tuple[bytes, str]]) -> dict[str, Any]:
+def _gen_write_cond(
+    jid: str, mode: str, parts: list[str], items: list[tuple[bytes, str]],
+    thumbs: Optional[list[Optional[bytes]]] = None,
+) -> dict[str, Any]:
     """Store a conditioned video's media as the record's COND block — each file
     with the radiance part it is sent as, which the submit re-posts."""
     names = gen_jobs.input_names(jid, len(items), False)[0]
-    rows = _gen_store_inputs(jid, list(zip(names, items, strict=True)))
+    rows = _gen_store_inputs(jid, list(zip(names, items, strict=True)), thumbs)
     return {
         "mode": mode,
         "parts": [{"part": p, **row} for p, row in zip(parts, rows, strict=True)],
@@ -3112,12 +3140,52 @@ def _gen_cond_parts(job: dict[str, Any]) -> list[tuple[str, tuple[str, bytes, st
     ]
 
 
+def _gen_media(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The record's stored-file rows: its artifact, an edit's source pictures
+    and mask, a conditioned video's media. One walk for the two things that
+    read a job's files by name without knowing which is which — the delete and
+    the thumb backfill."""
+    edit = job.get("edit") or {}
+    return [
+        r
+        for r in (
+            job.get("artifact"),
+            *(edit.get("images") or []),
+            edit.get("mask"),
+            *((job.get("cond") or {}).get("parts") or []),
+        )
+        if isinstance(r, dict)
+    ]
+
+
+def _gen_put_thumb(stem: str, small: Optional[bytes]) -> Optional[str]:
+    """Write an ALREADY-MADE thumb (gen_jobs.make_thumb's bytes) beside its
+    picture and answer its /gen/ URL — or None when there is none to write (a
+    clip, bytes no library could read) or the write fails. Best-effort both
+    ways: a picture with no thumb still stands, the UI falls back to the full
+    file, and a failed write never sinks the job. Sync (file IO); 0644 like
+    every file here."""
+    if not small:
+        return None
+    path = GEN_ARTIFACT_DIR / gen_jobs.thumb_name(stem)
+    try:
+        path.write_bytes(small)
+        path.chmod(0o644)
+    except OSError:
+        return None
+    return f"/gen/{path.name}"
+
+
 def _gen_write_artifact(job: dict[str, Any], data: bytes, thumb: Optional[bytes]) -> dict[str, Any]:
     """Write under GEN_ARTIFACT_DIR (this host service's artifact dir, user
     panel; ro on panel-web at /gen — the UI's static URLs). Sync (file IO) —
     callers await it via asyncio.to_thread. Files are pinned 0644: panel-web
     reads them as a NON-panel user, so the mode must not ride panel's umask
-    (a 077 umask would 403 every artifact in the UI)."""
+    (a 077 umask would 403 every artifact in the UI).
+
+    Every kind gets a thumb, because the gallery shows a page of these at once
+    and a raw artifact is megabytes: an image is shrunk from its own bytes, a
+    video's from radiance's first frame (which arrives full-resolution)."""
 
     def put(path: Path, payload: bytes) -> None:
         path.write_bytes(payload)
@@ -3125,36 +3193,104 @@ def _gen_write_artifact(job: dict[str, Any], data: bytes, thumb: Optional[bytes]
 
     GEN_ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     if job["kind"] == "video":
-        put(GEN_ARTIFACT_DIR / f"{job['id']}.mp4", data)
-        art: dict[str, Any] = {"url": f"/gen/{job['id']}.mp4", "mime": "video/mp4", "size": len(data), "thumb": None}
-        if thumb:
-            put(GEN_ARTIFACT_DIR / f"{job['id']}-thumb.webp", thumb)
-            art["thumb"] = f"/gen/{job['id']}-thumb.webp"
+        apath = GEN_ARTIFACT_DIR / f"{job['id']}.mp4"
+        put(apath, data)
+        small = _gen_put_thumb(job["id"], gen_jobs.make_thumb(thumb) if thumb else None)
+        art: dict[str, Any] = {"url": f"/gen/{apath.name}", "mime": "video/mp4", "size": len(data), "thumb": small}
     else:
         ext, mime = gen_jobs.sniff(data)
-        put(GEN_ARTIFACT_DIR / f"{job['id']}{ext}", data)
-        art = {"url": f"/gen/{job['id']}{ext}", "mime": mime, "size": len(data), "thumb": None}
+        apath = GEN_ARTIFACT_DIR / f"{job['id']}{ext}"
+        put(apath, data)
+        small = gen_jobs.make_thumb(data)
+        if small is None and ext in gen_jobs.PICTURE_EXTS:
+            _GEN_THUMB_FAILED.add(f"/gen/{apath.name}")  # the backfill must not re-read these bytes
+        art = {
+            "url": f"/gen/{apath.name}", "mime": mime, "size": len(data),
+            "thumb": _gen_put_thumb(job["id"], small),
+        }
     return art
 
 
 def _gen_delete_artifacts(job: dict[str, Any]) -> None:
-    """The job's files on disk: artifact (+ thumb), an edit's source pictures
-    and a conditioned video's media — all job-named in one dir, so one rule
-    drops them all."""
-    art = job.get("artifact") or {}
-    edit = job.get("edit") or {}
-    urls: list[Any] = [art.get("url"), art.get("thumb")]
-    urls += [r.get("url") for r in edit.get("images") or [] if isinstance(r, dict)]
-    if isinstance(edit.get("mask"), dict):
-        urls.append(edit["mask"].get("url"))
-    urls += [r.get("url") for r in (job.get("cond") or {}).get("parts") or [] if isinstance(r, dict)]
-    for u in urls:
-        if not isinstance(u, str) or not u:
+    """The job's files on disk: its artifact, its thumbs, an edit's source
+    pictures and a conditioned video's media — all job-named in one dir, so
+    one rule drops them all."""
+    for row in _gen_media(job):
+        for key in ("url", "thumb"):
+            u = row.get(key)
+            if not isinstance(u, str) or not u:
+                continue
+            try:
+                (GEN_ARTIFACT_DIR / u.rsplit("/", 1)[-1]).unlink()
+            except OSError:
+                pass
+
+
+def _gen_thumb_backfill(limit: int = GEN_THUMB_BACKFILL) -> list[str]:
+    """Thumb the pictures stored before thumbs existed — the jobs' artifacts
+    and their source pictures — oldest job first, `limit` rows per call (the
+    engine loop's GC window; the next window picks up where this stopped).
+    Each thumb is written and recorded in one step, so a record the UI shows
+    never points at a thumb that isn't there. Returns the thumb URLs (the
+    audit line)."""
+    jobs = gen_jobs.load_jobs()["jobs"]
+    # Drop the refusals no row carries anymore — the store is the only place
+    # a refused URL is ever revisited from, so the entries of gone records
+    # would otherwise stand for the process's life
+    alive: set[str] = set()
+    for j in jobs.values():
+        for row in _gen_media(j):
+            u = row.get("url")
+            if isinstance(u, str):
+                alive.add(u)
+    _GEN_THUMB_FAILED.intersection_update(alive)
+    made: list[str] = []
+    for jid in sorted(jobs, key=lambda j: jobs[j].get("created_at") or 0.0):
+        if len(made) >= limit:
+            break
+        # The row URLs to record and the thumbs written for them — applied to a
+        # FRESH load, so a record another writer moved in between keeps its own
+        # state
+        plan: dict[str, str] = {}
+        written: list[str] = []
+        for row in _gen_media(jobs[jid]):
+            if len(made) + len(plan) >= limit:
+                break  # the row budget is spent — the next window carries on
+            url = row.get("url")
+            if not isinstance(url, str) or not url or row.get("thumb"):
+                continue
+            path = GEN_ARTIFACT_DIR / url.rsplit("/", 1)[-1]
+            if path.suffix.lower() not in gen_jobs.PICTURE_EXTS:
+                continue  # a clip — nothing to shrink (its bytes are the biggest here)
+            if url in _GEN_THUMB_FAILED:
+                continue  # refused before, and the file can't have changed
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue  # GC'd — the row's own URL is dead already
+            thumb = gen_jobs.make_thumb(data)
+            if not thumb:
+                _GEN_THUMB_FAILED.add(url)  # never re-read: the bytes are immutable
+                continue
+            # a failed write answers no thumb_url — not a refusal, the next window retries
+            thumb_url = _gen_put_thumb(path.stem, thumb)
+            if thumb_url:
+                plan[url] = thumb_url
+                written.append(thumb_url)
+        if not plan:
             continue
-        try:
-            (GEN_ARTIFACT_DIR / u.rsplit("/", 1)[-1]).unlink()
-        except OSError:
-            pass
+
+        def apply(job: dict[str, Any], plan: dict[str, str] = plan) -> None:
+            for row in _gen_media(job):
+                if row.get("url") in plan:
+                    row["thumb"] = plan[row["url"]]
+
+        if gen_jobs.update_job(jid, apply) is None:
+            for u in written:  # the record went mid-pass — nothing will point at these
+                _gen_unlink(str(GEN_ARTIFACT_DIR / u.rsplit("/", 1)[-1]))
+            continue
+        made += written
+    return made
 
 
 # ── the job runner (one asyncio task per in-flight job) ──
@@ -3612,6 +3748,12 @@ async def _gen_engine_loop() -> None:
                 removed_zips = await asyncio.to_thread(_gen_sweep_zips)
                 if removed_zips:
                     _audit(None, "gen-zip-sweep", removed_zips, 0, " ".join(removed_zips)[:200])
+                # Thumbs for the pictures that predate them (a multi-MiB PNG on
+                # every card of the gallery otherwise). Bounded per window —
+                # the next one carries on where this stopped.
+                made = await asyncio.to_thread(_gen_thumb_backfill)
+                if made:
+                    _audit(None, "gen-thumb-backfill", [f"{len(made)} thumbnail(s)"], 0, " ".join(made)[:200])
             except Exception as e:  # logged, not fatal — the next GC window retries
                 print(f"gen artifact GC failed: {type(e).__name__}: {e}", flush=True)
         if now >= _gen_caps_at:
@@ -4074,15 +4216,23 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
                 f"{rows}-row pass; the longest {model} gets anywhere is {longest} ({where}) — "
                 f"a smaller frame or one fewer picture fits{fix}",
             )
+    # Input thumbs are the expensive part of storing media (a PIL decode +
+    # webp encode per multi-MiB picture, up to a dozen of them) — made HERE,
+    # outside the lock, so gen_lock holds the file writes only. A clip's bytes
+    # answer None (make_thumb never shrinks a video).
+    thumb_bytes: Optional[list[Optional[bytes]]] = None
+    if cond or images or mask:
+        payloads = [p for p, _ in ((images + clips) if cond else [*images, *([mask] if mask is not None else [])])]
+        thumb_bytes = [gen_jobs.make_thumb(p) for p in payloads]
     with gen_jobs.gen_lock():
         job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant, body.negative_prompt)
         key = "cond" if cond else "edit"
         if cond or images or mask:
             try:
                 if cond:
-                    block = _gen_write_cond(job["id"], vmode, cond_parts, images + clips)
+                    block = _gen_write_cond(job["id"], vmode, cond_parts, images + clips, thumb_bytes)
                 else:
-                    block = _gen_write_inputs(job["id"], images, mask)
+                    block = _gen_write_inputs(job["id"], images, mask, thumb_bytes)
                     if first_dims is not None:
                         block["source_size"] = [first_dims[0], first_dims[1]]
                     if size_origin == "fit":
@@ -4440,24 +4590,42 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
 @app.get(
     "/api/gen/jobs/{jid}/content", response_class=Response,
     tags=["admin"],
-    responses=_doc(schemas.ARTIFACT_BYTES[200], schemas.ADMIN_DOOR_REFUSALS, schemas.ARTIFACT_NOT_FOUND, schemas.ARTIFACT_GONE),
+    responses=_doc(
+        schemas.ARTIFACT_BYTES[200], schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.ARTIFACT_NOT_FOUND, schemas.ARTIFACT_GONE,
+    ),
 )
-def gen_job_content(jid: str, who: Optional[str] = Depends(require_admin)):
+def gen_job_content(
+    jid: str, variant: str = Query("full", json_schema_extra={"enum": list(GEN_CONTENT_VARIANTS)}),
+    who: Optional[str] = Depends(require_admin),
+):
     """The artifact bytes (image or video — one endpoint, as settled). The
     machine surface re-exposes this under /machine/gen/* behind the bearer
     key — the machine consumer's ONLY byte path (the record's /gen/... URL is
     the browser twin, behind Authelia). Served inline (no Content-
     Disposition): the UI displays via the /gen/ static twin, and a machine
     consumer takes the bytes regardless of the header. 404 also answers a job
-    outside the caller's namespace (never 403 — no existence leak)."""
+    outside the caller's namespace (never 403 — no existence leak).
+
+    `?variant=thumbnail` answers the small webp stored beside a picture
+    instead (the record's `thumb`) — a consumer that cannot reach Authelia has
+    no other way to one. Radiance's own video content takes the same param
+    for its first frame. `variant` is one of GEN_CONTENT_VARIANTS.
+
+    The job's door answers first: an invalid variant on a job the caller
+    cannot see is that job's 404, not a 400 (no leak, one shape)."""
     job = gen_jobs.get_job(jid)
     if not job or not gen_jobs.job_visible(job, who) or not job.get("artifact"):
         raise HTTPException(404, "no artifact for this job")
-    name = job["artifact"]["url"].rsplit("/", 1)[-1]
-    path = GEN_ARTIFACT_DIR / name
+    if variant not in GEN_CONTENT_VARIANTS:
+        raise HTTPException(400, f"variant: one of {', '.join(GEN_CONTENT_VARIANTS)}")
+    small = variant == "thumbnail"
+    url = job["artifact"].get("thumb" if small else "url")
+    if not url:
+        raise HTTPException(404, "this job has no thumbnail")
+    path = GEN_ARTIFACT_DIR / url.rsplit("/", 1)[-1]
     if not path.is_file():
-        raise HTTPException(410, "artifact removed (GC)")
-    return FileResponse(path, media_type=job["artifact"].get("mime") or "application/octet-stream")
+        raise HTTPException(410, "thumbnail removed (GC)" if small else "artifact removed (GC)")
+    return FileResponse(path, media_type="image/webp" if small else (job["artifact"].get("mime") or "application/octet-stream"))
 
 
 # Dev loop only: panel-web's nginx serves /gen/* from the ro bind in
@@ -4467,7 +4635,7 @@ def gen_job_content(jid: str, who: Optional[str] = Depends(require_admin)):
 # server: PANEL_DEV is local development only, and the systemd unit never
 # sets it.
 _GEN_ARTIFACT_NAME_RE = re.compile(
-    r"^job-[0-9]+(-thumb|-mask|-in[0-9]+)?\.(png|jpg|jpeg|webp|webm|mp4)$"
+    r"^job-[0-9]+(-(in[0-9]+|mask))?(-thumb)?\.(png|jpg|jpeg|webp|webm|mp4)$"
 )
 
 
@@ -4587,8 +4755,11 @@ def machine_job_delete(jid: str, who: str = Depends(require_machine)) -> dict[st
     return gen_job_delete(jid=jid, who=who)
 
 
-def machine_job_content(jid: str, who: str = Depends(require_machine)):
-    return gen_job_content(jid=jid, who=who)
+def machine_job_content(
+    jid: str, variant: str = Query("full", json_schema_extra={"enum": list(GEN_CONTENT_VARIANTS)}),
+    who: str = Depends(require_machine),
+):
+    return gen_job_content(jid=jid, variant=variant, who=who)
 
 
 machine_gen = APIRouter(prefix="/machine/gen", tags=["machine"])
@@ -4620,6 +4791,8 @@ machine_gen.add_api_route(
 machine_gen.add_api_route(
     "/jobs/{jid}/content", machine_job_content, methods=["GET"], response_class=Response,
     description=gen_job_content.__doc__,
-    responses=_doc(schemas.ARTIFACT_BYTES[200], schemas.MACHINE_DOOR_REFUSALS, schemas.ARTIFACT_NOT_FOUND, schemas.ARTIFACT_GONE),
+    responses=_doc(
+        schemas.ARTIFACT_BYTES[200], schemas.MACHINE_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.ARTIFACT_NOT_FOUND, schemas.ARTIFACT_GONE,
+    ),
 )
 app.include_router(machine_gen)

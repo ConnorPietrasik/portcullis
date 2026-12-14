@@ -1642,7 +1642,9 @@ function Thumb({ job, big }: { job: GenJob | GenJobCard; big?: boolean }) {
   }
   // A video's thumbnail is best-effort; without one there is no image to show
   // (never the MP4 as an <img> — it would decode-fail and read as "removed").
-  const src = job.kind === 'video' ? a.thumb : a.url
+  // An image falls back to its full file only when it has no thumb (a job
+  // stored before thumbs, whose backfill hasn't reached it).
+  const src = a.thumb ?? (job.kind === 'video' ? null : a.url)
   if (!src)
     return (
       <span className="noimg" title={`${a.size / 1048576 < 0.1 ? '<0.1' : (a.size / 1048576).toFixed(1)} MiB — no thumbnail`}>
@@ -1668,7 +1670,7 @@ function SrcChip({ job }: { job: GenJob | GenJobCard }) {
       {src.mime.startsWith('video/') ? (
         <video src={src.url} muted playsInline onError={() => setGone(true)} />
       ) : (
-        <img src={src.url} alt="" loading="lazy" onError={() => setGone(true)} />
+        <img src={src.thumb ?? src.url} alt="" loading="lazy" onError={() => setGone(true)} />
       )}
     </span>
   )
@@ -1858,17 +1860,21 @@ function JobModal({
   // the before/after strip: the media the job worked from — an edit's pictures
   // (the mask last: it qualifies the first picture, it is not one), or a
   // conditioned video's frames / references / clip
-  const inputs: { key: string; url: string; label: string; size: number; mask?: boolean; clip?: boolean }[] = [
+  const inputs: { key: string; url: string; thumb?: string | null; label: string; size: number; mask?: boolean; clip?: boolean }[] = [
     ...(j.edit?.images ?? []).map((s: GenEditInput, i: number) => ({
       key: `in${i}`,
       url: s.url,
+      thumb: s.thumb,
       label: i === 0 ? 'source' : `ref ${i + 1}`,
       size: s.size,
     })),
-    ...(j.edit?.mask ? [{ key: 'mask', url: j.edit.mask.url, label: 'mask', size: j.edit.mask.size, mask: true }] : []),
+    ...(j.edit?.mask
+      ? [{ key: 'mask', url: j.edit.mask.url, thumb: j.edit.mask.thumb, label: 'mask', size: j.edit.mask.size, mask: true }]
+      : []),
     ...(j.cond?.parts ?? []).map((s: GenCondInput, i: number) => ({
       key: `c${i}`,
       url: s.url,
+      thumb: s.thumb,
       label: partLabel(s.part, i),
       size: s.size,
       clip: s.mime.startsWith('video/'),
@@ -1917,7 +1923,7 @@ function JobModal({
                   // the v2v source clip, playable
                   <video className="media" src={shown.url} controls playsInline />
                 ) : (
-                  <img className={`media${shown.mask ? ' mask' : ''}`} src={shown.url} alt="" />
+                  <img className={`media${shown.mask ? ' mask' : ''}`} src={shown.thumb ?? shown.url} alt="" />
                 )}
                 <button type="button" className="back" onClick={() => setShow(null)}>
                   ← result
@@ -1941,8 +1947,8 @@ function JobModal({
           {inputs.length > 0 && (
             <div className="b4">
               <button type="button" className={shown ? '' : 'on'} onClick={() => setShow(null)} title="what the model made">
-                {/* a video's artifact is an MP4 — the strip shows its first-frame
-                    thumb instead (an image artifact has no thumb) */}
+                {/* a picture's artifact shows its thumb (the strip is a comparison,
+                    not a zoom — the download link is the full file) */}
                 {j.artifact ? (
                   <img src={j.artifact.thumb ?? j.artifact.url} alt="" />
                 ) : (
@@ -1958,7 +1964,7 @@ function JobModal({
                   onClick={() => setShow(shown === s ? null : s.key)}
                   title={`${s.label} · ${kibi(s.size)}${s.mask ? ' — transparent pixels are what the model may change' : s.clip ? ' — the clip it was re-rendered from' : s.key === 'in0' ? fittedNote : ''}`}
                 >
-                  {s.clip ? <video src={s.url} muted playsInline /> : <img src={s.url} alt="" />}
+                  {s.clip ? <video src={s.url} muted playsInline /> : <img src={s.thumb ?? s.url} alt="" />}
                   <em>{s.label}</em>
                 </button>
               ))}

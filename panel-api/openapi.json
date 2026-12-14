@@ -3885,7 +3885,7 @@
           "admin"
         ],
         "summary": "Gen Job Content",
-        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside a picture\ninstead (the record's `thumb`) \u2014 a consumer that cannot reach Authelia has\nno other way to one. Radiance's own video content takes the same param\nfor its first frame. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
         "operationId": "gen_job_content_api_gen_jobs__jid__content_get",
         "parameters": [
           {
@@ -3895,6 +3895,20 @@
             "schema": {
               "type": "string",
               "title": "Jid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "thumbnail"
+              ],
+              "default": "full",
+              "title": "Variant"
             }
           },
           {
@@ -4000,6 +4014,16 @@
           },
           "403": {
             "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5020,7 +5044,7 @@
           "machine"
         ],
         "summary": "Machine Job Content",
-        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside a picture\ninstead (the record's `thumb`) \u2014 a consumer that cannot reach Authelia has\nno other way to one. Radiance's own video content takes the same param\nfor its first frame. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
         "operationId": "machine_job_content_machine_gen_jobs__jid__content_get",
         "parameters": [
           {
@@ -5030,6 +5054,20 @@
             "schema": {
               "type": "string",
               "title": "Jid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "thumbnail"
+              ],
+              "default": "full",
+              "title": "Variant"
             }
           },
           {
@@ -5103,6 +5141,16 @@
           },
           "503": {
             "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5539,41 +5587,6 @@
         ],
         "title": "Disk"
       },
-      "GenArtifact": {
-        "properties": {
-          "url": {
-            "type": "string",
-            "title": "Url"
-          },
-          "mime": {
-            "type": "string",
-            "title": "Mime"
-          },
-          "size": {
-            "type": "integer",
-            "title": "Size"
-          },
-          "thumb": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thumb"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "url",
-          "mime",
-          "size"
-        ],
-        "title": "GenArtifact"
-      },
       "GenBatchBody": {
         "properties": {
           "ids": {
@@ -5695,6 +5708,17 @@
           "size": {
             "type": "integer",
             "title": "Size"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb"
           },
           "part": {
             "type": "string",
@@ -6135,7 +6159,7 @@
           "artifact": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/GenArtifact"
+                "$ref": "#/components/schemas/GenMedia"
               },
               {
                 "type": "null"
@@ -6464,7 +6488,7 @@
           "artifact": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/GenArtifact"
+                "$ref": "#/components/schemas/GenMedia"
               },
               {
                 "type": "null"
@@ -6556,6 +6580,17 @@
           "size": {
             "type": "integer",
             "title": "Size"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb"
           }
         },
         "additionalProperties": false,
@@ -6566,7 +6601,7 @@
           "size"
         ],
         "title": "GenMedia",
-        "description": "A stored file (an artifact, an edit's source, a conditioning part)."
+        "description": "A stored file (an artifact, an edit's source, a conditioning part).\n\n`thumb` is the small webp written beside a PICTURE (an artifact, a source\npicture, a mask, a conditioning frame) \u2014 what the gallery loads instead of the\nmulti-MiB original; absent for a clip, and for a picture stored before\nthumbs existed whose backfill hasn't reached it yet."
       },
       "GenModelInfo": {
         "properties": {
