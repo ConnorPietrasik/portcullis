@@ -60,6 +60,10 @@
 #   --timeout S           how long to watch the startup (default 600 s)
 #   --host-mib N          pinned host memory for the minimal config (default 24576)
 #   --keep                leave the container, the generated config and the log behind
+#   --serve               leave the container up AND reachable: published on 0.0.0.0:8080
+#                         → container 8000 on the default bridge network (implies --keep).
+#                         No more network isolation and no api key (the probe's config is
+#                         keyless by design): for your own tests, not for a shared box.
 #   --force               run even though a fleet container is running on the same cards
 #
 # The probe is a SEPARATE process: the running fleet sees none of its VRAM and it sees none
@@ -71,7 +75,7 @@ set -euo pipefail
 BASE=""
 MODEL="" ENTRY="" TP="" MLEN="" MAXSEQS="" NGRAM="" PLACEMENT="" VISION_RAM=0 HOST_POOL=""
 CARDS="" IMAGE="" TIMEOUT=600 HOST_MIB=24576
-KEEP=0 FORCE=0
+KEEP=0 FORCE=0 SERVE=0
 SET_MLENS=() DROP_ENTRIES=() WITHS=()
 
 die() { printf 'gpu-mlen-test: %s\n' "$*" >&2; exit 2; }
@@ -98,6 +102,7 @@ while (( $# )); do
     --timeout)   TIMEOUT=${2:?--timeout needs seconds}; shift 2 ;;
     --host-mib)  HOST_MIB=${2:?--host-mib needs a MiB count}; shift 2 ;;
     --keep)      KEEP=1; shift ;;
+    --serve)     SERVE=1; shift ;;
     --force)     FORCE=1; shift ;;
     # the help IS the leading comment block — end at the first code line, so
     # editing the header never breaks this again
@@ -110,6 +115,7 @@ command -v docker >/dev/null || die "docker is not on PATH (run this on the serv
 [[ -n $BASE || -n $MODEL ]] || die "nothing to test: --base FILE (a real config) or --model PATH (minimal)"
 [[ -z $BASE || -z $MODEL ]] || die "choose one: --base FILE (override a real config) or --model PATH (minimal)"
 [[ $TIMEOUT =~ ^[0-9]+$ ]] || die "--timeout must be whole seconds"
+(( SERVE )) && KEEP=1   # a served probe that is removed at the verdict serves nothing
 
 re_hdr='^  ([A-Za-z0-9._-]+):[[:space:]]*$'   # an entry header: two spaces, name, colon
 re_attr='^    '                                # an entry attribute: four spaces
@@ -308,13 +314,15 @@ the GPUs view), or pass --force knowingly."
 fi
 
 CNAME=mlen-probe-$(date +%H%M%S)
+NET_ARGS=(--network none); NET_DESC="network none"
+(( SERVE )) && { NET_ARGS=(-p 8080:8000); NET_DESC="served on 0.0.0.0:8080"; }
 VOL_ARGS=()
 for d in ${MODEL_DIRS[@]+"${MODEL_DIRS[@]}"}; do VOL_ARGS+=(-v "$d:$d:ro"); done
 
-echo "── running: image $IMAGE · cards $CARDS · name $CNAME · network none · default (info) log ──"
+echo "── running: image $IMAGE · cards $CARDS · name $CNAME · $NET_DESC · default (info) log ──"
 CID=$(docker run -d \
   --name "$CNAME" \
-  --network none \
+  "${NET_ARGS[@]}" \
   --user 1000:1000 \
   --init \
   --device /dev/kfd \
@@ -387,7 +395,12 @@ grep -nE 'loaded on card|stays cold|not loaded|waiting for room|warm-up:' "$LOG"
 
 if (( KEEP )); then
   echo
-  echo "kept: container $CNAME (docker logs -f $CNAME · docker rm -f $CNAME to end it),"
+  if (( SERVE )); then
+    echo "kept AND serving: http://<server>:8080 (the model under test; no auth on it),"
+    echo "container $CNAME (docker logs -f $CNAME · docker rm -f $CNAME to end it),"
+  else
+    echo "kept: container $CNAME (docker logs -f $CNAME · docker rm -f $CNAME to end it),"
+  fi
   echo "      config $CFG, log $LOG"
 else
   [[ -n ${TEE:-} ]] && kill "$TEE" 2>/dev/null || true
