@@ -1,4 +1,3 @@
-Automated gen image tagging
 Add SeedVR2 for image/video upscaling
 Add LoRA support?
 Make an actual portfolio site

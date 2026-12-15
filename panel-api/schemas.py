@@ -502,10 +502,12 @@ class GenJob(Contract):
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     # curation (the gallery): `saved` pins the job past the store's count trim
-    # and the age GC, `tags` is the hand-typed filter vocabulary. Both are on
-    # the card too (a ★ and the chips render from the page, not the modal).
+    # and the age GC, `tags` is the filter vocabulary (hand-typed, or selected
+    # by a pass the record's `autotag` block describes). Both are on the card
+    # too (a ★, the chips and the pass's mark render from the page, not the modal).
     saved: bool = False
     tags: list[str] = []
+    autotag: Optional[GenAutotag] = None
 
 
 class GenJobCard(GenJob):
@@ -616,8 +618,22 @@ class GenEnhance(Contract):
     model: str
 
 
-class GenEnhanceTarget(Contract):
-    """The settings' enhance target resolved against the current fleet."""
+class GenAutotagSettings(Contract):
+    """The auto-tag settings: the create-time default + the target the pass runs
+    on. No prompt set — the instruction is the panel's (it names the reply
+    contract), and no cap (GEN_AUTOTAG_CAP is a constant, like the enhance
+    target's max-num-seqs carries its own)."""
+
+    enabled: bool
+    instance: str
+    model: str
+
+
+class GenTarget(Contract):
+    """The settings' target resolved against the current fleet — the enhance
+    target (where prompt enhancement runs) and the auto-tag target (where the
+    post-pass reads pictures), same shape and same rule: a deployed gpu-*
+    instance and one of its llm entries."""
 
     instance: str
     model: str
@@ -627,9 +643,31 @@ class GenEnhanceTarget(Contract):
     reason: str  # user-ready, when not ok
 
 
+class GenAutotag(Contract):
+    """A record's auto-tag pass — CURATION, not run state (the record keeps its
+    terminal `completed` state). `null` on the record is the only ineligible
+    value and means "never marked": neither a record that predates the feature
+    nor one created while auto-tagging was off is backfilled.
+
+    `added` is the provenance — which names this pass contributed — and is what
+    lets the chips mark an auto name; `state` is pending while the record waits
+    for a batch (or is not eligible yet), running inside one, and done/failed
+    after it. A failure is TERMINAL for the pass (no retry: re-marking the job
+    is the retry)."""
+
+    state: Literal["pending", "running", "done", "failed"]
+    model: str  # the target entry that tagged it ("" until one has)
+    at: Optional[float] = None  # when the pass landed (null while it has not)
+    added: list[str] = []
+    error: Optional[str] = None  # user-ready, truncated like every other job error
+
+
 class GenSettings(Contract):
     purposes: dict[str, str]
     enhance: GenEnhance
+    # `enabled` is the CREATE-TIME default only — it never gates the runner, so
+    # a marked old job is serviced whatever it says
+    autotag: GenAutotagSettings
     negative: dict[str, bool]  # model → the composer offers a negative field
     gc_days: int
 
@@ -650,13 +688,15 @@ class GenOverview(Contract):
 
     slots: list[GenSlot]
     instances: list[GenInstance]
-    enhance_target: GenEnhanceTarget
+    enhance_target: GenTarget
+    autotag_target: GenTarget
     active: list[GenActiveJob]  # the in-flight set, FULL records + eta_s
     counts: GenCounts
     models: dict[str, GenModelInfo]
     row_model: GenRowModel
     purposes: dict[str, str]
     enhance: GenEnhance
+    autotag: GenAutotagSettings
     negative: dict[str, bool]
     gc_days: int
     # the tag vocabulary: name → how many jobs carry it, most-used first and
@@ -742,6 +782,21 @@ class GenTaggedResult(Contract):
 
 class GenTaggedResults(Contract):
     results: list[GenTaggedResult]
+
+
+class GenAutotagResult(Contract):
+    """One id's answer from POST /api/gen/jobs/autotag — `autotag` is the mark
+    the record now carries (pending, the previous failure cleared), so a card
+    re-renders from it like the tags batch's does."""
+
+    id: str
+    ok: bool
+    autotag: Optional[GenAutotag] = None
+    error: Optional[str] = None
+
+
+class GenAutotagResults(Contract):
+    results: list[GenAutotagResult]
 
 
 # ── the two byte paths: not JSON, so no model — the content map says what

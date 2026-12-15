@@ -37,7 +37,9 @@ Job lifecycle: queued → enhancing → queued → starting → loading → runn
 completed (a job without enhance skips straight from the first queued to
 starting). `enhanced_prompt` set ⇒ the enhancement is done and only the gen
 phase remains. `enhancing` is OFF-SLOT: no slot is claimed or started, and
-the global enhance cap (not a slot's) gates it.
+the global enhance cap (not a slot's) gates it. Auto-tagging is a POST-PASS
+over a finished picture, not a state of it: the record stays `completed` and
+its `autotag` block carries the pass.
 
 A job's negative is `negative_prompt` (typed) + `enhanced_negative` (the
 enhance phase's JSON split — ``parse_enhance_reply``); the gen request omits
@@ -63,6 +65,9 @@ GEN_CAP; the gen-phase one is checked and applied in one critical section
   there is enhance headroom, without a slot being claimed or started. The
   target's max-num-seqs carries the cap (radiance queues excess sequences
   before 429ing).
+- AUTO-TAGGING has neither a cap nor an admission: one runner owns a batch of
+  GEN_AUTOTAG_CAP pictures with a barrier between them and YIELDS the target
+  whenever anything is running or waiting on it (see main._gen_tag_runner).
 
 Pure logic + these files: no FastAPI, no panel-do, no HTTP — callers pass
 defs (gpu-fleet), live (gpu-live), ledger (gpu_pool) and ips (edge) in, and
@@ -280,6 +285,15 @@ GEN_CAP = 2  # flights per slot, each budget: the tick's claim (all in-flight
 GEN_ENHANCE_CAP = 8  # enhancements in flight on the (single) enhance target
                      # (system-wide — the target's max-num-seqs carries it)
 
+# The auto-tag batch: the tagger claims up to this many pictures, runs them
+# together and WAITS for all of them (a barrier, not a lane — the instance goes
+# back between batches). Half GEN_ENHANCE_CAP because 4 concurrent vision
+# sequences are half the enhance target's max-num-seqs.
+GEN_AUTOTAG_CAP = 4
+GEN_TAG_PASS_S = 10.0  # how often an idle runner re-checks for a pending record
+GEN_TAG_QUIET_S = 5.0  # the window after a barrier, before the gate is read again
+GEN_TAG_TARGET_S = 60.0  # a target that cannot take a batch defers the world build this long
+
 # A tag is a lowercase slug: the gallery's filter is only useful while the
 # vocabulary stays small, so names are normalized on the way in ("Golden Hour"
 # and "golden-hour" are one tag) and a job carries at most TAGS_PER_JOB.
@@ -374,6 +388,10 @@ def _empty_settings() -> dict[str, Any]:
         # Enhance target: where prompt enhancement runs (defaults to the
         # shipped writer instance; repointable in Gen settings).
         "enhance": {"enabled": True, "prompts": {}, "instance": "gpu-writer", "model": "Writer"},
+        # Auto-tagging: `enabled` is only the CREATE-TIME default (a job can ask
+        # for it or refuse it), never a gate on the runner — and it ships OFF,
+        # so an upgrade never starts spending the target's card on its own.
+        "autotag": {"enabled": False, "instance": "gpu-writer", "model": "Uncensored"},
         # The composer's negative field, per model (absent = the kind's
         # default: image offered, video not — radiance takes a negative only
         # when the model guides).
@@ -452,6 +470,14 @@ def load_settings() -> dict[str, Any]:
             out["enhance"]["instance"] = enh["instance"]
         if isinstance(enh.get("model"), str) and enh["model"]:
             out["enhance"]["model"] = enh["model"]
+    at = data.get("autotag")
+    if isinstance(at, dict):
+        if isinstance(at.get("enabled"), bool):
+            out["autotag"]["enabled"] = at["enabled"]
+        if isinstance(at.get("instance"), str) and at["instance"]:
+            out["autotag"]["instance"] = at["instance"]
+        if isinstance(at.get("model"), str) and at["model"]:
+            out["autotag"]["model"] = at["model"]
     neg = data.get("negative")
     if isinstance(neg, dict):
         for k, v in neg.items():
@@ -608,9 +634,14 @@ def _next_id(state: dict[str, Any]) -> str:
 # card it would re-send the whole page every tick of a long render — the
 # gallery's bar reads the overview's `active` instead (Gen.tsx). The machine
 # row keeps it (MACHINE_CARD_ADD): that door rarely polls.
+#
+# AUTOTAG rides the card the other way round: the modal reads a pass's
+# provenance and failure off the page instead of fetching the record again, and
+# a pass flips it a handful of times per job (pending → running → done), so the
+# tradeoff is one re-sent page per record tagged.
 JOB_CARD_FIELDS = (
     "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
-    "user", "state", "slot", "error", "artifact", "edit", "cond",
+    "user", "state", "slot", "error", "artifact", "edit", "cond", "autotag",
     "created_at", "started_at", "finished_at", "saved", "tags",
 )
 JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
@@ -629,6 +660,7 @@ def create_job(
     negative: Optional[str] = None,
     saved: bool = False,
     tags: Optional[list[str]] = None,
+    autotag: bool = False,
 ) -> dict[str, Any]:
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
     the artifact class ("image" for an edit too); ``enhance_variant`` the
@@ -636,7 +668,9 @@ def create_job(
     edit and cond blocks are set by the create path in the same critical
     section (their files are named after the job). ``saved`` marks it for the
     gallery (the trim below spares it) and ``tags`` the filter vocabulary —
-    both normalized by the caller's door (coerce_tags)."""
+    both normalized by the caller's door (coerce_tags). ``autotag`` stamps the
+    post-pass as pending HERE, where the job is born: turning the settings'
+    toggle off later neither erases these nor retroactively marks old ones."""
     state = load_jobs()
     job: dict[str, Any] = {
         "id": _next_id(state),
@@ -664,6 +698,9 @@ def create_job(
         # curation, not run state: the gallery's pin + its filter vocabulary
         "saved": bool(saved),
         "tags": list(tags or []),
+        # and the auto-tag pass this job asked for (None = never marked, so a
+        # record predating the feature is not backfilled)
+        "autotag": _new_autotag() if autotag else None,
     }
     state["jobs"][job["id"]] = job
     state["order"].append(job["id"])
@@ -1327,11 +1364,206 @@ def parse_enhance_reply(text: str) -> tuple[str, Optional[str]]:
     return positive.strip(), negative.strip()
 
 
+# ────────────────── auto-tagging (the post-pass over a finished picture) ──────────────────
+# A pass writes CURATION, not run state: the record keeps its terminal
+# `completed` state and the pass rides on its `autotag` block, so
+# eligibility is a durable predicate over the store (autotag_due) — the work
+# is RE-DISCOVERED after a restart instead of re-attached to anything (a pass
+# writes no artifact and re-running one is lossless, which is the argument
+# reconcile_taskless makes for the pre-request states).
+AUTOTAG_PENDING = "pending"
+AUTOTAG_RUNNING = "running"
+AUTOTAG_DONE = "done"
+AUTOTAG_FAILED = "failed"
+AUTOTAG_STATES = (AUTOTAG_PENDING, AUTOTAG_RUNNING, AUTOTAG_DONE, AUTOTAG_FAILED)
+
+
+def _new_autotag(state: str = AUTOTAG_PENDING) -> dict[str, Any]:
+    """A record's pass block. ``added`` is the provenance — which names THIS
+    pass contributed (the chips mark an auto name with it); ``at`` is stamped
+    when the pass lands."""
+    return {"state": state, "model": "", "at": None, "added": [], "error": None}
+
+# The instruction is a panel-owned constant, not an admin-editable prompt like
+# enhancement's: it NAMES the reply contract parse_tag_reply reads, so an edit
+# that breaks the text breaks the parse. The vocabulary is substituted in —
+# the tagger selects from what the store already carries, it never invents.
+AUTOTAG_INSTRUCTION = """\
+You tag generated pictures for a gallery that is organized by its own tags.
+Reply with a JSON array of tag names and nothing else — no prose, no
+explanation, and an empty array when nothing applies.
+
+Every name must come from this list; anything else is dropped:
+{vocab}
+
+Pick at most {cap}, and only the tags that actually apply to THIS picture."""
+
+
+def autotag_instruction(vocab: list[str]) -> str:
+    """The tagger's system message: the derived vocabulary inside the reply
+    contract."""
+    return AUTOTAG_INSTRUCTION.format(vocab=", ".join(vocab), cap=TAGS_PER_JOB)
+
+
+# radiance's own counters (/metrics, Prometheus text). Only an OPEN entry
+# reports, so a cold target reads 0, 0.
+_BUSY_METRIC_RE = re.compile(r"^vllm:num_requests_(running|waiting)\S*\s+([+-]?(?:\d|\.)+(?:[eE][+-]?\d+)?)")
+
+
+def parse_busy_metrics(text: str) -> tuple[int, int]:
+    """(running, waiting) out of a radiance /metrics scrape, summed over every
+    series it reports. Radiance's OWN count is the signal because it covers all
+    traffic to the instance — chat pinned to it, the fallback router, an
+    in-flight enhance — where the panel's proxy counters are partial (direct
+    instance traffic never touches panel-api) and redundant on top of that."""
+    run = wait = 0
+    for line in (text or "").splitlines():
+        m = _BUSY_METRIC_RE.match(line.strip())
+        if not m:
+            continue  # a HELP/TYPE line, another family, or a value we cannot read
+        try:
+            n = int(float(m.group(2)))
+        except ValueError:
+            continue
+        if m.group(1) == "running":
+            run += n
+        else:
+            wait += n
+    return run, wait
+
+
+def parse_tag_reply(text: str, vocab: list[str]) -> tuple[list[str], str]:
+    """A tagger reply → (names, error): SELECT-ONLY. Every name goes through
+    norm_tag, anything the vocabulary does not carry is DROPPED, the rest are
+    de-duplicated and capped at TAGS_PER_JOB. Tolerates the same room a
+    parse_enhance_reply gives: a ``` fence, prose around the array, a JSON
+    array or a comma/newline list.
+
+    A reply that is not a list at all is the ERROR — the raw reply is quoted in
+    it and NOTHING from it reaches the store: the vocabulary stays
+    operator-owned (the doctrine POST /api/gen/jobs/tags is written under), so
+    a garbled reply can never write a string the panel did not already accept.
+    An empty vocabulary selects nothing."""
+    t = (text or "").strip()
+    fenced = _REPLY_FENCE_RE.match(t)
+    if fenced:
+        t = fenced.group(1).strip()
+    bad = "tag reply is not a list of tag names"
+    start, end = t.find("["), t.rfind("]")
+    entries: Any
+    if 0 <= start < end:
+        try:
+            entries = json.loads(t[start : end + 1])
+        except json.JSONDecodeError:
+            try:  # a trailing comma before the ] is formatting, not a new reply
+                entries = json.loads(re.sub(r",\s*(?=\])", "", t[start : end + 1]))
+            except json.JSONDecodeError:
+                entries = None
+        if not isinstance(entries, list):
+            return [], f"{bad} (reply: {t[:120]!r})"
+    elif "," in t or "\n" in t:
+        entries = re.split(r"[,\n]", t)
+    else:
+        return [], f"{bad} (reply: {t[:120]!r})"
+    allowed = set(vocab)
+    out: list[str] = []
+    for v in entries:
+        if not isinstance(v, str):
+            continue  # a number in the array is nothing to select
+        # a list marker or a quote around a name is formatting, not a tag
+        name = norm_tag(re.sub(r"^[\s\-•*#\"'`]+|[\s\-•*#\"'`]+$", "", v))
+        if name and name in allowed and name not in out:
+            out.append(name)
+    return out[:TAGS_PER_JOB], ""
+
+
+def autotag_due(job: dict[str, Any]) -> bool:
+    """May this record take a pass? MARKED (autotag is a dict that says
+    pending — null is "never marked", the only ineligible value), completed, an
+    image (a video is never tagged) and with room left: a job already at
+    TAGS_PER_JOB would have every selection dropped."""
+    at = job.get("autotag")
+    if not isinstance(at, dict) or at.get("state") != AUTOTAG_PENDING:
+        return False
+    if job.get("state") != COMPLETED or job.get("kind") != "image":
+        return False
+    return len(tag_list(job)) < TAGS_PER_JOB
+
+
+def tag_batch(jobs: dict[str, Any], cap: int, order: Optional[list[str]] = None) -> list[str]:
+    """The records due for a pass, oldest first, capped at ``cap`` — one batch
+    for the runner to claim (there is no per-request admission any more: the
+    barrier replaced it). ``order`` is the store's own order list (oldest
+    first); the dict's order stands in when the caller has none."""
+    ids = [
+        jid
+        for jid in (order if order is not None else jobs)
+        if jid in jobs and autotag_due(jobs[jid])
+    ]
+    return ids[:cap]
+
+
+def claim_autotag(jid: str, model: str = "") -> Optional[dict[str, Any]]:
+    """pending → running — the runner's claim, one critical section (like
+    claim_enhance): NO slot is claimed and no lane is touched, the record is
+    already terminal. The model name is stamped here so a record in flight says
+    who is tagging it. None when it is gone or no longer due. Call OUTSIDE
+    gen_lock()."""
+
+    def _m(job: dict[str, Any]) -> None:
+        if not autotag_due(job):
+            raise RuntimeError(f"{jid} is not due for a tag pass")
+        job["autotag"]["state"] = AUTOTAG_RUNNING
+        job["autotag"]["model"] = model
+
+    try:
+        return update_job(jid, _m)
+    except RuntimeError:
+        return None
+
+
+def mark_autotag(job: dict[str, Any]) -> dict[str, Any]:
+    """The MARK: pending, a previous failure and its clock cleared — the block a
+    record gets when someone asks for it to be tagged (the create-time stamp or
+    the batch endpoint's, which is the only way an OLD picture is tagged). The
+    provenance of an earlier pass stands until the new one overwrites it; a
+    record that was never marked gets the whole block, because null is not a
+    mark."""
+    at = job.get("autotag")
+    prev = at if isinstance(at, dict) else {}
+    return {**_new_autotag(), **prev, "state": AUTOTAG_PENDING, "at": None, "error": None}
+
+
+def drop_pending_autotag(job: dict[str, Any]) -> None:
+    """A job that will not complete has no picture coming to tag — its pending
+    mark would read as "tagging soon" forever, so it goes (null: never
+    marked). A landed pass (done/failed) stands: it is curation."""
+    at = job.get("autotag")
+    if isinstance(at, dict) and at["state"] == AUTOTAG_PENDING:
+        job["autotag"] = None
+
+
+def reconcile_autotag(jobs: dict[str, Any]) -> bool:
+    """running → pending over an in-memory store (the caller holds gen_lock()
+    and saves): the batch's tasks live in one process and a pass writes no
+    artifact, so what a restart found in flight is simply due again. Returns
+    whether anything changed."""
+    changed = False
+    for job in jobs.values():
+        at = job.get("autotag")
+        if isinstance(at, dict) and at.get("state") == AUTOTAG_RUNNING:
+            at["state"] = AUTOTAG_PENDING
+            changed = True
+    return changed
+
+
 # The settings key space, per level — the only two levels with a CLOSED key
 # set (a model / variant / purpose name below them is data validate_settings
 # checks against the fleet, not a key this merge could enumerate).
-SETTINGS_KEYS = ("purposes", "enhance", "negative", "gc_days")
+SETTINGS_KEYS = ("purposes", "enhance", "autotag", "negative", "gc_days")
 ENHANCE_KEYS = ("enabled", "prompts", "instance", "model")
+TAG_KEYS = ("enabled", "instance", "model")
+_CLOSED_KEYS = {"enhance": ENHANCE_KEYS, "autotag": TAG_KEYS}
 
 
 def merge_settings(
@@ -1362,7 +1594,7 @@ def merge_settings(
             if v is None:
                 out.pop(k, None)
             elif isinstance(v, dict):
-                out[k] = merge(out.get(k), v, path + ".", ENHANCE_KEYS if path == "enhance" else None)
+                out[k] = merge(out.get(k), v, path + ".", _CLOSED_KEYS.get(path))
             else:
                 out[k] = v
         return out
@@ -1478,6 +1710,24 @@ def validate_settings(
         else:
             out["enhance"]["instance"] = inst
             out["enhance"]["model"] = mdl
+    # autotag: the create-time default + the target the pass runs on — the same
+    # rule as the enhance target (a deployed gpu-* instance + one of its llm
+    # entries), and no prompt set: the instruction is the panel's
+    at_in = s.get("autotag", {})
+    if not isinstance(at_in, dict):
+        errors.append("autotag must be an object")
+    else:
+        out["autotag"]["enabled"] = bool(at_in.get("enabled", out["autotag"]["enabled"]))
+        inst = at_in.get("instance", out["autotag"]["instance"])
+        mdl = at_in.get("model", out["autotag"]["model"])
+        if not isinstance(inst, str) or inst not in instances:
+            errors.append(f"autotag.instance: {inst!r} is not a deployed gpu-* instance")
+        elif not isinstance(mdl, str) or mdl not in instances[inst]["llms"]:
+            hosted = ", ".join(instances[inst]["llms"]) or "none"
+            errors.append(f"autotag.model: {inst!r} hosts no llm model {mdl!r} (its llm entries: {hosted})")
+        else:
+            out["autotag"]["instance"] = inst
+            out["autotag"]["model"] = mdl
     # negative: model → bool — the composer's negative field (absent = the
     # kind's default, so only overrides are stored)
     neg_in = s.get("negative", out["negative"])

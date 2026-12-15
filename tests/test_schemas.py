@@ -13,6 +13,7 @@ import inspect
 import json
 import subprocess
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi import HTTPException, params
@@ -462,6 +463,20 @@ def test_gen_job_record_is_the_modeled_record(store):
     assert set(schemas.GenJob.model_fields) == set(job)
 
 
+def test_gen_autotag_block_is_the_modeled_pass(store):
+    """The pass rides the record (curation, not run state): null is "never
+    marked" and a marked one validates as the shape the runner writes."""
+    assert schemas.GenJob.model_validate(_record(store)).autotag is None
+    marked = _record(store)
+    marked["autotag"] = {"state": "done", "model": "Uncensored", "at": 1.0, "added": ["fox"], "error": None}
+    got = schemas.GenJob.model_validate(marked).autotag
+    assert (got.state, got.model, got.added) == ("done", "Uncensored", ["fox"])
+    # the contract's states ARE the module's — a new pass state fails here until
+    # the model names it too
+    assert set(get_args(schemas.GenAutotag.model_fields["state"].annotation)) == set(g.AUTOTAG_STATES)
+    assert "autotag" in g.JOB_CARD_FIELDS  # the modal reads the provenance off the card
+
+
 def test_gen_card_is_the_card_field_set(store):
     """The page projection: the modal-only fields are absent on the wire, so
     the model declares them optional (and the gen_jobs census guarantees the
@@ -520,7 +535,8 @@ def world(monkeypatch, tmp_path, store):
     settings_path.write_text(
         '{"purposes": {"image": "Krea2"}, "gc_days": 7, "negative": {"Vid": true},'
         ' "enhance": {"enabled": true, "instance": "gpu-writer", "model": "Writer",'
-        ' "prompts": {"Krea2": {"default": {"image": {"text": "rewrite", "json": false}}}}}}'
+        ' "prompts": {"Krea2": {"default": {"image": {"text": "rewrite", "json": false}}}}},'
+        ' "autotag": {"enabled": false, "instance": "gpu-writer", "model": "Writer"}}'
     )
     monkeypatch.setattr(g, "SETTINGS_PATH", settings_path)
     monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
@@ -557,6 +573,7 @@ def world(monkeypatch, tmp_path, store):
         "holds": p.live_holds(LIVE),
         "status": g.slot_status(slots, jobs, p.live_holds(LIVE), 2, ledger["reserved"]),
         "enhance_target": main._gen_enhance_target(g.load_settings(), instances),
+        "autotag_target": main._gen_autotag_target(g.load_settings(), instances),
     }
 
 
@@ -578,6 +595,7 @@ def test_gen_overview_payload_is_the_modeled_overview(world):
     assert [s.name for s in admin.slots] == [s.name for s in machine.slots] == ["gpu-gentp1a"]
     assert admin.slots[0].status.state == "running"  # the slot holds its card
     assert admin.enhance_target.ok and admin.enhance_target.instance == "gpu-writer"
+    assert admin.autotag_target.ok and admin.autotag_target.model == "Writer"
     assert admin.enhance.prompts["Krea2"]["default"]["image"].text == "rewrite"
     assert set(admin.models) == {"Krea2", "Vid"} and admin.models["Krea2"].mlen == 9500
     assert admin.counts.active == 2 and admin.counts.edit == 1

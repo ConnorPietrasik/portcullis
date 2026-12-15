@@ -2943,6 +2943,19 @@ button.jtag:hover {
   color: var(--red);
 }
 
+/* a chip the auto-tag pass contributed (the record's autotag.added) — what the
+   model selected stays told apart from what someone typed */
+.jtag.auto {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line-soft));
+}
+
+.jtag.auto em {
+  font-style: normal;
+  font-size: 9px;
+  opacity: 0.75;
+}
+
 /* the search box and its completion. The dropdown hangs off the box (the bar
    wraps, so it cannot be positioned against the page). */
 .qbox {

@@ -1,0 +1,48 @@
+[
+  { "name": "at-compose", "tab": "Gen", "wait": 2400 },
+  {
+    "name": "at-toggle",
+    "then": "(() => { const t = [...document.querySelectorAll('.railtail .tgl')].map(x => ({ label: x.textContent.trim(), on: x.className.includes(' on'), title: x.title })); return JSON.stringify(t) })()",
+    "full": true,
+    "wait": 500
+  },
+  {
+    "name": "at-video-hides-it",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'Minimax-H3-T2V'); sel.dispatchEvent(new Event('change',{bubbles:true})); return 'a video model reads no picture' })()",
+    "wait": 900,
+    "full": true
+  },
+  {
+    "name": "at-chips",
+    "then": "(() => { const sel=document.querySelector('.w-model select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,'Krea2'); sel.dispatchEvent(new Event('change',{bubbles:true})); return JSON.stringify([...document.querySelectorAll('.jc .jtag.auto')].slice(0,4).map(x => x.textContent)) })()",
+    "wait": 1200,
+    "full": true
+  },
+  {
+    "name": "at-modal",
+    "then": "(() => { const c=[...document.querySelectorAll('.jc')].find(x => x.querySelector('.jtag.auto')); c?.querySelector('.jbody')?.click(); return c ? 'opened ' + c.querySelector('.jid')?.textContent : 'no auto-tagged card on this page' })()",
+    "wait": 1600
+  },
+  {
+    "name": "at-failed",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); const c=[...document.querySelectorAll('.jc')].find(x => x.querySelector('.jid')?.textContent.trim() === '#000010'); c?.querySelector('.jbody')?.click(); return c ? 'the failed pass' : 'no failed pass on this page' })()",
+    "wait": 1600
+  },
+  {
+    "name": "at-settings",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); [...document.querySelectorAll('.bar > button')].find(b => b.textContent === 'settings')?.click(); return 'ok' })()",
+    "wait": 1500
+  },
+  {
+    "name": "at-batch",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); document.querySelector('.jobs-bar .selall')?.click(); return 'ok' })()",
+    "wait": 1000,
+    "full": true
+  },
+  {
+    "name": "at-batch-run",
+    "then": "(() => { const b=[...document.querySelectorAll('.selbar button')].find(x => x.textContent.trim() === 'auto-tag'); b?.click(); return b ? 'marked the selection: ' + b.title : 'no auto-tag button' })()",
+    "wait": 1600,
+    "full": true
+  }
+]

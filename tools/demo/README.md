@@ -88,11 +88,25 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
 #             the fix made in the same box, the modal's tag editor, and the
 #             selection's batch save
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-gallery.json
+#    gen-autotag — the AUTO-TAG post-pass: the composer's toggle (images only —
+#             a video model hides it), the ✦ auto chips on a card, the modal's
+#             pass row (who tagged it, what it added, and a FAILED pass with its
+#             reason + `tag again`), the two settings rows, and the selection's
+#             batch mark
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-autotag.json
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the
 # walk) · --scenario=file.json (above; --tabs is then ignored) ·
-# --w/--h/--dpr/--mobile (the viewport; a phone: --w=390 --h=844 --dpr=2 --mobile).
+# --w/--h/--dpr/--mobile (the viewport; a phone: --w=390 --h=844 --dpr=2 --mobile) ·
+# --out=DIR (where the PNGs land, default tools/demo/screens).
+#
+# SHOOT THE PAGES YOU CHANGED, NOT EVERY TAB. The shots are how a UI change gets
+# checked, so they are meant to stay — but the tour is a dozen PNGs and a
+# scenario writes one per step (two with `full`), so a dir shot on every change
+# buries the one you are looking for. Name the tab, or the scenario that covers
+# the change:
+node tools/demo/shot.mjs --tabs=Gen
 ```
 
 ## What it is (and isn't)
@@ -107,3 +121,7 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-gallery.json
   here (the Actions tab renders the names/summaries directly).
 - The demo values (fleet, cards, containers) mirror the compose file and the
   gpu-pool ledger in this repo, so screenshots match what the real box shows.
+- **The shots stay, so scope the run.** `screens*/` is gitignored and is how a UI
+  change gets verified — nothing here tidies up after you. Shoot the tab (or the
+  scenario) that covers the change instead of the tour: a dir full of the same
+  six tabs is how the one you changed stops getting found.

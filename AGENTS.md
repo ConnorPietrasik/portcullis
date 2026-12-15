@@ -16,7 +16,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * Radiance instances are started with `radiance --config`, so all instance settings are YAML config files in compose/gpu-configs/ — one per seat shape (`gpu-tp2.yaml` serves gpu-tp2/-1/-2, `gpu-gentp1.yaml` serves gentp1a/b, `gpu-gentp2.yaml` serves gentp2; tp4 and writer carry their own single-instance files); the compose block's mount is the service→config mapping (panel-do's gpu-fleet reports it to panel-api, doctor reads it — there is no name convention); fork a file when an instance diverges from its seat
 - `panel-api/`: FastAPI host service (systemd, user: panel; 172.17.0.1:8010 — the docker0 gateway IP, so containers on the edge network can connect directly by IP). Deployed to `/opt/panel-api` by `make api` (panel-api.service)
   * `main.py`: Metrics, container list, top processes (`/api/procs`), actions, LLM router (fallback to first instance that's up, order configurable in the Settings UI), job engine for image/video gen (`/api/gen` + `/machine/gen`)
-  * `gen_jobs.py`: Image/video gen job queue + settings logic: the per-slot claim + gen-phase caps + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), artifact GC
+  * `gen_jobs.py`: Image/video gen job queue + settings logic: the per-slot claim + gen-phase caps + the enhance cap (on the target), slot discovery from radiance configs, the off-slot enhance target (default: the `Writer` entry of the `gpu-writer` instance), the auto-tag post-pass (a record's `autotag` block — marked at create or by the batch endpoint, never backfilled; the reply is select-only against the store's vocabulary), artifact GC
   * `gpu_pool.py`: Per-instance GPU assignment and boot autostart from the panel's GPUs view: state in `gpu-pool.json` (ledger), projected to compose via `gpu-pool-override.yml`
   * `gpu_autostart.py`: GPU autostart script that runs as oneshot systemd service at boot
   * `drm.py`: drm card enumeration (card dirs + the AMD-GPU rule) shared by main.py's GPU metrics and the boot autostart's card count
@@ -52,7 +52,7 @@ One gated entrance to the host (Traefik), one privileged path through it (panel-
   * Details in RUNBOOK → GPU fleet
 - **Servitor** (RUNBOOK → Servitor)
 - After editing `compose/traefik/dynamic/*`: `tools/panel-hosts.sh` (on client machines — the server does it itself when `make update`)
-- Panel UI: Take a screenshot with `tools/demo` to make sure it looks good
+- Panel UI: Take a screenshot with `tools/demo` to make sure it looks good — of the pages you changed, not the tour (`--tabs=Gen`, or the scenario that covers the change; the shots stay in `tools/demo/screens/` and 200 unrelated ones bury the one you need)
 
 ## Gotchas
 

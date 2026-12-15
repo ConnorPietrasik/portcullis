@@ -35,6 +35,7 @@ import type {
   GenCondInput,
   GenEditInput,
   GenRowModel,
+  GenAutotag,
   GenInstance,
   GenActiveJob,
   GenJob,
@@ -420,12 +421,14 @@ interface Draft {
   vmode: GenVideoMode
   upscale: boolean // latent upscaler on (video models with one — LATENT_UPSCALES)
   enhance: boolean | null // null → the settings' default
+  /** auto-tag the finished picture (null → the settings' default) */
+  autotag: boolean | null
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
   saved: boolean // queue it pinned (the gallery's ★ — it outlives the GC)
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, variant: '', autoFit: false, saved: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, autotag: null, variant: '', autoFit: false, saved: false }
 
 function loadDraft(): Draft {
   try {
@@ -676,6 +679,7 @@ function GenBar({ o, onSettings, onTab }: { o: GenOverview; onSettings: () => vo
   const enh = o.active.filter(j => j.state === 'enhancing').length
   const queue = o.active.filter(j => j.state === 'queued').length
   const et = o.enhance_target
+  const at = o.autotag_target
   return (
     <div className="bar">
       <span className="grp">
@@ -732,6 +736,13 @@ function GenBar({ o, onSettings, onTab }: { o: GenOverview; onSettings: () => vo
         )}
       </span>
       <span className="sp" />
+      <button
+        className={`tgt${at.ok ? (at.running ? ' ok' : '') : ' err'}`}
+        onClick={onSettings}
+        title={at.ok ? `auto-tagging reads pictures on ${at.instance} · ${at.model}` : at.reason || 'auto-tag target misconfigured'}
+      >
+        auto-tag {at.ok ? `${at.model}${at.running ? '' : ' (asleep)'}` : '· broken'}
+      </button>
       <button
         className={`tgt${et.ok ? (et.running ? ' ok' : '') : ' err'}`}
         onClick={onSettings}
@@ -912,6 +923,11 @@ function Composer({
   // job's shape (pictures make it an edit), the variant the picked set
   const configured = !!resolved && !!pMode && promptSet(o, resolved, pMode, effVariant)
   const enhanceOn = draft.enhance ?? o.enhance.enabled
+  // the auto-tag post-pass: images only (a video has no picture to read tags
+  // from), and the target's own health gates the toggle the same way a missing
+  // prompt gates the enhancer's
+  const atTarget = o.autotag_target
+  const autotagOn = kind === 'image' && (draft.autotag ?? o.autotag.enabled) && atTarget.ok
   // this set's reply is the {positive, negative} JSON
   const replyJson = enhanceOn && configured && !!resolved && !!pMode && promptJson(o, resolved, pMode, effVariant)
 
@@ -1374,6 +1390,21 @@ function Composer({
             }
             onChange={v => patch({ enhance: v })}
           />
+          {kind === 'image' && (
+            <Toggle
+              label="auto-tag"
+              // honest state, like the enhancer's: a broken target would fail
+              // the pass, so the toggle cannot claim it
+              checked={autotagOn}
+              disabled={running || !atTarget.ok}
+              title={
+                atTarget.ok
+                  ? `after the picture exists, ${atTarget.model} SELECTS tags from the gallery's own vocabulary — batches of up to 4, and it yields the instance to anything waiting on it`
+                  : atTarget.reason || 'auto-tag target misconfigured'
+              }
+              onChange={v => patch({ autotag: v })}
+            />
+          )}
         </span>
       </div>
 
@@ -1704,18 +1735,18 @@ function SrcChip({ job }: { job: GenJob | GenJobCard }) {
 
 /** One tag on a card: the same name the modal's editor adds, and a click puts
  *  it in the search box — a bare word is a tag, so that is the query. */
-function TagChip({ name, onPick }: { name: string; onPick: (name: string) => void }) {
+function TagChip({ name, auto, onPick }: { name: string; auto?: boolean; onPick: (name: string) => void }) {
   return (
     <button
       type="button"
-      className="jtag"
-      title={`search for the ${name} tag`}
+      className={`jtag${auto ? ' auto' : ''}`}
+      title={`search for the ${name} tag${auto ? ' — the auto-tag pass added it' : ''}`}
       onClick={e => {
         e.stopPropagation()
         onPick(name)
       }}
     >
-      #{name}
+      {auto && <em>✦</em>}#{name}
     </button>
   )
 }
@@ -1815,7 +1846,7 @@ function JobCard({
         {tagsOf(job).length > 0 && (
           <div className="jtags" onClick={e => e.stopPropagation()}>
             {tagsOf(job).map(t => (
-              <TagChip key={t} name={t} onPick={onTag} />
+              <TagChip key={t} name={t} auto={(job.autotag?.added ?? []).includes(t)} onPick={onTag} />
             ))}
           </div>
         )}
@@ -1846,11 +1877,23 @@ function PromptBlock({ label, text, hint }: { label: string; text: string; hint?
   )
 }
 
+/** What the modal's footer button says for each pass state (null — never
+ *  marked — reads "tag now", which is the mark itself). */
+const AT_LABEL: Record<GenAutotag['state'], string> = {
+  pending: 'tagging soon…',
+  running: 'tagging…',
+  done: 'tag again',
+  failed: 'tag again',
+}
+
 /** The tags row: the job's own chips (✕ removes) and an input that adds one —
  *  the vocabulary it suggests is the store's own (`o.tags`, most used first), so
  *  there is no tag list anyone keeps by hand. A name is normalized the way the
  *  server does it (trim, lowercase, spaces to hyphens) before it is sent, and a
- *  repeat is a no-op there — the chip is simply already on. */
+ *  repeat is a no-op there — the chip is simply already on.
+ *
+ *  A chip a pass ADDED wears the auto mark (the record's `autotag.added`), so a
+ *  selection and a hand-typed name stay told apart. */
 function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
   job: GenJob | GenJobCard
   vocab: Record<string, number>
@@ -1860,6 +1903,7 @@ function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
 }) {
   const [val, setVal] = useState('')
   const have = tagsOf(job)
+  const auto = new Set(job.autotag?.added ?? [])
   const listId = `gen-tags-${job.id}`
   const submit = () => {
     const name = normTag(val)
@@ -1874,7 +1918,8 @@ function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
     <div className="mte">
       <div className="mchips">
         {have.map(t => (
-          <span className="jtag" key={t} title={`remove #${t}`}>
+          <span className={`jtag${auto.has(t) ? ' auto' : ''}`} key={t} title={auto.has(t) ? `remove #${t} — the auto-tag pass added it` : `remove #${t}`}>
+            {auto.has(t) && <em>✦</em>}
             #{t}
             <button type="button" disabled={busy} onClick={() => onRemove(t)}>
               ✕
@@ -1924,6 +1969,7 @@ function JobModal({
   onRemix,
   onSave,
   onRetag,
+  onAutotag,
 }: {
   job: GenJob | GenJobCard
   o: GenOverview
@@ -1939,6 +1985,8 @@ function JobModal({
   onRemix: (j: GenJob | GenJobCard) => void
   onSave: (on: boolean) => void
   onRetag: (add: string[], remove: string[]) => void
+  /** mark this picture for the auto-tag pass (the batch endpoint's single id) */
+  onAutotag: () => void
 }) {
   // The page's records are card projections (clipped prompt, no params) —
   // the modal is the one place a clip would be seen, so a TERMINAL job takes
@@ -2015,6 +2063,7 @@ function JobModal({
   const instruction = o.enhance.prompts[j.model]?.[jVariant]?.[jMode] ?? null
   const queueS = j.started_at != null ? j.started_at - j.created_at : null
   const runS = j.started_at != null && j.finished_at != null ? j.finished_at - j.started_at : null
+  const at = j.autotag ?? null  // null = never marked (nothing to retry, only to mark)
   // the before/after strip: the media the job worked from — an edit's pictures
   // (the mask last: it qualifies the first picture, it is not one), or a
   // conditioned video's frames / references / clip
@@ -2081,6 +2130,27 @@ function JobModal({
           <button onClick={() => onRemix(j)} title="load this prompt + settings into the composer">
             remix
           </button>
+          {j.kind === 'image' && (
+            <button
+              disabled={busy || !o.autotag_target.ok || at?.state === 'pending' || at?.state === 'running'}
+              onClick={() => onAutotag()}
+              title={
+                o.autotag_target.ok
+                  ? at?.state === 'pending'
+                    ? 'waiting for the runner’s next batch'
+                    : at?.state === 'running'
+                      ? 'a pass is running on it now'
+                      : at?.state === 'failed'
+                        ? `the last pass failed (${at.error || 'no reason given'}) — re-marking is the only retry`
+                        : at?.state === 'done'
+                          ? `tag it again on ${at.model || o.autotag_target.model}`
+                          : 'run the auto-tag pass: the target selects from the gallery’s own vocabulary'
+                  : o.autotag_target.reason || 'auto-tag target misconfigured'
+              }
+            >
+              {at ? AT_LABEL[at.state] : 'tag now'}
+            </button>
+          )}
         </>
       }
     >
@@ -2207,6 +2277,28 @@ function JobModal({
             </Row>
           )}
           {j.user && <Row k="by">{j.user}</Row>}
+          {at && (
+            <Row k="auto-tag">
+              {at.state === 'pending' && <span className="muted">waiting for the next batch</span>}
+              {at.state === 'running' && <span className="muted">running on {at.model}</span>}
+              {at.state === 'done' && (
+                <>
+                  {at.added.length ? at.added.map(t => `#${t}`).join(' ') : 'nothing applied'}
+                  <span className="muted">
+                    {' '}
+                    · {at.model} · {at.at ? relTime(Date.now(), at.at * 1000) : '—'}
+                  </span>
+                </>
+              )}
+              {/* a failed pass says why, and re-marking is the only retry — the
+                  record is already generated, so there is nothing to re-run for */}
+              {at.state === 'failed' && (
+                <span className="muted" title={at.error || ''}>
+                  failed — re-tag to retry
+                </span>
+              )}
+            </Row>
+          )}
           <div className="mtags">
             <span className="mk">tags</span>
             <TagEditor
@@ -2222,6 +2314,7 @@ function JobModal({
               {j.error}
             </div>
           )}
+          {at?.state === 'failed' && at.error && <div className="merr">auto-tag: {at.error}</div>}
         </div>
       </div>
     </Modal>
@@ -2239,6 +2332,9 @@ interface Form {
   prompts: GenPrompts
   enhanceInstance: string
   enhanceModel: string
+  autotagEnabled: boolean
+  autotagInstance: string
+  autotagModel: string
   negative: Record<string, boolean>
   gcDays: string
 }
@@ -2267,6 +2363,7 @@ function storedSettings(o: GenOverview): Record<string, unknown> {
   return structuredClone({
     purposes: o.purposes,
     enhance: o.enhance,
+    autotag: o.autotag,
     negative: o.negative,
     gc_days: o.gc_days,
   })
@@ -2307,6 +2404,9 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     prompts: pruneNoEditPrompts(o, o.enhance.prompts),
     enhanceInstance: o.enhance.instance,
     enhanceModel: o.enhance.model,
+    autotagEnabled: o.autotag.enabled,
+    autotagInstance: o.autotag.instance,
+    autotagModel: o.autotag.model,
     negative: { ...o.negative },
     gcDays: String(o.gc_days),
   })
@@ -2394,6 +2494,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
     ? modesOf(editing).filter(mk => (form.prompts[copySrc.model]?.[copySrc.variant]?.[mk]?.text ?? '').trim() !== '')
     : []
   const target = o.instances.find((i: GenInstance) => i.name === form.enhanceInstance)
+  const atTarget = o.instances.find((i: GenInstance) => i.name === form.autotagInstance)
 
   /** merge a text or json edit into the mode's entry (they belong to one prompt) */
   function setPrompt(m: string, v: string, mode: string, patch: Partial<GenPrompt>) {
@@ -2460,6 +2561,11 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
         prompts: clean,
         instance: form.enhanceInstance,
         model: form.enhanceModel,
+      },
+      autotag: {
+        enabled: form.autotagEnabled,
+        instance: form.autotagInstance,
+        model: form.autotagModel,
       },
       // only the overrides (absent = the kind's default): the flag that
       // DIFFERS from the kind's default — false for an image model (offered
@@ -2647,6 +2753,52 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
             </select>
             <select value={form.enhanceModel} onChange={e => setForm({ ...form, enhanceModel: e.target.value })}>
               {(target?.llms ?? []).map(m => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </FRow>
+          <FRow
+            label="auto-tag by default"
+            hint={
+              'the create-time default only — a job can refuse it, and a marked old picture is ' +
+              'tagged whatever this says. It ships OFF: an upgrade never spends the target’s card ' +
+              'on its own'
+            }
+          >
+            <Toggle
+              label="on"
+              checked={form.autotagEnabled}
+              onChange={v => setForm({ ...form, autotagEnabled: v })}
+            />
+          </FRow>
+          <FRow
+            label="auto-tag on"
+            hint={
+              'selects from the gallery’s own vocabulary, in batches of up to 4 with a barrier ' +
+              'between them and a ~5 s quiet window, yielding the instance to anything running or ' +
+              'waiting on it — never started for a pass, so it shows as asleep when down'
+            }
+          >
+            <select
+              value={form.autotagInstance}
+              onChange={e => {
+                const inst = o.instances.find(i => i.name === e.target.value)
+                setForm({ ...form, autotagInstance: e.target.value, autotagModel: inst?.llms[0] ?? '' })
+              }}
+            >
+              {o.instances.map(i => (
+                <option key={i.name} value={i.name}>
+                  {i.display} ({i.name}){i.running ? '' : ' — down'}
+                </option>
+              ))}
+            </select>
+            <select
+              value={form.autotagModel}
+              onChange={e => setForm({ ...form, autotagModel: e.target.value })}
+            >
+              {(atTarget?.llms ?? []).map(m => (
                 <option key={m} value={m}>
                   {m}
                 </option>
@@ -3226,6 +3378,8 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       vmode: j.cond?.mode ?? 't2v',
       upscale: (p.latent_upscale ?? 0) > 1,
       enhance: j.enhance,
+      // the remix copies the ask, not the pass: the re-render decides for itself
+      autotag: null,
       variant: j.enhance_variant ?? '',
       autoFit: false,
       saved: false,
@@ -3309,11 +3463,12 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
     void pageRefresh()
   }
 
-  /** The two batch curation calls (the pin, the tags), one shape and one note:
-   *  the per-id answers are the server's — one bad id never aborts the rest —
-   *  so the note says what actually happened rather than guessing from the
-   *  selection. Both re-poll: the card's ★ and its chips come from the page. */
-  async function curation(path: 'save' | 'tags', ids: string[], body: Record<string, unknown>, verb: string) {
+  /** The three batch curation calls (the pin, the tags, the auto-tag mark),
+   *  one shape and one note: the per-id answers are the server's — one bad id
+   *  never aborts the rest — so the note says what actually happened rather
+   *  than guessing from the selection. All re-poll: the card's ★, its chips and
+   *  the pass's mark come from the page. */
+  async function curation(path: 'save' | 'tags' | 'autotag', ids: string[], body: Record<string, unknown>, verb: string) {
     const res: { r: { results: BatchMark[] } | null } = { r: null }
     const ok = await act(`${path}:${ids.join(',')}`, async () => {
       res.r = await api<{ results: BatchMark[] }>(`/gen/jobs/${path}`, {
@@ -3339,6 +3494,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
 
   const setSaved = (ids: string[], on: boolean) => curation('save', ids, { saved: on }, on ? 'kept' : 'unpinned')
   const retag = (ids: string[], add: string[], remove: string[]) => curation('tags', ids, { add, remove }, 'retagged')
+  const autotag = (ids: string[]) => curation('autotag', ids, {}, 'marked for tagging')
 
   if (poll.error) return <div className="banner err">gen: {poll.error}</div>
   if (!o) return <div className="banner">loading…</div>
@@ -3481,6 +3637,17 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
                   tag
                 </button>
               )}
+              <button
+                disabled={busy !== null}
+                onClick={() => void autotag([...sel])}
+                title={
+                  o.autotag_target.ok
+                    ? 'queue the selection for the auto-tag pass — it selects from the gallery’s own vocabulary (a picture still rendering is tagged once it finishes)'
+                    : o.autotag_target.reason || 'auto-tag target misconfigured'
+                }
+              >
+                auto-tag
+              </button>
               <button className="danger" disabled={busy !== null} onClick={() => setAsk({ ids: [...sel] })}>
                 delete
               </button>
@@ -3548,6 +3715,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
           onRemix={remix}
           onSave={on => setSaved([openJob.id], on)}
           onRetag={(add, remove) => retag([openJob.id], add, remove)}
+          onAutotag={() => void autotag([openJob.id])}
         />
       )}
 
@@ -3634,6 +3802,9 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // rewrite the UI never claimed
   const rewrite = !!pMode && !!resolved && promptSet(o, resolved, pMode, ev)
   if (draft.enhance !== null) body.enhance = draft.enhance && rewrite
+  // the auto-tag ask: images only (a video job's explicit true is a 400), and
+  // the payload must not claim a pass the target cannot run
+  if (draft.autotag !== null && kind === 'image') body.autotag = draft.autotag && o.autotag_target.ok
   // the auto-fit's mark — the claim carries no trust: create records
   // size_origin "fit" only when the size IS the fit it computes itself
   if (draft.autoFit && typeof params.size === 'string') body.fit = true

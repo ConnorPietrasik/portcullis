@@ -504,6 +504,10 @@ GEN_SETTINGS: dict = {
         "instance": "gpu-writer",
         "model": "Uncensored",
     },
+    # the post-pass: on for the demo (the real default is OFF — an upgrade must
+    # not spend the writer's card on its own), so the composer's checkbox and
+    # the seeded rows both show the feature
+    "autotag": {"enabled": True, "instance": "gpu-writer", "model": "Uncensored"},
     # the demo's NoctQ-V4 is unguided (a Qwen-Image 2.1 finetune) — the
     # composer's negative field stays hidden for it; SDXL-Turbo left the
     # fleet (like its stale prompt entry) — its flag shows as stale and
@@ -780,6 +784,8 @@ def mkjob(
     cond: tuple[str, int] | tuple[str, int, int] | None = None,
     saved: bool = False,
     tags: list[str] | None = None,
+    autotag: bool = False,
+    autotag_done: list[str] | None = None,
 ) -> dict:
     global SEQ
     SEQ += 1
@@ -814,7 +820,18 @@ def mkjob(
         "started_at": started if state not in ("queued", "enhancing") else None,
         "finished_at": started + took if state in ("completed", "failed", "canceled") else None,
         "saved": saved,
-        "tags": list(tags or []),
+        "tags": list(dict.fromkeys([*(tags or []), *(autotag_done or [])])),
+        # the post-pass this job asked for (None = never marked: no backfill)
+        "autotag": (
+            gen_jobs._new_autotag()
+            if autotag
+            else (
+                {**gen_jobs._new_autotag(gen_jobs.AUTOTAG_DONE), "model": "Uncensored",
+                 "at": started + took, "added": list(autotag_done)}
+                if autotag_done is not None
+                else None
+            )
+        ),
     }
     if edit:
         j["edit"] = put_inputs(jid, edit[0], edit[1], seed=SEQ)
@@ -1072,6 +1089,7 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
     out = {
         "purposes": {},
         "enhance": {"enabled": True, "prompts": {}, "instance": "gpu-writer", "model": "Writer"},
+        "autotag": {"enabled": True, "instance": "gpu-writer", "model": "Uncensored"},
         "negative": {},
         "gc_days": 14,
     }
@@ -1169,6 +1187,20 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
         else:
             out["enhance"]["instance"] = inst
             out["enhance"]["model"] = mdl
+    at_in = s.get("autotag", {})
+    if not isinstance(at_in, dict):
+        errors.append("autotag must be an object")
+    else:
+        out["autotag"]["enabled"] = bool(at_in.get("enabled", out["autotag"]["enabled"]))
+        inst = at_in.get("instance", out["autotag"]["instance"])
+        mdl = at_in.get("model", out["autotag"]["model"])
+        if not isinstance(inst, str) or inst != "gpu-writer":
+            errors.append(f"autotag.instance: {inst!r} is not a deployed gpu-* instance")
+        elif not isinstance(mdl, str) or mdl not in ("Writer", "Uncensored"):
+            errors.append(f"autotag.model: {inst!r} hosts no llm model {mdl!r} (its llm entries: Writer, Uncensored)")
+        else:
+            out["autotag"]["instance"] = inst
+            out["autotag"]["model"] = mdl
     neg_in = s.get("negative", out["negative"])
     if not isinstance(neg_in, dict):
         errors.append("negative must be an object (model name → true/false)")
@@ -1192,7 +1224,11 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
 def gen_seed() -> None:
     mkjob(IMAGE, "a lighthouse at dusk, oil painting", state="completed", ago=86400 * 3 + 900,
           enhanced="a lighthouse at dusk seen from the seawall, oil painting, impasto waves, warm lamp cutting cold blue haze, 35 mm, golden hour",
-          params={"size": "1024x1024", "seed": 7}, saved=True, tags=["landscape", "golden-hour"])
+          params={"size": "1024x1024", "seed": 7}, saved=True, tags=["landscape", "golden-hour"],
+          # the post-pass already ran on it: the vocabulary it selected is on
+          # the record, and `added` says which names IT contributed (the chips
+          # wear the auto mark)
+          autotag_done=["landscape", "golden-hour"])
     mkjob(VIDEO, PINE, state="completed", ago=86400 * 2 + 120, tags=["fox", "snow"],
           enhanced="a red fox trots through a snowy pine forest, low morning sun raking the trunks, snow spraying under its paws, handheld tracking shot at fox height, 35 mm, shallow depth of field; soundscape: wind in the branches, snow crunching, distant jays",
           params={"size": "1344x768", "seconds": 5, "seed": 21})
@@ -1204,7 +1240,8 @@ def gen_seed() -> None:
           error="image generation failed: HTTP 400: size 2400x2400 exceeds the model's 2048x2048 (16384 latent tokens)",
           params={"size": "2400x2400", "seed": 9}, enhance=False)
     mkjob(IMAGE, "a copper teapot, product shot, softbox light", state="completed", ago=3600 * 20,
-          params={"size": "1536x1024", "seed": 500}, enhance=False, tags=["product"])
+          params={"size": "1536x1024", "seed": 500}, enhance=False, tags=["product"],
+          autotag_done=["product", "cinematic"])
     mkjob(VIDEO, PINE + " (vertical)", state="canceled", ago=3600 * 6,
           error="canceled", params={"size": "768x1344", "seconds": 10, "seed": 12})
     mkjob(IMAGE, "a workshop bench at 6 am, dust in the light", state="completed", ago=3600 * 5,
@@ -1212,9 +1249,20 @@ def gen_seed() -> None:
           enhanced="a carpenter's workshop bench at 6 am, hand tools laid out, dust motes in a low window shaft of light, 50 mm, natural light, muted warm grade, quiet",
           params={"size": "1536x1024", "seed": 88})
     mkjob(IMAGE, "an aurora over a frozen lake, reflections", state="completed", ago=3600 * 4,
-          saved=True, tags=["landscape", "night"],
+          saved=True, tags=["landscape", "night"], autotag_done=["landscape", "night"],
           enhanced="an aurora over a frozen lake, green and violet curtains mirrored in clear ice, foreground of cracked ice, 14 mm, long exposure, deep blue night, crisp",
           params={"size": "1344x768", "seed": 31337})
+    # a pass that FAILED — the reply was not a list, so nothing was stored and
+    # the record says why (re-marking is the only retry: there is no automatic
+    # one, the picture is already generated)
+    failed_pass = mkjob(IMAGE, "a fisherman mending a net at the harbour wall", state="completed", ago=3600 * 7,
+                        params={"size": "1344x768", "seed": 606}, autotag=True)
+    failed_pass["autotag"] = {
+        **gen_jobs._new_autotag(gen_jobs.AUTOTAG_FAILED),
+        "model": "Uncensored",
+        "at": NOW - 3600 * 6,
+        "error": "tag reply is not a list of tag names (reply: 'a weathered fisherman mends a net, warm light')",
+    }
     # the EDIT rows: each record carries the picture it read (before/after,
     # archive) under the real names
     mkjob(EDIT, "put a red knitted scarf on the fox", state="completed", ago=3600 * 3 + 900,
@@ -1292,7 +1340,7 @@ def gen_seed() -> None:
           slot="gpu-gentp2", progress=57)
     mkjob(IMAGE, "a bowl of blood oranges on marble", state="queued", ago=70,
           negative="mould, flies, plastic fruit",
-          params={"size": "1024x1024", "seed": 900})
+          params={"size": "1024x1024", "seed": 900}, autotag=True)
     enh = mkjob(IMAGE, "a crow on a snow-covered fence, winter morning", state="enhancing", ago=25,
                 params={"size": "1344x768", "seed": -1})
     STAGE[enh["id"]] = time.time() - 1.0  # mid-rewrite when the first poll lands
@@ -1425,7 +1473,35 @@ def gen_advance() -> None:
                 j["progress"] = max(0, int(p))
 
 
+def mock_tag_select(j: dict, vocab: dict) -> list[str]:
+    """The canned selection — SELECT-ONLY, like the real parse_tag_reply: names
+    out of the store's own vocabulary, and only the ones the prompt actually
+    mentions (a pass that finds nothing adds nothing, which is what the real
+    instruction asks for). The words are canned here; the real pass asks the
+    target and normalizes whatever comes back through the same rule."""
+    have = tag_list(j)
+    text = j["prompt"].lower()
+    hits = [t for t in vocab if t not in have and (t in text or t.replace("-", " ") in text)]
+    return hits[:3]
+
+
+def gen_autotag_pass(now: float, vocab: dict) -> None:
+    """The post-pass, simulated: a MARKED picture waits a beat (the runner's own
+    clock — it never runs while something is in flight, and the demo's queue is
+    never idle), then the selection lands on the record. The job keeps its
+    `completed` state throughout: a pass writes curation, not run state."""
+    for j in JOBS.values():
+        at = j.get("autotag")
+        if not gen_jobs.autotag_due(j) or now - (j.get("finished_at") or now) < 4:
+            continue
+        names = mock_tag_select(j, vocab)
+        keep = tag_list(j) + [n for n in names if n not in tag_list(j)]
+        j["tags"] = keep[: gen_jobs.TAGS_PER_JOB]
+        at.update(state=gen_jobs.AUTOTAG_DONE, model=GEN_SETTINGS["autotag"]["model"], at=now, added=names, error=None)
+
+
 def gen_view() -> dict:
+    now = time.time()
     with GEN_LOCK:
         gen_advance()
         jobs = [JOBS[i] for i in ORDER if i in JOBS]
@@ -1444,6 +1520,7 @@ def gen_view() -> dict:
         for j in jobs:
             for t in tag_list(j):
                 vocab[t] = vocab.get(t, 0) + 1
+        gen_autotag_pass(now, dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))))
         busy = {j["slot"] for j in JOBS.values() if j["state"] in ("starting", "loading", "running")}
     # a down instance has no live container — the real instance rows carry
     # container=None + ip="" in that case (the ip comes from the container)
@@ -1494,6 +1571,10 @@ def gen_view() -> dict:
             "instance": GEN_SETTINGS["enhance"]["instance"], "model": GEN_SETTINGS["enhance"]["model"],
             "running": True, "ip": "172.18.0.6", "ok": True, "reason": "",
         },
+        "autotag_target": {
+            "instance": GEN_SETTINGS["autotag"]["instance"], "model": GEN_SETTINGS["autotag"]["model"],
+            "running": True, "ip": "172.18.0.6", "ok": True, "reason": "",
+        },
         "active": active,
         "counts": counts,
         "models": gen_models(),
@@ -1501,6 +1582,7 @@ def gen_view() -> dict:
         "row_model": {"row_px": ROW_PX, "ref_rows": REF_ROWS, "prompt_rows": PROMPT_ROWS},
         "purposes": GEN_SETTINGS["purposes"],
         "enhance": GEN_SETTINGS["enhance"],
+        "autotag": GEN_SETTINGS["autotag"],
         "negative": GEN_SETTINGS["negative"],
         "gc_days": GEN_SETTINGS["gc_days"],
         "tags": dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))[:GEN_TAG_VOCAB]),
@@ -1664,6 +1746,14 @@ def gen_create(body: dict) -> dict:
     tags, tag_err = coerce_tags(body.get("tags") or [])
     if tag_err:
         raise ValueError(tag_err)
+    # the auto-tag ask: absent → the settings' default, an explicit true on a
+    # video is a 400 (the settings' default just skips)
+    autotag_in = body.get("autotag")
+    autotag = bool(autotag_in) if autotag_in is not None else bool(GEN_SETTINGS["autotag"]["enabled"])
+    if autotag and kind != "image":
+        if autotag_in is True:
+            raise ValueError(f"autotag: {model!r} is a video model — auto-tagging reads a picture")
+        autotag = False
     saved = body.get("saved") is True
     # the media door, in the real endpoint's order (cond_parts is stored on the record)
     vmode = (body.get("mode") or "t2v").strip().lower()
@@ -1846,6 +1936,7 @@ def gen_create(body: dict) -> dict:
             enhance_variant=variant,
             saved=saved,
             tags=tags,
+            autotag=autotag,
         )
         if parsed:
             j["edit" if not cond else "cond"] = mock_media_store(
@@ -1887,6 +1978,31 @@ def gen_mark(ids: list[str], saved: bool | None, add: list[str], remove: list[st
     return out
 
 
+def gen_autotag_mark(ids: list[str]) -> list[dict]:
+    """The marking batch — the only way an OLD picture is ever tagged (the
+    settings' toggle decides what NEW jobs are stamped with, and nothing else).
+    A queued or in-flight job is markable — it simply isn't due until it
+    completes, like the real autotag_due; a failed or canceled one is refused."""
+    out: list[dict] = []
+    with GEN_LOCK:
+        for jid in ids:
+            j = JOBS.get(jid)
+            if not j:
+                out.append({"id": jid, "ok": False, "error": "no such job"})
+                continue
+            if j.get("kind") != "image":
+                out.append({"id": jid, "ok": False,
+                            "error": f"autotag: {j.get('model')!r} is a video model — auto-tagging reads a picture"})
+                continue
+            if j.get("state") in ("failed", "canceled"):
+                out.append({"id": jid, "ok": False,
+                            "error": f"autotag: the job {j.get('state')} — auto-tagging reads a finished picture"})
+                continue
+            j["autotag"] = gen_jobs.mark_autotag(j)
+            out.append({"id": jid, "ok": True, "autotag": j["autotag"]})
+    return out
+
+
 def gen_remove(jid: str) -> str:
     with GEN_LOCK:
         j = JOBS.get(jid)
@@ -1901,6 +2017,7 @@ def gen_remove(jid: str) -> str:
                     del ARTS[name]
             return "deleted"
         j.update({"state": "canceled", "error": "canceled", "finished_at": time.time(), "progress": None})
+        gen_jobs.drop_pending_autotag(j)  # no picture is coming to tag
         STAGE.pop(jid, None)
         return "canceled"
 
@@ -2276,6 +2393,11 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("nothing to do: send add and/or remove")
                     out = gen_mark(ids, None, add, drop)
                 self._json({"results": out})
+            elif p == "/api/gen/jobs/autotag":
+                ids = list(dict.fromkeys(body.get("ids", [])))
+                if not ids:
+                    raise ValueError("no job ids")
+                self._json({"results": gen_autotag_mark(ids)})
             elif p == "/api/gen/jobs/remove":
                 # like the real endpoint: every id gets an answer (unknown
                 # ones fail per id) — nothing is dropped silently

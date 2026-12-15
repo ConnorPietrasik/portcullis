@@ -84,12 +84,14 @@ async def lifespan(_app: FastAPI):
     _gen_reap_stale()
     probe = asyncio.create_task(_llm_probe_loop())
     gen_engine = asyncio.create_task(_gen_engine_loop())
+    tagger = asyncio.create_task(_gen_tag_runner())
     try:
         yield
     finally:
         probe.cancel()
         gen_engine.cancel()
-        for t in (probe, gen_engine):
+        tagger.cancel()
+        for t in (probe, gen_engine, tagger):
             try:
                 await t  # let the in-flight cycle finish cancelling before closing its client
             except asyncio.CancelledError:
@@ -2466,6 +2468,7 @@ def _gen_world() -> dict[str, Any]:
     instances = gen_jobs.build_instances(defs, live, ledger, ips)
     slots = gen_jobs.build_slots(instances)
     store = gen_jobs.load_jobs()
+    settings = gen_jobs.load_settings()
     holds = gpu_pool.live_holds(live)
     # Lane math: pool size (0 in dev — no /sys, engine off) + the reservation
     # fence (a card reserved for another service is not free — the free-grab
@@ -2482,7 +2485,8 @@ def _gen_world() -> dict[str, Any]:
         "jobs": store["jobs"],
         "holds": holds,
         "status": gen_jobs.slot_status(slots, store["jobs"], holds, cards_total, ledger["reserved"]),
-        "enhance_target": _gen_enhance_target(gen_jobs.load_settings(), instances),
+        "enhance_target": _gen_enhance_target(settings, instances),
+        "autotag_target": _gen_autotag_target(settings, instances),
     }
 
 
@@ -2498,6 +2502,28 @@ def _gen_enhance_target(settings: dict[str, Any], instances: dict[str, Any]) -> 
     row = instances.get(inst)
     if row is None:
         out["reason"] = f"enhance target {inst!r} is not a deployed gpu-* instance (Gen settings)"
+        return out
+    out["running"], out["ip"] = row["running"], row["ip"]
+    if model not in row["llms"]:
+        hosted = ", ".join(row["llms"]) or "none"
+        out["reason"] = f"{inst} hosts no llm model {model!r} (its llm entries: {hosted} — Gen settings)"
+        return out
+    out["ok"] = True
+    return out
+
+
+def _gen_autotag_target(settings: dict[str, Any], instances: dict[str, Any]) -> dict[str, Any]:
+    """The settings' auto-tag target resolved against the current fleet (default:
+    gpu-writer's "Uncensored" entry) — the enhance target's rule, its own
+    settings pair. ``ok`` False carries a user-ready reason: an explicit
+    ``autotag: true`` 400s at the door on it."""
+    a = settings.get("autotag") or {}
+    inst = a.get("instance") or "gpu-writer"
+    model = a.get("model") or "Uncensored"
+    out: dict[str, Any] = {"instance": inst, "model": model, "running": False, "ip": "", "ok": False, "reason": ""}
+    row = instances.get(inst)
+    if row is None:
+        out["reason"] = f"auto-tag target {inst!r} is not a deployed gpu-* instance (Gen settings)"
         return out
     out["running"], out["ip"] = row["running"], row["ip"]
     if model not in row["llms"]:
@@ -2546,6 +2572,8 @@ async def _gen_mark(jid: str, **fields: Any) -> Optional[dict[str, Any]]:
         if job["state"] in gen_jobs.TERMINAL_STATES:
             return
         job.update(fields)
+        if job["state"] in (gen_jobs.FAILED, gen_jobs.CANCELED):
+            gen_jobs.drop_pending_autotag(job)  # no picture is coming to tag
 
     return await asyncio.to_thread(gen_jobs.update_job, jid, _m)
 
@@ -2571,17 +2599,21 @@ def _gen_requeue(jid: str, reason: str) -> None:
 def _gen_reap_stale() -> None:
     """Startup: no in-flight tasks exist in this process — every in-flight
     record is orphaned (the arms are gen_jobs.reconcile_taskless, shared
-    with the tick's orphan sweep)."""
+    with the tick's orphan sweep). A tag pass in flight is re-queued the same
+    way (gen_jobs.reconcile_autotag): its barrier's tasks died with the
+    process and a pass writes no artifact."""
     now = time.time()
     with gen_jobs.gen_lock():
         store = gen_jobs.load_jobs()
-        if gen_jobs.reconcile_taskless(
+        changed = gen_jobs.reconcile_taskless(
             store["jobs"],
             frozenset(),
             now,
             "panel-api restarted mid-job",
             "panel-api restarted before the gen request — re-queued",
-        ):
+        )
+        changed = gen_jobs.reconcile_autotag(store["jobs"]) or changed
+        if changed:
             gen_jobs.save_jobs(store)
 
 
@@ -2798,20 +2830,27 @@ async def _gen_enhance_call(
             ],
         },
     )
-    if r.status_code >= 400:
-        raise _GenError(f"enhancement failed: HTTP {r.status_code}: {r.text[:300]}")
-    try:
-        out = r.json()["choices"][0]["message"]["content"].strip()
-    except (KeyError, IndexError, ValueError):
-        raise _GenError("enhancement: unexpected response shape") from None
-    if not out:
-        raise _GenError("enhancement: empty response")
+    out = _gen_chat_reply(r, "enhancement")
     if not want_json:
         return out, None
     try:
         return gen_jobs.parse_enhance_reply(out)
     except ValueError as e:
         raise _GenError(str(e)) from None
+
+
+def _gen_chat_reply(r: httpx.Response, what: str) -> str:
+    """The text of one non-streaming chat completion (the enhancer's and the
+    tagger's answer the same shape), _GenError when there is none."""
+    if r.status_code >= 400:
+        raise _GenError(f"{what} failed: HTTP {r.status_code}: {r.text[:300]}")
+    try:
+        out = r.json()["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, ValueError):
+        raise _GenError(f"{what}: unexpected response shape") from None
+    if not out:
+        raise _GenError(f"{what}: empty response")
+    return out
 
 
 def _gen_negative(job: dict[str, Any]) -> Optional[str]:
@@ -3870,6 +3909,247 @@ async def _gen_engine_loop() -> None:
                 print(f"gen capability pass failed: {type(e).__name__}: {e}", flush=True)
 
 
+# ── auto-tagging (the post-pass) ──
+# One long-lived task, not a per-job task with a shared cap: the barrier needs
+# one owner. It stays OUT of _gen_tick on purpose — the tick is what the
+# engine loop's idle fast-path protects, and a drained queue with tags pending
+# would resurrect two panel-do spawns every 2 s. So the runner reads only the
+# local state files until there is a batch to claim, and builds the world then.
+
+_gen_tag_defer_at: float = 0.0  # earliest the next cycle may build the world after a target-state deferral
+_gen_tag_log_at: float = 0.0
+_gen_tag_cached: tuple[float, dict[str, Any]] = (0.0, {})  # (expiry, the resolved target)
+
+
+async def _gen_tag_resolve() -> dict[str, Any]:
+    """The auto-tag target, resolved at most once per GEN_TAG_TARGET_S: a busy
+    target must not resurrect a world build (a panel-do spawn) every pass
+    clock — the gate keeps probing the cached ip, and the expiry re-resolves
+    it (an instance that came or went in between is answered at the next
+    resolution, like every other deferral)."""
+    global _gen_tag_cached
+    now = time.time()
+    if _gen_tag_cached[0] <= now:
+        _gen_tag_cached = (now + gen_jobs.GEN_TAG_TARGET_S, (await asyncio.to_thread(_gen_world))["autotag_target"])
+    return _gen_tag_cached[1]
+
+
+def _gen_tag_log(msg: str) -> None:
+    """A deferral's reason, a minute at most — a backlog waiting on the target
+    is the operator's business, not a per-cycle stream."""
+    global _gen_tag_log_at
+    now = time.time()
+    if now - _gen_tag_log_at >= 60.0:
+        _gen_tag_log_at = now
+        print(f"gen tag pass deferred: {msg}", flush=True)
+
+
+def _gen_tag_gate(health: Any, text: str, model: str) -> tuple[bool, str]:
+    """THE YIELD RULE, as a pure predicate over one /health body and one
+    /metrics scrape: BUSY when an entry is loading (its own or a sibling's —
+    the card is held either way), or when anything is running or waiting on the
+    instance (radiance's own count — chat pinned to it, the router, an in-flight
+    enhance all report there). A COLD target is not busy: the first request
+    cold-loads it, which is a cost, not a conflict.
+
+    What it is NOT protecting is swap thrash (radiance handles those); what it
+    protects is HOLDING the instance while real work waits for the card."""
+    states = health.get("models") if isinstance(health, dict) else None
+    if isinstance(states, dict):
+        if states.get(model) == "loading":
+            return True, f"{model} is loading"
+        if any(v == "loading" for v in states.values()):
+            return True, "the target is loading another model"
+    run, wait = gen_jobs.parse_busy_metrics(text)
+    if run or wait:
+        return True, f"{run} running + {wait} waiting on the target"
+    return False, ""
+
+
+async def _gen_tag_busy(ip: str, model: str) -> tuple[bool, str]:
+    """The gate over the wire. A scrape that fails (the instance down or
+    unreachable) means DO NOT CLAIM, never claim: the runner defers to the next
+    clock tick."""
+    t = httpx.Timeout(10.0, connect=5.0, pool=5.0)
+    try:
+        h = await _gen_http.get(f"http://{ip}:8000/health", timeout=t)
+        m = await _gen_http.get(f"http://{ip}:8000/metrics", headers=_gen_auth(), timeout=t)
+        if m.status_code >= 400:
+            return True, f"the target's /metrics answered {m.status_code}"
+        health: Any = None
+        try:
+            health = h.json()
+        except ValueError:
+            pass  # /health 503s while a model loads and still carries the body
+    except (httpx.HTTPError, ValueError) as e:
+        return True, f"the target did not answer ({type(e).__name__})"
+    return _gen_tag_gate(health, m.text, model)
+
+
+def _gen_tag_picture(job: dict[str, Any]) -> tuple[bytes, str]:
+    """The picture the tagger is handed: the artifact's THUMB first (640 px
+    webp — a fraction of a multi-MiB PNG and plenty to select names from), the
+    full artifact when there is none. (b"", "") when neither is on disk: the age
+    GC took it."""
+    art = job.get("artifact") or {}
+    for key, mime in (("thumb", "image/webp"), ("url", art.get("mime") or "application/octet-stream")):
+        url = art.get(key)
+        if not isinstance(url, str) or not url:
+            continue
+        try:
+            return (GEN_ARTIFACT_DIR / url.rsplit("/", 1)[-1]).read_bytes(), mime
+        except OSError:
+            continue
+    return b"", ""
+
+
+async def _gen_tag_call(base: str, model: str, vocab: list[str], data: bytes, mime: str) -> str:
+    """One non-streaming completion asking the target to SELECT from the
+    vocabulary — the picture as a vision part, gen_jobs.AUTOTAG_INSTRUCTION as
+    the system message. No timeout, on the same unbounded client as the
+    enhancer's: radiance is slow, not stalled, and a timeout would fail good
+    work. The reply is the raw text — gen_jobs.parse_tag_reply is the contract."""
+    payload = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+    r = await _gen_http.post(
+        f"{base}/v1/chat/completions",
+        headers=_gen_auth(),
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": gen_jobs.autotag_instruction(vocab)},
+                {"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": payload}},
+                    {"type": "text", "text": "select the tags that apply"},
+                ]},
+            ],
+        },
+    )
+    return _gen_chat_reply(r, "tagging")
+
+
+async def _gen_tag_one(jid: str, base: str, target: dict[str, Any], vocab: list[str]) -> None:
+    """One batch member: read the picture → the selection → parse and write in
+    ONE critical section (state, provenance and the names merged into ``tags``,
+    filling the remaining slots and never evicting a hand-typed one).
+
+    NO AUTOMATIC RETRY — the contrast with enhancement is deliberate: there a
+    failure fails the job, here the picture is already generated, and a retry
+    loop on a permanently bad reply would burn the target's card forever.
+    Re-marking the job is the retry; a restart re-queues the pass."""
+    model = target["model"]
+
+    async def _fail(error: str) -> None:
+        def _m(job: dict[str, Any]) -> None:
+            at = job.get("autotag")
+            if isinstance(at, dict) and at["state"] == gen_jobs.AUTOTAG_RUNNING:
+                at.update(state=gen_jobs.AUTOTAG_FAILED, model=model, at=time.time(), error=error[:500])
+
+        await asyncio.to_thread(gen_jobs.update_job, jid, _m)
+
+    try:
+        job = await asyncio.to_thread(gen_jobs.get_job, jid)
+        if job is None:
+            return  # deleted mid-batch
+        data, mime = await asyncio.to_thread(_gen_tag_picture, job)
+        if not data:
+            await _fail("the picture is gone — the age GC took it, or it was never stored")
+            return
+        out = await _gen_await_request(_gen_tag_call(base, model, vocab, data, mime), jid)
+        names, err = gen_jobs.parse_tag_reply(out, vocab)
+        if err:
+            await _fail(err)
+            return
+
+        def _m(job2: dict[str, Any]) -> None:
+            at = job2.get("autotag")
+            if not isinstance(at, dict) or at["state"] != gen_jobs.AUTOTAG_RUNNING:
+                return
+            have = gen_jobs.tag_list(job2)
+            # clipped to the room left: the merge is all-or-nothing over the
+            # cap, so a selection larger than the slots would drop whole
+            add = [n for n in names if n not in have][: max(0, gen_jobs.TAGS_PER_JOB - len(have))]
+            merged, why = gen_jobs.apply_tag_delta(have, add, [])
+            if not why:
+                job2["tags"] = merged
+                at["added"] = add
+            at.update(state=gen_jobs.AUTOTAG_DONE, model=model, at=time.time(), error=None)
+
+        await asyncio.to_thread(gen_jobs.update_job, jid, _m)
+    except _JobCanceled:
+        return  # the record was deleted — the dropped request is the point
+    except _GenError as e:
+        await _fail(str(e))
+    except Exception as e:  # one bad picture never sinks the batch
+        await _fail(f"internal: {type(e).__name__}: {e}")
+
+
+async def _gen_tag_once() -> bool:
+    """One cycle: claim a batch when there is one and the target is quiet, run it
+    to the barrier, and answer whether it RAN — the runner's clock is that
+    answer (a batch is followed by the quiet window, a deferral by the pass
+    clock). Every deferral records nothing: a record waits for the target, it is
+    never failed by one."""
+    global _gen_tag_defer_at
+    store = await asyncio.to_thread(gen_jobs.load_jobs)
+    due = gen_jobs.tag_batch(store["jobs"], gen_jobs.GEN_AUTOTAG_CAP, store["order"])
+    # everything up to the world below reads the local state files only: with
+    # nothing pending (or nothing to select from) a cycle costs no panel-do spawn
+    if not due:
+        return False  # the settings' toggle is NOT read here — it only decides what a new job is stamped with
+    vocab = list(_gen_tag_vocab(list(store["jobs"].values())))[:GEN_TAG_VOCAB]
+    if not vocab:
+        _gen_tag_log(f"{len(due)} marked records wait on an empty vocabulary")
+        return False
+    # a target that cannot take a batch (misconfigured, asleep) holds for
+    # GEN_TAG_TARGET_S: its deferral would otherwise spawn panel-do every pass clock
+    if time.time() < _gen_tag_defer_at:
+        return False
+    target = await _gen_tag_resolve()
+    if not target["ok"]:
+        _gen_tag_defer_at = time.time() + gen_jobs.GEN_TAG_TARGET_S
+        _gen_tag_log(target["reason"])
+        return False  # a settings drift — the clock tick past the hold retries
+    if not (target["running"] and target["ip"]):
+        # never STARTED for this: the enhance phase starts its own target because
+        # a job is BLOCKED without it — tagging is not
+        _gen_tag_defer_at = time.time() + gen_jobs.GEN_TAG_TARGET_S
+        _gen_tag_log(f"{target['instance']} is not running — the runner never starts it")
+        return False
+    busy, why = await _gen_tag_busy(target["ip"], target["model"])
+    if busy:
+        _gen_tag_log(why or "the target is busy")
+        return False  # something is running or waiting on the target — radiance has first claim
+    claimed = [
+        jid
+        for jid in due
+        if (await asyncio.to_thread(gen_jobs.claim_autotag, jid, target["model"])) is not None
+    ]
+    if not claimed:
+        return False  # lost every claim (the records were deleted in the window)
+    # the barrier: one task per record, gathered so a single failure lands on its
+    # own record and never aborts the batch
+    await asyncio.gather(*(_gen_tag_one(jid, f"http://{target['ip']}:8000", target, vocab) for jid in claimed))
+    return True
+
+
+async def _gen_tag_runner() -> None:
+    """The auto-tag loop around gen_jobs' two clocks: a batch of up to
+    GEN_AUTOTAG_CAP pending pictures, WAITED for, GEN_TAG_QUIET_S, then the gate
+    again before the next one; a deferral rides GEN_TAG_PASS_S. Never dies — a
+    bad cycle is logged, not raised.
+
+    The gate is read at BATCH BOUNDARIES ONLY, which is also what makes a
+    self-deadlock impossible: the runner's own requests can never gate the batch
+    that is running."""
+    while True:
+        try:
+            ran = await _gen_tag_once()
+        except Exception as e:  # logged, not fatal — the next cycle retries
+            print(f"gen tag pass failed: {type(e).__name__}: {e}", flush=True)
+            ran = False
+        await asyncio.sleep(gen_jobs.GEN_TAG_QUIET_S if ran else gen_jobs.GEN_TAG_PASS_S)
+
+
 # ── endpoints (admin-gated like the rest of the panel) ──
 
 
@@ -3947,6 +4227,15 @@ class GenJobBody(BaseModel):
         description="Tag names for the gallery's filters — lowercase slugs (letters, digits and "
         "hyphens, ≤32; spaces fold to hyphens), at most 8 per job. Editable later through "
         "POST /api/gen/jobs/tags.",
+    )
+    autotag: Optional[bool] = Field(
+        None,
+        description="Ask for the auto-tag post-pass: after the picture exists, a vision model "
+        "SELECTS tags from the store's own vocabulary and the record carries them (plus "
+        "`autotag.added`, which names what the pass contributed). Absent → the settings' default; "
+        "images only — an explicit true on a video is a 400, and so is one whose target is "
+        "misconfigured. Old pictures are never tagged unless they are MARKED "
+        "(POST /api/gen/jobs/autotag).",
     )
 
 
@@ -4065,15 +4354,30 @@ def _gen_conditional(inm: Optional[str], payload: dict[str, Any]) -> Response:
 # the slots it prices against, its own live jobs and the counts; the operator
 # STATE (the purpose map, the enhance prompts, the GC age), the tag vocabulary
 # (the operator's curation — its own jobs' tags ride the machine's page anyway)
-# and the fleet's llm-instance view (the enhance-target's pick) stay admin-only.
+# and the fleet's llm-instance view (the enhance- and auto-tag targets' pick) stay admin-only.
 MACHINE_OVERVIEW_KEYS = ("slots", "active", "counts", "models", "row_model")
-ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "negative", "gc_days", "instances", "enhance_target", "tags")
+ADMIN_ONLY_OVERVIEW_KEYS = (
+    "purposes", "enhance", "negative", "gc_days", "instances",
+    "enhance_target", "autotag", "autotag_target", "tags",
+)
 
 # The vocabulary's wire cap: tags are typed per job, so the list is bounded by
 # the store rather than by anything here — but a hand-tagged store should not
 # be able to grow the overview's body without limit (the page is the unit of
 # transfer). Most-used first, so the cut keeps the vocabulary that matters.
 GEN_TAG_VOCAB = 100
+
+
+def _gen_tag_vocab(jobs: list[dict[str, Any]]) -> dict[str, int]:
+    """name → how many records carry it, most used first. One derivation for
+    both readers — the overview's vocabulary (what the tag input suggests) and
+    the tagger's own (what the model is told to select from) — so there is no
+    second list anyone keeps."""
+    vocab: dict[str, int] = {}
+    for j in jobs:
+        for t in gen_jobs.tag_list(j):
+            vocab[t] = vocab.get(t, 0) + 1
+    return dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def _gen_overview_payload(
@@ -4085,10 +4389,7 @@ def _gen_overview_payload(
     jobs = [w["jobs"][i] for i in w["store"]["order"] if i in w["jobs"]]
     jobs = [j for j in jobs if gen_jobs.job_visible(j, who)]
     saved = [j for j in jobs if j.get("saved")]
-    vocab: dict[str, int] = {}
-    for j in jobs:
-        for t in gen_jobs.tag_list(j):
-            vocab[t] = vocab.get(t, 0) + 1
+    vocab = _gen_tag_vocab(jobs)
     # `eta_s` is DERIVED, not stored (the render tail's estimate, in memory):
     # the in-flight rows carry it, the cards and the single-job GETs never do
     active = [
@@ -4107,6 +4408,7 @@ def _gen_overview_payload(
             {k: v for k, v in row.items() if k != "paths"} for row in w["instances"].values() if row["llms"]
         ],
         "enhance_target": w["enhance_target"],
+        "autotag_target": w["autotag_target"],
         "active": active,
         # whole-store counts (the gallery's filter tabs) — counting is cheap,
         # the records are not what the wire needs
@@ -4122,7 +4424,7 @@ def _gen_overview_payload(
             # lifted for these, so a saved set is bounded by curation alone
             "saved_bytes": sum(((j.get("artifact") or {}).get("size") or 0) for j in saved),
         },
-        "tags": dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))[:GEN_TAG_VOCAB]),
+        "tags": dict(list(vocab.items())[:GEN_TAG_VOCAB]),
         "models": gen_jobs.known_models(w["slots"]),
         # the row model both sides price a pass with — one home, so the
         # chips and the routing can never disagree
@@ -4133,6 +4435,7 @@ def _gen_overview_payload(
         },
         "purposes": settings["purposes"],
         "enhance": settings["enhance"],
+        "autotag": settings["autotag"],
         "negative": settings["negative"],
         "gc_days": settings["gc_days"],
     }
@@ -4238,6 +4541,21 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
     et = w["enhance_target"]
     if enhance and not et["ok"]:
         raise HTTPException(400, et["reason"])
+    # the same two rules for the auto-tag post-pass: a job that asks for it gets
+    # a 400 when it cannot have it (a video has no picture to read tags from, a
+    # broken target would fail the pass), while the settings' default just skips.
+    # What is honored is STAMPED on the record here, so the toggle's later state
+    # neither erases it nor marks old jobs.
+    autotag = body.autotag if body.autotag is not None else settings["autotag"]["enabled"]
+    at = w["autotag_target"]
+    if autotag and kind != "image":
+        if body.autotag is True:
+            raise HTTPException(400, f"autotag: {model!r} is a video model — auto-tagging reads a picture")
+        autotag = False
+    elif autotag and not at["ok"]:
+        if body.autotag is True:
+            raise HTTPException(400, at["reason"])
+        autotag = False
     params = _gen_validate_params(kind, body.params)
     # The rest of the door: formats and sizes, plus the two checks radiance
     # would only answer at submit. All runs before a byte is written, and
@@ -4408,7 +4726,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
         thumb_bytes = [gen_jobs.make_thumb(p) for p in payloads]
     with gen_jobs.gen_lock():
         job = gen_jobs.create_job(
-            model, kind, prompt, enhance, params, who, variant, body.negative_prompt, body.saved, tags
+            model, kind, prompt, enhance, params, who, variant, body.negative_prompt, body.saved, tags, autotag
         )
         key = "cond" if cond else "edit"
         if cond or images or mask:
@@ -4622,6 +4940,7 @@ def _gen_remove(jid: str, user: Optional[str]) -> str:
             if j["state"] in gen_jobs.TERMINAL_STATES:
                 raise RuntimeError(f"{jid} is {j['state']}, terminal")
             j.update({"state": gen_jobs.CANCELED, "error": "canceled", "finished_at": time.time()})
+            gen_jobs.drop_pending_autotag(j)  # no picture is coming to tag
 
         try:
             gen_jobs.update_job(jid, _m)
@@ -4734,6 +5053,52 @@ def gen_jobs_tags(body: GenTagsBody, who: Optional[str] = Depends(require_admin)
 
 class GenBatchBody(BaseModel):
     ids: list[str] = []
+
+
+def _gen_set_autotag(jid: str, user: Optional[str]) -> dict[str, Any]:
+    """One job's mark: the pass is queued (`pending`, a previous failure and its
+    clock cleared) — the ONLY way an old picture is ever tagged, and how a
+    `done` one is re-tagged. A queued or in-flight image is markable — it
+    simply isn't due until it completes (gen_jobs.autotag_due); a video, a
+    failed and a canceled job are refused per id: no finished picture is
+    coming."""
+    job = gen_jobs.get_job(jid)
+    if not job or not gen_jobs.job_visible(job, user):
+        raise HTTPException(404, "no such job")
+    if job.get("kind") != "image":
+        raise HTTPException(400, f"autotag: {job.get('model')!r} is a video model — auto-tagging reads a picture")
+    if job.get("state") in (gen_jobs.FAILED, gen_jobs.CANCELED):
+        raise HTTPException(400, f"autotag: the job {job.get('state')} — auto-tagging reads a finished picture")
+
+    def _m(j: dict[str, Any]) -> None:
+        j["autotag"] = gen_jobs.mark_autotag(j)
+
+    gen_jobs.update_job(jid, _m)
+    _audit(user, "gen-job-autotag", [jid], 0)
+    return gen_jobs.get_job(jid)["autotag"]
+
+
+@app.post(
+    "/api/gen/jobs/autotag",
+    tags=["admin"],
+    responses=_doc(schemas.GenAutotagResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST),
+)
+def gen_jobs_autotag(body: GenBatchBody, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """Batch mark for the auto-tag post-pass — the gallery's "tag these", over a
+    selection or the job modal's button. BACKFILL IS OFF: the settings' toggle
+    only decides what NEW jobs are stamped with, so enabling it never spends the
+    target's card on hundreds of pictures nobody asked for. Every id gets an
+    answer, like the other batches."""
+    ids = list(dict.fromkeys(body.ids))
+    if not ids:
+        raise HTTPException(400, "no job ids")
+    results = []
+    for jid in ids:
+        try:
+            results.append({"id": jid, "ok": True, "autotag": _gen_set_autotag(jid, who)})
+        except HTTPException as e:
+            results.append({"id": jid, "ok": False, "error": str(e.detail)})
+    return {"results": results}
 
 
 @app.post(
@@ -4936,6 +5301,7 @@ if DEV_MODE:
 class GenSettingsBody(BaseModel):
     purposes: dict[str, str] = {}
     enhance: dict[str, Any] = {}
+    autotag: dict[str, Any] = {}
     # The per-model negative field (validated in gen_jobs) — declared here so
     # the parse keeps it: Pydantic drops undeclared keys, and the
     # rebuild-from-body PUT would wipe it from the file.

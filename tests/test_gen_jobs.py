@@ -706,6 +706,165 @@ def test_apply_tag_delta():
     assert g.apply_tag_delta(over, [], [over[0]])[0] == over[1:]  # but a remove makes room
 
 
+# ── auto-tagging (the post-pass over a finished picture) ─────────────────────
+
+VOCAB = ["golden-hour", "fox", "snow", "city"]
+
+
+def marked(**over):
+    """A record whose pass is marked pending (the create-time stamp, or a
+    marking endpoint's)."""
+    job = {
+        "id": "job-1", "kind": "image", "state": g.COMPLETED, "tags": [], "slot": None,
+        "autotag": {"state": g.AUTOTAG_PENDING, "model": "", "at": None, "added": [], "error": None},
+    }
+    job.update(over)
+    return job
+
+
+@pytest.mark.parametrize(
+    ("job", "want"),
+    [
+        (marked(), True),  # marked, completed, an image, room left
+        (marked(state=g.QUEUED), False),  # not finished — a queued job is simply not due yet
+        (marked(state=g.FAILED), False),
+        (marked(kind="video"), False),  # a video has no picture to read tags from
+        (marked(tags=[f"t{i}" for i in range(g.TAGS_PER_JOB)]), False),  # no slot left to fill
+        (marked(tags=[f"t{i}" for i in range(g.TAGS_PER_JOB - 1)]), True),
+        ({"kind": "image", "state": g.COMPLETED}, False),  # null: never marked, never backfilled
+        (marked(autotag={"state": g.AUTOTAG_DONE}), False),
+        (marked(autotag={"state": g.AUTOTAG_RUNNING}), False),
+        (marked(autotag={"state": g.AUTOTAG_FAILED}), False),  # terminal for the pass: re-marking is the retry
+        (marked(autotag=None), False),
+        (marked(autotag="pending"), False),  # a hand-edited store's junk is not a mark
+    ],
+)
+def test_autotag_due(job, want):
+    assert g.autotag_due(job) is want
+
+
+def test_tag_batch_is_the_pending_set_oldest_first_capped():
+    jobs = {
+        "a": marked(id="a"), "b": marked(id="b"), "c": marked(id="c"),
+        "d": marked(id="d", autotag={"state": g.AUTOTAG_DONE}),
+        "e": {"id": "e", "kind": "image", "state": g.COMPLETED},  # never marked
+    }
+    assert g.tag_batch(jobs, 4, ["a", "b", "c", "d", "e"]) == ["a", "b", "c"]
+    assert g.tag_batch(jobs, 2, ["c", "b", "a"]) == ["c", "b"]  # the store's order, not the dict's
+    assert g.tag_batch(jobs, 0) == []
+    assert g.tag_batch({}, 4) == []
+
+
+def test_claim_autotag(monkeypatch, tmp_path):
+    """The runner's claim: pending → running with the model stamped on it, and
+    NO slot touched (the record is terminal — a pass is not a flight). Anything
+    not due is refused."""
+    store = {"seq": 1, "jobs": {}, "order": ["a", "b"]}
+    monkeypatch.setattr(g, "load_jobs", lambda: store)
+    monkeypatch.setattr(g, "save_jobs", lambda s: None)
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    store["jobs"] = {"a": marked(id="a"), "b": marked(id="b", state=g.QUEUED)}
+    got = g.claim_autotag("a", "Uncensored")
+    assert (got["autotag"]["state"], got["autotag"]["model"]) == (g.AUTOTAG_RUNNING, "Uncensored")
+    assert got["slot"] is None and got["state"] == g.COMPLETED
+    assert g.claim_autotag("b") is None  # not completed — not due
+    assert g.claim_autotag("a") is None  # already running
+    assert g.claim_autotag("nope") is None
+
+
+def test_mark_autotag_is_the_whole_block():
+    """The mark on a record that was NEVER marked (null) still has to be a
+    complete pass block — the contract names every key of it."""
+    fresh = g.mark_autotag({"id": "a"})
+    assert fresh == {"state": g.AUTOTAG_PENDING, "model": "", "at": None, "added": [], "error": None}
+    # a re-mark of a done pass keeps the provenance (and who tagged it) until the
+    # new one overwrites it, and clears the failure's reason + clock
+    again = g.mark_autotag({
+        "autotag": {"state": g.AUTOTAG_DONE, "model": "Uncensored", "at": 1.0, "added": ["fox"], "error": None},
+    })
+    assert again == {"state": g.AUTOTAG_PENDING, "model": "Uncensored", "at": None, "added": ["fox"], "error": None}
+
+
+def test_reconcile_autotag_requeues_the_in_flight_pass():
+    """A pass in flight when the process died is simply due again: the barrier's
+    tasks were in memory and a pass writes no artifact."""
+    jobs = {"a": marked(autotag={"state": g.AUTOTAG_RUNNING}), "b": marked()}
+    jobs["c"] = {"id": "c", "state": g.RUNNING}
+    assert g.reconcile_autotag(jobs) is True
+    assert jobs["a"]["autotag"]["state"] == g.AUTOTAG_PENDING
+    assert g.reconcile_autotag(jobs) is False  # nothing left in flight
+
+
+def test_create_job_stamps_the_pass_it_was_asked_for(monkeypatch):
+    monkeypatch.setattr(g, "load_jobs", lambda: {"seq": 0, "jobs": {}, "order": []})
+    monkeypatch.setattr(g, "save_jobs", lambda s: None)
+    assert g.create_job("M", "image", "p", False, {}, None)["autotag"] is None
+    job = g.create_job("M", "image", "p", False, {}, None, autotag=True)
+    assert job["autotag"] == {"state": g.AUTOTAG_PENDING, "model": "", "at": None, "added": [], "error": None}
+
+
+# a scrape shaped like radiance's (/metrics, Prometheus text; only an OPEN
+# entry reports, so a cold target has no series at all)
+METRICS = """\
+# HELP vllm:num_requests_running Number of requests currently running on GPU.
+# TYPE vllm:num_requests_running gauge
+vllm:num_requests_running{model_name="Uncensored"} 0
+vllm:num_requests_waiting{model_name="Uncensored"} 0
+vllm:num_requests_running{model_name="Writer"} 2
+vllm:num_requests_waiting{model_name="Writer"} 1
+vllm:gpu_cache_usage_perc{model_name="Writer"} 0.42
+radiance:sched_aged_waiting 7
+"""
+
+
+def test_parse_busy_metrics_sums_every_series():
+    # the two entries of one instance: a request on EITHER is the card being busy
+    assert g.parse_busy_metrics(METRICS) == (2, 1)
+    assert g.parse_busy_metrics("") == (0, 0)
+    assert g.parse_busy_metrics("vllm:num_requests_running 0\nvllm:num_requests_waiting 0\n") == (0, 0)
+    # a value this reader cannot take is nothing to gate on
+    assert g.parse_busy_metrics("vllm:num_requests_running{m=\"x\"} NaN\n") == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("reply", "want"),
+    [
+        ('["golden hour", "fox"]', ["golden-hour", "fox"]),  # normalized like a typed tag
+        ('```json\n["snow", "snow", "city"]\n```', ["snow", "city"]),  # a fence, a repeat
+        ('Sure — ["fox"]\nHope that helps.', ["fox"]),  # prose around the array
+        ('["fox", "SNOW"]', ["fox", "snow"]),
+        ('["fox", "city",]', ["fox", "city"]),  # a trailing comma is formatting
+        ('- fox\n- city\n', ["fox", "city"]),  # a newline list with bullets
+        ('fox, city', ["fox", "city"]),  # a comma list
+        ('["fox", 3, null]', ["fox"]),  # a number or a null in the array is nothing
+        ('[]', []),
+        ('["NOPE", "also-nope"]', []),  # select-only: the vocabulary is the operator's
+        ('["fox", "fox"]', ["fox"]),
+    ],
+)
+def test_parse_tag_reply(reply, want):
+    assert g.parse_tag_reply(reply, VOCAB) == (want, "")
+
+
+def test_parse_tag_reply_caps_and_refuses():
+    many = [f"t{i}" for i in range(g.TAGS_PER_JOB + 3)]
+    names, err = g.parse_tag_reply(", ".join(many), many)
+    assert err == "" and names == many[: g.TAGS_PER_JOB]
+    assert g.parse_tag_reply('["fox"]', []) == ([], "")  # nothing to select from
+    for bad in ("none apply", "", "{}", '["fox"', '["fox"}'):  # not a list at all
+        names, err = g.parse_tag_reply(bad, VOCAB)
+        assert names == [] and "tag reply is not a list" in err, bad
+    # the error quotes the reply, the way parse_enhance_reply's does
+    _, err = g.parse_tag_reply("a lovely red fox", VOCAB)
+    assert "a lovely red fox" in err
+
+
+def test_autotag_instruction_carries_the_vocabulary_and_the_contract():
+    text = g.autotag_instruction(VOCAB)
+    assert "golden-hour, fox, snow, city" in text
+    assert str(g.TAGS_PER_JOB) in text and "JSON array" in text
+
+
 # ── the search expression ───────────────────────────────────────────────────
 
 # Two records with everything a term can look at: the id, the model, both
@@ -1088,6 +1247,7 @@ BASE_SETTINGS = {
         "instance": "gpu-s",
         "model": "Writer",
     },
+    "autotag": {"enabled": False, "instance": "gpu-s", "model": "Writer"},
     "negative": {"M": False},
     "gc_days": 14,
 }
@@ -1124,12 +1284,16 @@ def validate(s, monkeypatch):
         (lambda s: s.__setitem__("negative", {"M": "nope"}), "negative.M: must be a boolean"),
         (lambda s: s.__setitem__("gc_days", 0), "gc_days must be an integer 1-365"),
         (lambda s: s.__setitem__("gc_days", True), "gc_days must be an integer 1-365"),  # bool is not a day count
+        (lambda s: s["autotag"].__setitem__("instance", "gpu-x"), "autotag.instance"),
+        (lambda s: s["autotag"].__setitem__("model", "Nope"), "hosts no llm model 'Nope'"),
+        (lambda s: s.__setitem__("autotag", "nope"), "autotag must be an object"),
     ],
 )
 def test_validate_settings_refuses(monkeypatch, mutate, want):
     s = {"purposes": dict(BASE_SETTINGS["purposes"]),
          "enhance": {**BASE_SETTINGS["enhance"], "prompts": {
              k: {vn: dict(m)} for k, v in BASE_SETTINGS["enhance"]["prompts"].items() for vn, m in v.items()}},
+         "autotag": dict(BASE_SETTINGS["autotag"]),
          "negative": dict(BASE_SETTINGS["negative"]),
          "gc_days": BASE_SETTINGS["gc_days"]}
     mutate(s)
@@ -1146,7 +1310,12 @@ def test_validate_settings_accepts(monkeypatch):
 def test_validate_settings_edit_unprobed_allowed(monkeypatch):
     # edits None (never probed) is addressable — radiance answers at submit
     monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
-    s = {"purposes": {"edit": "M"}, "enhance": dict(BASE_SETTINGS["enhance"]), "gc_days": 14}
+    s = {
+        "purposes": {"edit": "M"},
+        "enhance": dict(BASE_SETTINGS["enhance"]),
+        "autotag": dict(BASE_SETTINGS["autotag"]),
+        "gc_days": 14,
+    }
     _, errors = g.validate_settings(s, V_SLOTS, INSTANCES)
     assert errors == []
 
@@ -1156,6 +1325,7 @@ def test_validate_settings_legacy_prompt_strings(monkeypatch):
     s = {
         "purposes": {},
         "enhance": {"prompts": {"M": {"default": {"image": "rewrite it"}}}, "instance": "gpu-s", "model": "Writer"},
+        "autotag": {"instance": "gpu-s", "model": "Writer"},
         "gc_days": 14,
     }
     clean, errors = validate(s, monkeypatch)
@@ -1230,6 +1400,7 @@ def test_merge_null_deletes_a_key(patch, want):
     [
         ({"gc_day": 30}, "'gc_day' is not a settings key"),  # a typo'd key reads as applied otherwise
         ({"enhance": {"coloured": True}}, "'coloured' is not a settings key"),
+        ({"autotag": {"cap": 4}}, "'cap' is not a settings key"),  # the batch size is a constant, not a knob
     ],
 )
 def test_merge_refuses_an_unknown_key_by_name(patch, want):
@@ -1378,6 +1549,7 @@ def test_validate_settings_prompt_modes_per_kind(monkeypatch):
     s = {
         "purposes": dict(BASE_SETTINGS["purposes"]),
         "enhance": {"prompts": {"V": model(g.VIDEO_PROMPT_MODES), "M": model(["image"])}, "instance": "gpu-s", "model": "Writer"},
+        "autotag": dict(BASE_SETTINGS["autotag"]),
         "gc_days": 14,
     }
     clean, errors = validate(s, monkeypatch)

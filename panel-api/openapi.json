@@ -3862,6 +3862,131 @@
         }
       }
     },
+    "/api/gen/jobs/autotag": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Gen Jobs Autotag",
+        "description": "Batch mark for the auto-tag post-pass \u2014 the gallery's \"tag these\", over a\nselection or the job modal's button. BACKFILL IS OFF: the settings' toggle\nonly decides what NEW jobs are stamped with, so enabling it never spends the\ntarget's card on hundreds of pictures nobody asked for. Every id gets an\nanswer, like the other batches.",
+        "operationId": "gen_jobs_autotag_api_gen_jobs_autotag_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenBatchBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Jobs Autotag Api Gen Jobs Autotag Post",
+                  "$ref": "#/components/schemas/GenAutotagResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/gen/jobs/remove": {
       "post": {
         "tags": [
@@ -6052,6 +6177,16 @@
             "title": "Tags",
             "default": []
           },
+          "autotag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenAutotag"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "eta_s": {
             "anyOf": [
               {
@@ -6078,6 +6213,145 @@
         ],
         "title": "GenActiveJob",
         "description": "An in-flight record as the overviews' `active` rows carry it: the record\nplus `eta_s`, which is DERIVED rather than stored (the render tail's\nestimate \u2014 main._GEN_ETA, in memory), so it is on those rows only, never\non a stored record, a card or a single-job GET. A video with a rate to\nstand on; null for everything else (an image, a queued video, the first\npoll of a render)."
+      },
+      "GenAutotag": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added",
+            "default": []
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "model"
+        ],
+        "title": "GenAutotag",
+        "description": "A record's auto-tag pass \u2014 CURATION, not run state (the record keeps its\nterminal `completed` state). `null` on the record is the only ineligible\nvalue and means \"never marked\": neither a record that predates the feature\nnor one created while auto-tagging was off is backfilled.\n\n`added` is the provenance \u2014 which names this pass contributed \u2014 and is what\nlets the chips mark an auto name; `state` is pending while the record waits\nfor a batch (or is not eligible yet), running inside one, and done/failed\nafter it. A failure is TERMINAL for the pass (no retry: re-marking the job\nis the retry)."
+      },
+      "GenAutotagResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "autotag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenAutotag"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ok"
+        ],
+        "title": "GenAutotagResult",
+        "description": "One id's answer from POST /api/gen/jobs/autotag \u2014 `autotag` is the mark\nthe record now carries (pending, the previous failure cleared), so a card\nre-renders from it like the tags batch's does."
+      },
+      "GenAutotagResults": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GenAutotagResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "GenAutotagResults"
+      },
+      "GenAutotagSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "instance": {
+            "type": "string",
+            "title": "Instance"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "instance",
+          "model"
+        ],
+        "title": "GenAutotagSettings",
+        "description": "The auto-tag settings: the create-time default + the target the pass runs\non. No prompt set \u2014 the instruction is the panel's (it names the reply\ncontract), and no cap (GEN_AUTOTAG_CAP is a constant, like the enhance\ntarget's max-num-seqs carries its own)."
       },
       "GenBatchBody": {
         "properties": {
@@ -6366,46 +6640,6 @@
           "model"
         ],
         "title": "GenEnhance"
-      },
-      "GenEnhanceTarget": {
-        "properties": {
-          "instance": {
-            "type": "string",
-            "title": "Instance"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "running": {
-            "type": "boolean",
-            "title": "Running"
-          },
-          "ip": {
-            "type": "string",
-            "title": "Ip"
-          },
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "instance",
-          "model",
-          "running",
-          "ip",
-          "ok",
-          "reason"
-        ],
-        "title": "GenEnhanceTarget",
-        "description": "The settings' enhance target resolved against the current fleet."
       },
       "GenInstance": {
         "properties": {
@@ -6737,6 +6971,16 @@
             "type": "array",
             "title": "Tags",
             "default": []
+          },
+          "autotag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenAutotag"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6873,6 +7117,18 @@
             "title": "Tags",
             "description": "Tag names for the gallery's filters \u2014 lowercase slugs (letters, digits and hyphens, \u226432; spaces fold to hyphens), at most 8 per job. Editable later through POST /api/gen/jobs/tags.",
             "default": []
+          },
+          "autotag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autotag",
+            "description": "Ask for the auto-tag post-pass: after the picture exists, a vision model SELECTS tags from the store's own vocabulary and the record carries them (plus `autotag.added`, which names what the pass contributed). Absent \u2192 the settings' default; images only \u2014 an explicit true on a video is a 400, and so is one whose target is misconfigured. Old pictures are never tagged unless they are MARKED (POST /api/gen/jobs/autotag)."
           }
         },
         "type": "object",
@@ -7101,6 +7357,16 @@
             "type": "array",
             "title": "Tags",
             "default": []
+          },
+          "autotag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenAutotag"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -7223,7 +7489,10 @@
             "title": "Instances"
           },
           "enhance_target": {
-            "$ref": "#/components/schemas/GenEnhanceTarget"
+            "$ref": "#/components/schemas/GenTarget"
+          },
+          "autotag_target": {
+            "$ref": "#/components/schemas/GenTarget"
           },
           "active": {
             "items": {
@@ -7255,6 +7524,9 @@
           "enhance": {
             "$ref": "#/components/schemas/GenEnhance"
           },
+          "autotag": {
+            "$ref": "#/components/schemas/GenAutotagSettings"
+          },
           "negative": {
             "additionalProperties": {
               "type": "boolean"
@@ -7280,12 +7552,14 @@
           "slots",
           "instances",
           "enhance_target",
+          "autotag_target",
           "active",
           "counts",
           "models",
           "row_model",
           "purposes",
           "enhance",
+          "autotag",
           "negative",
           "gc_days",
           "tags"
@@ -7523,6 +7797,9 @@
           "enhance": {
             "$ref": "#/components/schemas/GenEnhance"
           },
+          "autotag": {
+            "$ref": "#/components/schemas/GenAutotagSettings"
+          },
           "negative": {
             "additionalProperties": {
               "type": "boolean"
@@ -7540,6 +7817,7 @@
         "required": [
           "purposes",
           "enhance",
+          "autotag",
           "negative",
           "gc_days"
         ],
@@ -7559,6 +7837,12 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Enhance",
+            "default": {}
+          },
+          "autotag": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Autotag",
             "default": {}
           },
           "negative": {
@@ -7858,6 +8142,46 @@
         },
         "type": "object",
         "title": "GenTagsBody"
+      },
+      "GenTarget": {
+        "properties": {
+          "instance": {
+            "type": "string",
+            "title": "Instance"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "ip": {
+            "type": "string",
+            "title": "Ip"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instance",
+          "model",
+          "running",
+          "ip",
+          "ok",
+          "reason"
+        ],
+        "title": "GenTarget",
+        "description": "The settings' target resolved against the current fleet \u2014 the enhance\ntarget (where prompt enhancement runs) and the auto-tag target (where the\npost-pass reads pictures), same shape and same rule: a deployed gpu-*\ninstance and one of its llm entries."
       },
       "GpuAssignBody": {
         "properties": {

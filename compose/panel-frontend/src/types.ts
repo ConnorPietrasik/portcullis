@@ -356,8 +356,28 @@ export interface GenJob {
    *  never orphans into the age GC). Optional — records written before the
    *  gallery shipped have neither field. */
   saved?: boolean
-  /** the hand-typed filter vocabulary (lowercase slugs, ≤8 per job) */
+  /** the hand-typed filter vocabulary (lowercase slugs, ≤8 per job) — a pass
+   *  lands its selection here too */
   tags?: string[]
+  /** the auto-tag post-pass over this picture (null = never marked: a record
+   *  that predates the feature, or one created while auto-tagging was off) */
+  autotag?: GenAutotag | null
+}
+
+/** The auto-tag pass over a finished picture — curation, not run state: the
+ *  record stays `completed` and the pass rides here. `added` is the
+ *  provenance (which names THIS pass contributed), which is what marks an
+ *  auto chip; `failed` is terminal for the pass — re-marking the job is the
+ *  retry. */
+export interface GenAutotag {
+  state: 'pending' | 'running' | 'done' | 'failed'
+  /** the target entry that tagged it ("" until one has) */
+  model: string
+  /** when the pass landed (null while it has not) */
+  at: number | null
+  added: string[]
+  /** user-ready, when the pass failed */
+  error: string | null
 }
 
 /** An in-flight record as the overview's `active` rows carry it: the record
@@ -405,8 +425,9 @@ export interface GenInstance {
   llms: string[]
 }
 
-/** the settings' enhance target resolved against the current fleet */
-export interface GenEnhanceTarget {
+/** the settings' target resolved against the current fleet — where prompt
+ *  enhancement runs, and where the auto-tag post-pass reads pictures */
+export interface GenTarget {
   instance: string
   model: string
   running: boolean
@@ -496,7 +517,10 @@ export interface GenOverview {
   row_model?: GenRowModel
   /** fleet instances with llm entries (the enhance-target candidates) */
   instances: GenInstance[]
-  enhance_target: GenEnhanceTarget
+  enhance_target: GenTarget
+  /** where the auto-tag post-pass reads pictures (the same shape as the
+   *  enhance target's, its own settings pair) */
+  autotag_target: GenTarget
   /** the in-flight set (anything not terminal) — the queue (uncapped at
    *  creation, whatever the operator queued) plus the capped in-flight.
    *  Merged into the gallery page through its current filter/search, so a
@@ -518,6 +542,15 @@ export interface GenOverview {
   enhance: {
     enabled: boolean
     prompts: GenPrompts
+    instance: string
+    model: string
+  }
+  /** instance + model = where the auto-tag post-pass reads pictures. `enabled`
+   *  is the CREATE-TIME default only (the composer's checkbox starts here and a
+   *  job can refuse it) — it never gates the runner, so marking an old picture
+   *  works with it off. */
+  autotag: {
+    enabled: boolean
     instance: string
     model: string
   }

@@ -414,8 +414,10 @@ def test_overview_key_census():
         "instances": {},
         "status": {},
         "enhance_target": {},
+        "autotag_target": {},
     }
-    settings = {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "negative": {}, "gc_days": 14}
+    settings = {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "autotag": {"enabled": False},
+                "negative": {}, "gc_days": 14}
     payload = main._gen_overview_payload(w, settings, None)
     m, a = set(main.MACHINE_OVERVIEW_KEYS), set(main.ADMIN_ONLY_OVERVIEW_KEYS)
     assert set(payload) == m | a  # every payload key is classified
@@ -427,15 +429,16 @@ def test_settings_body_carries_negative():
     validate_settings — Pydantic drops undeclared keys, and the
     rebuild-from-body PUT would then silently wipe them from the file."""
     parsed = main.GenSettingsBody.model_validate(
-        {"purposes": {"image": "M"}, "enhance": {"enabled": False},
+        {"purposes": {"image": "M"}, "enhance": {"enabled": False}, "autotag": {"enabled": True},
          "negative": {"M": False, "V": True}, "gc_days": 14})
     clean, errors = g.validate_settings(
         parsed.model_dump(),
         {"s1": {"name": "s1", "models": {"M": "image", "V": "video"},
                 "mlens": {"M": 8000, "V": 8000}, "running": True, "ip": "10.0.0.1"}},
-        {"gpu-writer": {"llms": ["Writer"]}})
+        {"gpu-writer": {"llms": ["Writer", "Uncensored"]}})
     assert errors == []
     assert clean["negative"] == {"M": False, "V": True}
+    assert clean["autotag"]["enabled"] is True
 
 
 def test_settings_patch_writes_only_what_it_sends(tmp_path, monkeypatch):
@@ -449,7 +452,7 @@ def test_settings_patch_writes_only_what_it_sends(tmp_path, monkeypatch):
         main, "_gen_world",
         lambda: {"slots": {"s1": {"name": "s1", "models": {"M": "image"}, "mlens": {"M": 8000},
                                   "running": True, "ip": "10.0.0.1"}},
-                 "instances": {"gpu-writer": {"llms": ["Writer"]}}})
+                 "instances": {"gpu-writer": {"llms": ["Writer", "Uncensored"]}}})
     assert main.gen_settings_put(main.GenSettingsBody(purposes={"image": "M"}, gc_days=7), "admin")["settings"]["gc_days"] == 7
 
     got = main.gen_settings_patch({"gc_days": 30, "enhance": {"enabled": False}}, "admin")["settings"]
@@ -1374,8 +1377,10 @@ def test_the_overview_counts_the_pins_and_lists_the_vocabulary(gen_store):
         "instances": {},
         "status": {},
         "enhance_target": {},
+        "autotag_target": {},
     }
-    settings = {"purposes": {}, "enhance": {"enabled": False}, "negative": {}, "gc_days": 14}
+    settings = {"purposes": {}, "enhance": {"enabled": False}, "autotag": {"enabled": False},
+                "negative": {}, "gc_days": 14}
     admin = main._gen_overview_payload(w, settings, "admin")
     assert admin["counts"]["saved"] == 2
     assert admin["counts"]["saved_bytes"] == 4000
@@ -1386,3 +1391,288 @@ def test_the_overview_counts_the_pins_and_lists_the_vocabulary(gen_store):
     machine = {k: v for k, v in main._gen_overview_payload(w, settings, "machine").items() if k in main.MACHINE_OVERVIEW_KEYS}
     assert machine["counts"]["saved"] == 1 and machine["counts"]["saved_bytes"] == 1000
     assert "tags" not in machine
+
+
+# ── auto-tagging (the post-pass) ─────────────────────────────────────────────
+
+
+def test_the_tag_gate_yields_to_anything_on_the_target():
+    """The gate is a pure predicate over one /health body and one /metrics
+    scrape: a target that is loading or has work queued is BUSY, a COLD one is
+    not (the first request cold-loads it — a cost, not a conflict)."""
+    metrics = 'vllm:num_requests_running{model_name="Uncensored"} 0\nvllm:num_requests_waiting{model_name="Uncensored"} 0\n'
+    cold = {"status": "ok", "models": {"Uncensored": "cold", "Writer": "resident"}}
+    assert main._gen_tag_gate(cold, metrics, "Uncensored") == (False, "")
+    loading = {"status": "loading", "models": {"Uncensored": "loading"}}
+    busy, why = main._gen_tag_gate(loading, metrics, "Uncensored")
+    assert busy and "loading" in why
+    # a sibling entry loading holds the card too (the writer hosts both)
+    sibling = {"status": "ok", "models": {"Uncensored": "cold", "Writer": "loading"}}
+    busy, why = main._gen_tag_gate(sibling, metrics, "Uncensored")
+    assert busy and "another model" in why
+    # a chat request pinned to the instance counts too (radiance's own counter)
+    running = metrics.replace("} 0\n", '} 1\n', 1)
+    busy, why = main._gen_tag_gate(cold, running, "Uncensored")
+    assert busy and "1 running" in why
+    waiting = {"status": "ok", "models": {"Uncensored": "resident"}}
+    busy, _ = main._gen_tag_gate(waiting, 'vllm:num_requests_waiting 2\n', "Uncensored")
+    assert busy
+    # an unreadable health body never gates on it — the metrics are the count
+    assert main._gen_tag_gate(None, "", "Uncensored") == (False, "")
+    assert main._gen_tag_gate("junk", 'vllm:num_requests_running 0\n', "Uncensored") == (False, "")
+
+
+def test_the_tag_picture_is_the_thumb_when_there_is_one(tmp_path, monkeypatch):
+    """The thumb first (640 px webp — a fraction of the artifact and plenty to
+    select names from), the full file when there is none, and (b"", "") when the
+    age GC took both."""
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", tmp_path)
+    (tmp_path / "job-1.png").write_bytes(b"big-picture")
+    (tmp_path / "job-1-thumb.webp").write_bytes(b"small")
+    job = {"artifact": {"url": "/gen/job-1.png", "mime": "image/png", "thumb": "/gen/job-1-thumb.webp"}}
+    assert main._gen_tag_picture(job) == (b"small", "image/webp")
+    assert main._gen_tag_picture({"artifact": {"url": "/gen/job-1.png", "mime": "image/png"}}) == (
+        b"big-picture",
+        "image/png",
+    )
+    assert main._gen_tag_picture({"artifact": {"url": "/gen/job-9.png"}}) == (b"", "")
+    assert main._gen_tag_picture({}) == (b"", "")
+
+
+@pytest.fixture
+def create_world(tmp_path, monkeypatch):
+    """A gen store on tmp + the world gen_job_create reads, so the create door's
+    autotag rules run for real (the target resolved by its own builder)."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
+    monkeypatch.setattr(g, "SETTINGS_PATH", tmp_path / "gen-settings.json")
+    slots = {
+        "s1": {
+            "name": "s1", "display": "S1", "cards": 1, "running": True, "ip": "172.17.0.9",
+            "models": {"M": "image", "V": "video"}, "paths": {}, "mlens": {"M": 8000, "V": 8000},
+            "max_px": {"M": 4194304, "V": 4194304},
+        }
+    }
+    target = main._gen_autotag_target(
+        {"autotag": {"instance": "gpu-writer", "model": "Uncensored"}},
+        {"gpu-writer": {"llms": ["Writer", "Uncensored"], "running": False, "ip": ""}},
+    )
+    monkeypatch.setattr(
+        main, "_gen_world",
+        lambda: {"slots": slots, "instances": {}, "enhance_target": target, "autotag_target": target},
+    )
+    return slots
+
+
+def _settings(**autotag):
+    """A stored document with the auto-tag block set (enhance off — the create
+    door's enhance rules are not this test's subject)."""
+    return {
+        "purposes": {},
+        "enhance": {"enabled": False, "prompts": {}, "instance": "gpu-writer", "model": "Writer"},
+        "autotag": {"enabled": False, "instance": "gpu-writer", "model": "Uncensored", **autotag},
+        "negative": {},
+        "gc_days": 14,
+    }
+
+
+def test_create_stamps_the_pass_the_settings_default_asks_for(create_world):
+    """Absent → the settings' default; an explicit false is a record that is
+    never marked (null), so nothing backfills into it later."""
+    g.save_settings(_settings())
+    job = main.gen_job_create(main.GenJobBody(model="M", prompt="a fox"), "admin")
+    assert job["autotag"] is None
+    g.save_settings(_settings(enabled=True))
+    assert main.gen_job_create(main.GenJobBody(model="M", prompt="a fox"), "admin")["autotag"]["state"] == (
+        g.AUTOTAG_PENDING
+    )
+    assert main.gen_job_create(main.GenJobBody(model="M", prompt="a fox", autotag=False), "admin")[
+        "autotag"
+    ] is None  # refused is not stamped
+    g.save_settings(_settings())
+    assert main.gen_job_create(main.GenJobBody(model="M", prompt="a fox", autotag=True), "admin")[
+        "autotag"
+    ]["state"] == g.AUTOTAG_PENDING  # with a good target the explicit ask is honored
+
+
+def test_create_refuses_only_an_EXPLICIT_autotag(create_world, monkeypatch):
+    """The two refusals are the explicit ask's, exactly like the enhance
+    target's: a video has no picture to read tags from, and a misconfigured
+    target would fail the pass. The settings' default just skips."""
+    ok = {"ok": True, "instance": "gpu-writer", "model": "Uncensored", "running": False, "ip": "", "reason": ""}
+    bad = {**ok, "ok": False, "reason": "gpu-writer hosts no llm model 'Uncensored' (Gen settings)"}
+    monkeypatch.setattr(main, "_gen_world", lambda: {
+        "slots": create_world, "instances": {}, "enhance_target": ok, "autotag_target": bad,
+    })
+    g.save_settings(_settings())
+    with pytest.raises(HTTPException) as video:
+        main.gen_job_create(main.GenJobBody(model="V", prompt="a fox", autotag=True), "admin")
+    assert video.value.status_code == 400 and "video model" in video.value.detail
+    with pytest.raises(HTTPException) as target:
+        main.gen_job_create(main.GenJobBody(model="M", prompt="a fox", autotag=True), "admin")
+    assert target.value.status_code == 400 and "hosts no llm model" in target.value.detail
+    # the default skips instead: the job queues, unmarked
+    assert main.gen_job_create(main.GenJobBody(model="M", prompt="a fox"), "admin")["autotag"] is None
+    assert main.gen_job_create(main.GenJobBody(model="V", prompt="a fox"), "admin")["autotag"] is None
+
+
+def test_the_batch_mark_is_per_id_and_requeues_the_pass(gen_store):
+    """Marking is the only way an old picture is tagged, and it works whatever
+    the settings say: pending, the previous failure cleared, per-id answers."""
+    a = g.create_job("M", "image", "a", False, {}, "u")["id"]
+    b = g.create_job("M", "image", "b", False, {}, "u")["id"]
+    v = g.create_job("V", "video", "v", False, {}, "u")["id"]
+    f = g.create_job("M", "image", "f", False, {}, "u", autotag=True)["id"]
+    g.update_job(f, lambda j: j.update(state="failed"))
+    g.update_job(a, lambda j: j.update(
+        state="completed",
+        autotag={"state": g.AUTOTAG_FAILED, "model": "Uncensored", "at": 1.0, "added": ["fox"], "error": "nope"},
+    ))
+    got = main.gen_jobs_autotag(main.GenBatchBody(ids=[a, b, v, f, "job-999999"]), "admin")["results"]
+    assert [r["ok"] for r in got] == [True, True, False, False, False]
+    assert got[0]["autotag"]["state"] == g.AUTOTAG_PENDING
+    assert (got[0]["autotag"]["error"], got[0]["autotag"]["at"]) == (None, None)
+    assert got[0]["autotag"]["added"] == ["fox"]  # the provenance stands until the pass overwrites it
+    assert "video" in got[2]["error"]  # a video has no picture to read
+    assert "failed" in got[3]["error"]  # a failed job has no FINISHED picture coming
+    assert got[4]["error"] == "no such job"
+    # a queued job is marked too — it simply is not due until it completes
+    assert g.autotag_due(g.get_job(b)) is False and g.autotag_due(g.get_job(a)) is True
+    with pytest.raises(HTTPException) as empty:
+        main.gen_jobs_autotag(main.GenBatchBody(ids=[]), "admin")
+    assert empty.value.status_code == 400
+
+
+def test_a_job_that_will_not_complete_loses_its_pending_mark(gen_store):
+    """A pending mark on a job that will not complete would read as "tagging
+    soon" forever — the fail and cancel paths drop it (null: never marked);
+    a completed job's mark stands (the pass is due)."""
+    a = g.create_job("M", "image", "a", False, {}, "u", autotag=True)["id"]
+    asyncio.run(main._gen_mark(a, state=g.FAILED, error="x", finished_at=time.time()))
+    assert g.get_job(a)["autotag"] is None
+    b = g.create_job("M", "image", "b", False, {}, "u", autotag=True)["id"]
+    assert main._gen_remove(b, "u") == "canceled"
+    assert g.get_job(b)["autotag"] is None
+    c = g.create_job("M", "image", "c", False, {}, "u", autotag=True)["id"]
+    g.update_job(c, lambda j: j.update(state="completed"))
+    asyncio.run(main._gen_mark(c, state=g.FAILED, error="x"))  # terminal-sticky: nothing lands
+    assert g.get_job(c)["autotag"]["state"] == g.AUTOTAG_PENDING and g.autotag_due(g.get_job(c))
+
+
+def test_the_boot_reaper_requeues_a_pass_that_was_in_flight(tmp_path, monkeypatch):
+    """A tag pass writes no artifact, so a restart re-queues it rather than
+    losing it (the argument reconcile_taskless makes for the pre-request
+    states)."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    jid = g.create_job("M", "image", "a fox", False, {}, "u", autotag=True)["id"]
+    g.update_job(jid, lambda j: j.update(state="completed"))
+    g.update_job(jid, lambda j: j["autotag"].update(state=g.AUTOTAG_RUNNING))
+    main._gen_reap_stale()
+    assert g.get_job(jid)["autotag"]["state"] == g.AUTOTAG_PENDING
+
+
+def test_the_runner_claims_a_batch_only_when_the_target_is_quiet(tmp_path, monkeypatch):
+    """The cycle's shape: a deferral records NOTHING (a record waits for the
+    target, it is never failed by one), and a quiet target claims the batch,
+    runs it to the barrier and writes the selection — names the vocabulary does
+    not carry dropped, hand-typed tags never evicted."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    monkeypatch.setattr(main, "_gen_tag_cached", (0.0, {}))
+    vocab = g.create_job("M", "image", "a fox in the snow", False, {}, "u", None, None, False, ["fox", "snow"])["id"]
+    g.update_job(vocab, lambda j: j.update(state="completed"))
+    a = g.create_job("M", "image", "a fox", False, {}, "u", autotag=True)["id"]
+    b = g.create_job("M", "image", "a city", False, {}, "u", autotag=True)["id"]
+    for jid in (a, b):
+        g.update_job(jid, lambda j: j.update(state="completed", tags=["night"] if j["id"] == b else []))
+
+    target = {"instance": "gpu-writer", "model": "Uncensored", "running": True, "ip": "172.18.0.6", "ok": True, "reason": ""}
+    worlds: list[int] = []
+
+    def world():
+        worlds.append(len(worlds))
+        return {"autotag_target": target}
+
+    monkeypatch.setattr(main, "_gen_world", world)
+    gates: list[bool] = []
+    monkeypatch.setattr(main, "_gen_tag_busy", lambda ip, model: _gate(gates))
+    monkeypatch.setattr(main, "_gen_tag_picture", lambda job: (b"webp-bytes", "image/webp"))
+    replies: list[str] = []
+    monkeypatch.setattr(main, "_gen_tag_call", lambda base, model, vocab, data, mime: _reply(replies))
+
+    async def run() -> bool:
+        return await main._gen_tag_once()
+
+    # a busy target: no batch, no world build beyond the resolution, no record touched
+    gates.append(True)
+    assert asyncio.run(run()) is False
+    assert g.get_job(a)["autotag"]["state"] == g.AUTOTAG_PENDING
+    # quiet: both claimed, both run, the barrier waited for them
+    gates.append(False)
+    assert asyncio.run(run()) is True
+    for jid, typed in ((a, []), (b, ["night"])):
+        job = g.get_job(jid)
+        assert job["state"] == g.COMPLETED, "a pass writes curation, not run state"
+        assert job["autotag"]["state"] == g.AUTOTAG_DONE
+        assert job["autotag"]["added"] == ["fox", "snow"]  # "city" is not in the vocabulary
+        assert job["autotag"]["model"] == "Uncensored" and job["autotag"]["at"]
+        assert job["tags"] == typed + ["fox", "snow"]
+    assert replies  # the batch ran
+    # nothing is due any more, so the next cycle reads no world at all
+    before = len(worlds)
+    assert asyncio.run(run()) is False
+    assert len(worlds) == before
+    # a target-state deferral holds the world build off for GEN_TAG_TARGET_S
+    g.update_job(a, lambda j: j["autotag"].update(state=g.AUTOTAG_PENDING))
+    monkeypatch.setattr(main, "_gen_tag_defer_at", time.time() + g.GEN_TAG_TARGET_S)
+    before = len(worlds)
+    assert asyncio.run(run()) is False
+    assert len(worlds) == before
+    # the hold expires: the re-marked picture is claimed again
+    monkeypatch.setattr(main, "_gen_tag_defer_at", 0.0)
+    gates.append(False)
+    assert asyncio.run(run()) is True
+    assert g.get_job(a)["autotag"]["state"] == g.AUTOTAG_DONE
+
+
+def test_a_pass_fills_the_remaining_slots_and_stops_at_the_cap(tmp_path, monkeypatch):
+    """A selection larger than the room left is CLIPPED to the slots, not
+    refused whole: the merge is all-or-nothing over the cap, so an unclipped
+    add would leave the pass `done` having written nothing."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    monkeypatch.setattr(main, "_gen_tag_cached", (0.0, {}))
+    names = [f"t{i}" for i in range(1, g.TAGS_PER_JOB + 1)]  # a full vocab of 8
+    g.create_job("M", "image", "seed vocab", False, {}, "u", None, None, False, names)
+    a = g.create_job("M", "image", "a fox", False, {}, "u", autotag=True)["id"]
+    g.update_job(a, lambda j: j.update(state="completed", tags=["keep1", "keep2"]))
+
+    target = {"instance": "gpu-writer", "model": "Uncensored", "running": True, "ip": "172.18.0.6", "ok": True, "reason": ""}
+    monkeypatch.setattr(main, "_gen_world", lambda: {"autotag_target": target})
+
+    async def quiet(ip: str, model: str) -> tuple[bool, str]:
+        return False, ""
+
+    async def reply(base: str, model: str, vocab: list[str], data: bytes, mime: str) -> str:
+        return json.dumps(names)  # all 8 vocabulary names — 6 more than the room left
+
+    monkeypatch.setattr(main, "_gen_tag_busy", quiet)
+    monkeypatch.setattr(main, "_gen_tag_picture", lambda job: (b"webp", "image/webp"))
+    monkeypatch.setattr(main, "_gen_tag_call", reply)
+    assert asyncio.run(main._gen_tag_once()) is True
+
+    job = g.get_job(a)
+    assert job["autotag"]["state"] == g.AUTOTAG_DONE
+    assert job["tags"] == ["keep1", "keep2"] + names[: g.TAGS_PER_JOB - 2]  # clipped to the room left
+    assert job["autotag"]["added"] == names[: g.TAGS_PER_JOB - 2]
+
+
+async def _gate(gates: list[bool]) -> tuple[bool, str]:
+    return (gates.pop(0), "")
+
+
+async def _reply(replies: list[str]) -> str:
+    replies.append("ok")
+    return '["fox", "snow", "not-in-the-vocabulary"]'
