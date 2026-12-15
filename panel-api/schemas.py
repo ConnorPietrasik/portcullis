@@ -501,6 +501,11 @@ class GenJob(Contract):
     created_at: float
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
+    # curation (the gallery): `saved` pins the job past the store's count trim
+    # and the age GC, `tags` is the hand-typed filter vocabulary. Both are on
+    # the card too (a ★ and the chips render from the page, not the modal).
+    saved: bool = False
+    tags: list[str] = []
 
 
 class GenJobCard(GenJob):
@@ -593,6 +598,8 @@ class GenCounts(Contract):
     video: int
     edit: int  # a modifier, not a kind
     failed: int  # failed + canceled
+    saved: int  # pinned for the gallery — outlives the GC and the count trim
+    saved_bytes: int  # what those pins cost on disk (the artifact's own size)
 
 
 class GenPrompt(Contract):
@@ -652,6 +659,10 @@ class GenOverview(Contract):
     enhance: GenEnhance
     negative: dict[str, bool]
     gc_days: int
+    # the tag vocabulary: name → how many jobs carry it, most-used first and
+    # cut at main.GEN_TAG_VOCAB (the autocomplete's source — derived from the
+    # store, never a list anyone keeps by hand)
+    tags: dict[str, int]
 
 
 class GenOverviewMachine(Contract):
@@ -703,6 +714,34 @@ class GenBatchResult(Contract):
 
 class GenBatchResults(Contract):
     results: list[GenBatchResult]
+
+
+class GenSavedResult(Contract):
+    """One id's answer from POST /api/gen/jobs/save — an unknown id fails per
+    id, `saved` is the mark it now carries."""
+
+    id: str
+    ok: bool
+    saved: Optional[bool] = None
+    error: Optional[str] = None
+
+
+class GenSavedResults(Contract):
+    results: list[GenSavedResult]
+
+
+class GenTaggedResult(Contract):
+    """One id's answer from POST /api/gen/jobs/tags — `tags` is the job's whole
+    list after the edit (the card re-renders from it, no second read)."""
+
+    id: str
+    ok: bool
+    tags: Optional[list[str]] = None
+    error: Optional[str] = None
+
+
+class GenTaggedResults(Contract):
+    results: list[GenTaggedResult]
 
 
 # ── the two byte paths: not JSON, so no model — the content map says what

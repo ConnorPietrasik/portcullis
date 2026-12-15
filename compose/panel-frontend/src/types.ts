@@ -352,6 +352,12 @@ export interface GenJob {
   created_at: number
   started_at: number | null
   finished_at: number | null
+  /** pinned for the gallery: outlives the store's count trim (so its artifact
+   *  never orphans into the age GC). Optional — records written before the
+   *  gallery shipped have neither field. */
+  saved?: boolean
+  /** the hand-typed filter vocabulary (lowercase slugs, ≤8 per job) */
+  tags?: string[]
 }
 
 /** An in-flight record as the overview's `active` rows carry it: the record
@@ -455,6 +461,10 @@ export interface GenCounts {
   /** jobs that went to /v1/images/edits (a modifier, not a kind) */
   edit: number
   failed: number
+  /** pinned for the gallery — past the GC and the count trim */
+  saved: number
+  /** what those pins cost on disk (the artifacts' own sizes) */
+  saved_bytes: number
 }
 
 /** The page projection of a job record (GET /api/gen/jobs): the full record
@@ -488,10 +498,9 @@ export interface GenOverview {
   instances: GenInstance[]
   enhance_target: GenEnhanceTarget
   /** the in-flight set (anything not terminal) — the queue (uncapped at
-   *  creation, whatever the operator queued) plus the capped in-flight;
-   *  the store cap MAX_JOBS_KEPT bounds the whole. Merged into the gallery
-   *  page through its current filter/search, so a long render keeps its
-   *  progress bar wherever you are on a tab that shows it */
+   *  creation, whatever the operator queued) plus the capped in-flight.
+   *  Merged into the gallery page through its current filter/search, so a
+   *  long render keeps its progress bar wherever you are on a tab that shows it */
   active: GenActiveJob[]
   /** whole-store counts (the gallery's filter tabs) */
   counts: GenCounts
@@ -513,6 +522,10 @@ export interface GenOverview {
     model: string
   }
   gc_days: number
+  /** the tag vocabulary: name → how many jobs carry it, most used first —
+   *  derived from the store, so there is no list anyone keeps by hand. What
+   *  the tag input suggests and the chip row offers (admin door only). */
+  tags?: Record<string, number>
 }
 
 export interface UpdatePreview {

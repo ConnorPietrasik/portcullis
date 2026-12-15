@@ -1100,11 +1100,12 @@ def test_search_matches_the_negatives(tmp_path, monkeypatch):
         page = json.loads(main.gen_jobs_list(limit=50, cursor=0, q=q, filter="all", who="admin", if_none_match=None).body)
         return [j["id"] for j in page["jobs"]]
 
-    assert set(ids("WATERMARK")) == {typed, split}  # either negative, any case
-    assert ids("blurry") == [typed]  # the typed one
-    assert ids("captions") == [split]  # the split one
-    assert ids("no negative") == [plain]  # the prompt still counts
-    assert ids("nothing matches this") == []
+    # QUOTES are the whole-record substring — a bare word is a tag now
+    assert set(ids('"WATERMARK"')) == {typed, split}  # either negative, any case
+    assert ids('"blurry"') == [typed]  # the typed one
+    assert ids('"captions"') == [split]  # the split one
+    assert ids('"no negative"') == [plain]  # the prompt still counts
+    assert ids('"nothing matches this"') == []
 
 
 def test_since_windows_the_history_by_queue_time(tmp_path, monkeypatch):
@@ -1131,7 +1132,7 @@ def test_since_windows_the_history_by_queue_time(tmp_path, monkeypatch):
     assert ids(since=0.0) == [fresh, mid, old]
     # a window composes with the tabs and the search, and walks the cursor
     assert ids(since=5000.0, filter="video") == [fresh]
-    assert ids(since=5000.0, q="just") == [fresh]
+    assert ids(since=5000.0, q='"just"') == [fresh]
     page = json.loads(main.gen_jobs_list(limit=1, since=5000.0, who="admin", if_none_match=None).body)
     assert [j["id"] for j in page["jobs"]] == [fresh] and page["next"] == int(fresh.rsplit("-", 1)[1])
     older = json.loads(
@@ -1188,3 +1189,200 @@ def test_archive_manifest_carries_the_negatives(tmp_path, monkeypatch):
     assert "  enhanced: a better fox\n" in typed_block
     assert "  enhanced negative: watermark\n" in typed_block
     assert "negative" not in bare_block  # no field, no line
+
+
+# ── the gallery: the pin and the tags ────────────────────────────────────────
+
+
+@pytest.fixture
+def gen_store(tmp_path, monkeypatch):
+    """A gen store on tmp, so the endpoints run against real state files."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+
+
+def test_the_saved_tab_and_the_search_window_the_page(gen_store):
+    """"saved" is a cut over the whole history (whatever the state), and it
+    composes with the search like every other param."""
+    keep = g.create_job("M", "image", "a fox", False, {}, "u", None, None, True, ["fox", "snow"])["id"]
+    other = g.create_job("M", "image", "a fox, tagged", False, {}, "u", None, None, False, ["city"])["id"]
+    g.update_job(keep, lambda j: j.update(state="completed", artifact={"size": 1024}))
+    g.update_job(other, lambda j: j.update(state="completed"))
+
+    def ids(**kw) -> list[str]:
+        page = json.loads(main.gen_jobs_list(who="admin", if_none_match=None, **kw).body)
+        return [j["id"] for j in page["jobs"]]
+
+    assert ids(filter="saved") == [keep]
+    assert ids(filter="all") == [other, keep]
+    assert ids(q="snow") == [keep]
+    assert ids(q="city") == [other]
+    assert ids(q="SNOW") == [keep]  # case aside
+    assert ids(q='"tagged"') == [other]  # the prompt says it
+    assert ids(filter="saved", q="fox") == [keep]
+    # the card carries both, so the ★ and the chips render from the page
+    card = json.loads(main.gen_jobs_list(who="admin", if_none_match=None).body)["jobs"][0]
+    assert {"saved", "tags"} <= set(card)
+
+
+def test_the_search_box_is_a_boolean_expression(gen_store):
+    """One param, one grammar: a bare word is a tag, quotes reach the text, a
+    qualifier scopes a term to a field, terms AND, `|` ORs, `-` negates."""
+    fox = g.create_job("M", "image", "a red fox", False, {}, "u", None, None, False, ["fox", "snow"])["id"]
+    city = g.create_job("Vid", "video", "a city at night", False, {}, "u", None, None, False, ["city"])[
+        "id"
+    ]
+    g.update_job(city, lambda j: j.update(state="completed"))
+    g.update_job(fox, lambda j: j.update(state="completed"))
+
+    def ids(**kw) -> list[str]:
+        page = json.loads(main.gen_jobs_list(who="admin", if_none_match=None, **kw).body)
+        return sorted(j["id"] for j in page["jobs"])
+
+    assert ids(q="fox") == [fox]  # a bare word is a TAG
+    assert ids(q="snow") == [fox]
+    assert ids(q="night") == []  # not a tag here — it is in a prompt
+    assert ids(q='"night"') == [city]  # quoted: the text
+    assert ids(q="fox snow") == [fox]  # a term beside a term ANDs
+    assert ids(q="fox city") == []
+    assert ids(q="fox | city") == sorted([fox, city])
+    assert ids(q="-city") == [fox]
+    assert ids(q="model:Vid") == [city]
+    assert ids(q="state:completed") == sorted([fox, city])
+    # NOT binds to the TERM beside it, and the fox job is the one tagged snow —
+    # so the exclusion lands on `city` and the tagged-snow fox still answers
+    assert ids(q="fox | city -snow") == sorted([fox, city])
+    # the exclusion over the WHOLE expression is the paren form, and it drops the fox
+    assert ids(q="(fox | city) -snow") == [city]
+    assert ids(q='"red fox"') == [fox]
+    assert ids(q='"nothing matches this"') == []
+    # and the search composes with the tabs and the window like any other param
+    assert ids(q="fox", filter="video") == []
+    assert ids(q="city", filter="image") == []
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "fox |",  # an operator with nothing after it
+        "(fox",  # an unclosed group
+        "fox)",  # a group that was never opened
+        "bogus:fox",  # a qualifier that isn't one
+        '"unterminated phrase',
+    ],
+)
+def test_a_malformed_search_is_a_400_naming_where(gen_store, q):
+    with pytest.raises(HTTPException) as e:
+        main.gen_jobs_list(who="admin", if_none_match=None, q=q)
+    assert e.value.status_code == 400
+    assert "q:" in str(e.value.detail)
+
+
+def test_the_batch_save_is_per_id_and_the_pin_sticks(gen_store):
+    a = g.create_job("M", "image", "a", False, {}, "u")["id"]
+    b = g.create_job("M", "image", "b", False, {}, "machine")["id"]
+    out = main.gen_jobs_save(main.GenSaveBody(ids=[a, b, "job-999999", a], saved=True), "admin")
+    by_id = {r["id"]: r for r in out["results"]}
+    assert by_id[a] == {"id": a, "ok": True, "saved": True}  # a repeated id acts once
+    assert by_id["job-999999"] == {"id": "job-999999", "ok": False, "error": "no such job"}
+    assert g.get_job(a)["saved"] is True
+    assert by_id[b]["ok"] and g.get_job(b)["saved"] is True  # the operator pins the agent's job too
+    # unpin: the record stays history, the files go back to the GC's reach
+    assert main.gen_jobs_save(main.GenSaveBody(ids=[a], saved=False), "admin")["results"][0]["saved"] is False
+    assert g.get_job(a)["saved"] is False
+
+
+def test_the_machine_namespace_cannot_pin_anothers_job(gen_store):
+    """The pin is curation, so the machine door has no route to it at all — and
+    through the shared helper an id outside the caller's namespace answers the
+    same 404 as an unknown one (no existence leak, as everywhere here)."""
+    assert not any(
+        getattr(r, "path", "") in ("/api/gen/jobs/save", "/api/gen/jobs/tags")
+        for r in main.machine_gen.routes
+    )
+    foreign = g.create_job("M", "image", "a", False, {}, "u")["id"]
+    with pytest.raises(HTTPException) as e:
+        main._gen_set_saved(foreign, "machine", True)
+    assert e.value.status_code == 404
+
+
+def test_the_batch_tag_edit_answers_with_the_whole_list(gen_store):
+    a = g.create_job("M", "image", "a", False, {}, "u", None, None, False, ["fox"])["id"]
+    b = g.create_job("M", "image", "b", False, {}, "u")["id"]
+    out = main.gen_jobs_tags(main.GenTagsBody(ids=[a, b, "job-999999"], add=["Golden Hour"], remove=["fox"]), "admin")
+    by_id = {r["id"]: r for r in out["results"]}
+    assert by_id[a]["tags"] == ["golden-hour"]  # normalized, fox dropped
+    assert by_id[b]["tags"] == ["golden-hour"]
+    assert by_id["job-999999"]["ok"] is False  # one bad id never aborts the rest
+    assert g.tag_list(g.get_job(a)) == ["golden-hour"]
+
+
+def test_a_tag_over_the_cap_fails_that_id_alone(gen_store):
+    """The cap is a per-job condition, not a request error: the jobs with room
+    are tagged and the full one says why it wasn't."""
+    room = g.create_job("M", "image", "a", False, {}, "u", None, None, False, ["t1"])["id"]
+    full = g.create_job("M", "image", "b", False, {}, "u", None, None, False, [f"t{i}" for i in range(g.TAGS_PER_JOB)])["id"]
+    out = main.gen_jobs_tags(main.GenTagsBody(ids=[room, full], add=["one-more"]), "admin")
+    by_id = {r["id"]: r for r in out["results"]}
+    assert by_id[room]["tags"] == ["t1", "one-more"]
+    assert by_id[full]["ok"] is False and "at most" in by_id[full]["error"]
+
+
+def test_tag_refusals_are_the_requests_not_the_jobs(gen_store):
+    a = g.create_job("M", "image", "a", False, {}, "u")["id"]
+    for body in (
+        main.GenTagsBody(ids=[]),  # nothing selected
+        main.GenTagsBody(ids=[a]),  # neither add nor remove
+        main.GenTagsBody(ids=[a], add=["bad tag!"]),  # a name the shape refuses
+        main.GenTagsBody(ids=[a], add=[f"t{i}" for i in range(g.TAGS_PER_JOB + 1)]),  # over the cap
+    ):
+        with pytest.raises(HTTPException) as e:
+            main.gen_jobs_tags(body, "admin")
+        assert e.value.status_code == 400
+
+
+def test_the_create_body_carries_the_pin_and_the_tags():
+    """The composer's checkbox and the queue-time tags ride the create request
+    (both doors share the body): Pydantic drops an undeclared key, so a field
+    the model never names would vanish before the door could validate it."""
+    body = main.GenJobBody.model_validate({"model": "M", "prompt": "a fox", "saved": True, "tags": [" Golden Hour ", "snow"]})
+    assert body.saved is True
+    assert gen_store_tags(body) == ["golden-hour", "snow"]  # the door's own coercion
+    assert main.GenJobBody.model_validate({"model": "M", "prompt": "a fox"}).saved is False
+
+
+def gen_store_tags(body) -> list[str]:
+    tags, err = g.coerce_tags(body.tags)
+    assert not err
+    return tags
+
+
+def test_the_overview_counts_the_pins_and_lists_the_vocabulary(gen_store):
+    """counts feeds the tab, the vocabulary feeds the tag input's suggestions —
+    both derived from the store (nothing to keep by hand), both scoped to the
+    caller's namespace like every other count."""
+    a = g.create_job("M", "image", "a", False, {}, "u", None, None, True, ["fox", "snow"])["id"]
+    b = g.create_job("M", "image", "b", False, {}, "machine", None, None, True, ["fox"])["id"]
+    g.create_job("M", "image", "c", False, {}, "u", None, None, False, ["city"])["id"]
+    g.update_job(a, lambda j: j.update(state="completed", artifact={"size": 3000}))
+    g.update_job(b, lambda j: j.update(state="completed", artifact={"size": 1000}))
+
+    w = {
+        "store": {"order": list(reversed(g.load_jobs()["order"]))},
+        "jobs": g.load_jobs()["jobs"],
+        "slots": {},
+        "instances": {},
+        "status": {},
+        "enhance_target": {},
+    }
+    settings = {"purposes": {}, "enhance": {"enabled": False}, "negative": {}, "gc_days": 14}
+    admin = main._gen_overview_payload(w, settings, "admin")
+    assert admin["counts"]["saved"] == 2
+    assert admin["counts"]["saved_bytes"] == 4000
+    assert admin["counts"]["all"] == 3
+    assert admin["tags"] == {"fox": 2, "city": 1, "snow": 1}  # most-used first, then alphabetical
+    # the machine's payload as its route answers it — the allowlist is what
+    # keeps the vocabulary (the operator's curation) off that door
+    machine = {k: v for k, v in main._gen_overview_payload(w, settings, "machine").items() if k in main.MACHINE_OVERVIEW_KEYS}
+    assert machine["counts"]["saved"] == 1 and machine["counts"]["saved_bytes"] == 1000
+    assert "tags" not in machine

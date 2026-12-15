@@ -70,7 +70,7 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-mask.json
 #             size, the stored bytes verified at that same size (the orientation was baked
 #             in at attach, so radiance and the mask-size door read what is shown), and a
 #             painted mask that passes the exact-size door
-node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-exif.json
 #    gen-negative — the NEGATIVE prompt: typed in the composer (the enhance toggle then
 #             promises to split its {positive, negative} reply — Krea2's prompt set carries
 #             the `json` flag), `· not …` on the gallery card, the four blocks in the job
@@ -80,6 +80,14 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
 #             value, dropped before the save), and the settings' round trip (the video model's
 #             opt-in and the image override both survive a save) + the prompts tab's per-mode
 #             `json reply` switch
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-negative.json
+#    gen-gallery — the SAVED set, the tags and the search: the composer's `keep`
+#             checkbox, the saved tab (count + MiB in its title), a card's ★, a tag
+#             chip writing its name into the box, an expression typed in the search
+#             box (`fox | "pine forest" -night`), the refusal of a malformed one and
+#             the fix made in the same box, the modal's tag editor, and the
+#             selection's batch save
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-gallery.json
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

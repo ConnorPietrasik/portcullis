@@ -2895,7 +2895,7 @@
           "admin"
         ],
         "summary": "Gen Overview",
-        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
+        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide). The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
         "operationId": "gen_overview_api_gen_get",
         "parameters": [
           {
@@ -3189,7 +3189,7 @@
           "admin"
         ],
         "summary": "Gen Jobs List",
-        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`); `q` is a case-insensitive substring over id/model/prompt (typed and\nrewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =\nanything not terminal, failed includes canceled \u2014 the UI's tab semantics);\n`since` drops what was queued at or before that instant. EPOCH SECONDS, the\nunit created_at is already in, so a client's \"past week\" is `now - 604800`\nand any window \u2014 not just a day/week/month bucket \u2014 is one subtraction;\nomit it for all history. It bounds created_at, not finished_at: the queue's\nown line, which is also the order the seq cursor walks (finished_at is not\nmonotone with it \u2014 a slow render finishes out of order).\nThe scan is over the capped store (MAX_JOBS_KEPT), so even a full-history\nsearch is a few hundred dict checks.\n\nThe records are CARD projections (`_gen_card`; gen_jobs classifies the\nfields): the page is the gallery's window and the card its unit \u2014 the\nsearch still matches the FULL text (it runs against the store, before the\nprojection), but the wire carries the clipped one, and the enhanced\nprompts are dropped outright (the card previews the human ones; the\nrewrites are the modal's);\nthe modal and the remix take the full record from the single-job GET,\nper id, for a terminal job. The reply is\nETag/304'd \u2014 a tick that changes no card field costs headers only: the\nidle ticks, and a render in flight too (PROGRESS is off the card \u2014\ngen_jobs' note).",
+        "description": "One window of the job history, newest first \u2014 the gallery's page.\n`cursor` resumes BEFORE the record with that seq (the previous page's\n`next`). `q` is the gallery's SEARCH \u2014 a small boolean expression (gen_jobs.parse_query)\nwhose DEFAULT IS THE TAGS: a bare word is a name in the record's vocabulary\n(`fox`), QUOTES reach the whole record's text \u2014 id, model, either prompt\n(typed or rewritten), its negative, its tags \u2014 so `\"lighthouse\"` is a text\nterm and `\"a red fox\"` a phrase in it, and `model:`/`state:`/`user:` scope to\none field. `-` negates, a term beside another ANDs (explicitly with `&`),\n`|` ORs and `( )` groups; `-` binds to the term beside it, so the exclusion\nover a whole expression is `(fox | city) -\"at night\"`. A malformed\nexpression is a 400 naming the position rather than a page.\n`filter` is one of GEN_JOB_FILTERS (active = anything not terminal, failed\nincludes canceled \u2014 the UI's tab semantics; saved = the pinned jobs,\nwhatever their state); `since` drops what was queued at or before that\ninstant. EPOCH SECONDS, the unit created_at is already in, so a client's\n\"past week\" is `now - 604800` and any window \u2014 not just a day/week/month\nbucket \u2014 is one subtraction; omit it for all history. It bounds created_at,\nnot finished_at: the queue's own line, which is also the order the seq\ncursor walks (finished_at is not monotone with it \u2014 a slow render finishes\nout of order).\n\nThe records are CARD projections (`_gen_card`; gen_jobs classifies the\nfields): the page is the gallery's window and the card its unit \u2014 the search\nstill matches the FULL text (it runs against the store, before the\nprojection), but the wire carries the clipped one, and the enhanced prompts\nare dropped outright (the card previews the human ones; the rewrites are the\nmodal's); the modal and the remix take the full record from the single-job\nGET, per id, for a terminal job. The reply is ETag/304'd \u2014 a tick that\nchanges no card field costs headers only: the idle ticks, and a render in\nflight too (PROGRESS is off the card \u2014 gen_jobs' note).",
         "operationId": "gen_jobs_list_api_gen_jobs_get",
         "parameters": [
           {
@@ -3591,6 +3591,256 @@
           },
           "404": {
             "description": "No such job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/save": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Gen Jobs Save",
+        "description": "Batch pin/unpin \u2014 the gallery's \"keep this\". Every id gets an answer and\none bad id never aborts the rest (the batch contract, as remove).",
+        "operationId": "gen_jobs_save_api_gen_jobs_save_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenSaveBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Jobs Save Api Gen Jobs Save Post",
+                  "$ref": "#/components/schemas/GenSavedResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gen/jobs/tags": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Gen Jobs Tags",
+        "description": "Batch tag edit \u2014 the gallery's vocabulary is typed by hand (a tag is a\nname someone chose, not something the panel invents), applied to every id\nin one call so retro-tagging a page is one action. Names are normalized the\nway a typed one is (gen_jobs.norm_tag) and a bad one is the REQUEST's 400:\nit is the same mistake on every id, not one job's condition.",
+        "operationId": "gen_jobs_tags_api_gen_jobs_tags_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenTagsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Jobs Tags Api Gen Jobs Tags Post",
+                  "$ref": "#/components/schemas/GenTaggedResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4483,7 +4733,7 @@
           "machine"
         ],
         "summary": "Machine Overview",
-        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
+        "description": "The tab's small half: slots, settings, counts and the in-flight set.\nNever the whole store \u2014 the history is a windowed /api/gen/jobs (the tab\npolls from phones on metered lines, so the page, not the store, is the\nunit of transfer). The in-flight set is the queue (whatever the operator\nqueued \u2014 the create path is deliberately uncapped) plus the in-flight\njobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP\nsystem-wide). The gallery\nmerges it into whatever page it is showing, subject to that page's\nfilter/search.\n\n`active` is FULL records, not the page's card projection (the note above\nexplains why), and the reply is ETag/304'd (an idle tick costs headers\nonly).",
         "operationId": "machine_overview_machine_gen_get",
         "parameters": [
           {
@@ -4713,7 +4963,7 @@
           "machine"
         ],
         "summary": "Machine Jobs List",
-        "description": "The machine's window of the same list \u2014 the row KEEPS progress\n(gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire\nbudget doesn't apply to it.",
+        "description": "The machine's window of the same list \u2014 the row KEEPS progress\n(gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire\nbudget doesn't apply to it. `q`, `filter` and `since` are the admin\nendpoint's own \u2014 the same parser and the same values (gen_jobs_list\ndocuments the `q` grammar).",
         "operationId": "machine_jobs_list_machine_gen_jobs_get",
         "parameters": [
           {
@@ -5789,6 +6039,19 @@
             ],
             "title": "Finished At"
           },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
+          },
           "eta_s": {
             "anyOf": [
               {
@@ -5989,6 +6252,14 @@
           "failed": {
             "type": "integer",
             "title": "Failed"
+          },
+          "saved": {
+            "type": "integer",
+            "title": "Saved"
+          },
+          "saved_bytes": {
+            "type": "integer",
+            "title": "Saved Bytes"
           }
         },
         "additionalProperties": false,
@@ -5999,7 +6270,9 @@
           "image",
           "video",
           "edit",
-          "failed"
+          "failed",
+          "saved",
+          "saved_bytes"
         ],
         "title": "GenCounts"
       },
@@ -6451,6 +6724,19 @@
               }
             ],
             "title": "Finished At"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -6572,6 +6858,21 @@
             ],
             "title": "Fit",
             "description": "A mark that `params.size` came from a client's auto-fit \u2014 the LARGEST frame the longest pass takes at the first picture's aspect, the reference pictures' and the prompt's rows charged, clamped to the model's largest image when known. Ask for the frame itself by sending the string fit as `params.size` and the server computes it; this field is a CLAIM, honored only when the size sent IS that fit (then the record's `size_origin` is fit), so it carries no trust. An image edit only; ignored with a `mask`."
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "Pin the job for the gallery: a saved record is spared the store's count trim (so its artifact never orphans into the age GC) and outlives it. Toggle it later on any job \u2014 POST /api/gen/jobs/save.",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "description": "Tag names for the gallery's filters \u2014 lowercase slugs (letters, digits and hyphens, \u226432; spaces fold to hyphens), at most 8 per job. Editable later through POST /api/gen/jobs/tags.",
+            "default": []
           }
         },
         "type": "object",
@@ -6787,6 +7088,19 @@
               }
             ],
             "title": "Finished At"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -6951,6 +7265,13 @@
           "gc_days": {
             "type": "integer",
             "title": "Gc Days"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Tags"
           }
         },
         "additionalProperties": false,
@@ -6966,7 +7287,8 @@
           "purposes",
           "enhance",
           "negative",
-          "gc_days"
+          "gc_days",
+          "tags"
         ],
         "title": "GenOverview",
         "description": "GET /api/gen \u2014 the admin door (everything)."
@@ -7110,6 +7432,84 @@
         ],
         "title": "GenRowModel",
         "description": "The row model both sides price a pass with."
+      },
+      "GenSaveBody": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids",
+            "default": []
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "GenSaveBody"
+      },
+      "GenSavedResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "saved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ok"
+        ],
+        "title": "GenSavedResult",
+        "description": "One id's answer from POST /api/gen/jobs/save \u2014 an unknown id fails per\nid, `saved` is the mark it now carries."
+      },
+      "GenSavedResults": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GenSavedResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "GenSavedResults"
       },
       "GenSettings": {
         "properties": {
@@ -7366,6 +7766,98 @@
           "busy"
         ],
         "title": "GenSlotStatus"
+      },
+      "GenTaggedResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "ok"
+        ],
+        "title": "GenTaggedResult",
+        "description": "One id's answer from POST /api/gen/jobs/tags \u2014 `tags` is the job's whole\nlist after the edit (the card re-renders from it, no second read)."
+      },
+      "GenTaggedResults": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GenTaggedResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "GenTaggedResults"
+      },
+      "GenTagsBody": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids",
+            "default": []
+          },
+          "add": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Add",
+            "default": []
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Remove",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "GenTagsBody"
       },
       "GpuAssignBody": {
         "properties": {

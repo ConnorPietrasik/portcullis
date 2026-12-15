@@ -28,6 +28,11 @@ gpu_pool.py pattern:
   a name re-probes). Never probed = ``edits: null`` = unverified, never
   "cannot" — the panel keeps no hand-written model table. See ``known_models``.
 
+History is a WINDOW, not an archive: the store keeps the newest MAX_JOBS_KEPT
+records and an age GC (gc_days) takes the artifact files. A SAVED job sits
+outside both — the trim never drops it, so its files never orphan into the GC,
+and its tags (hand-typed, ``tags``) are the gallery's filter vocabulary.
+
 Job lifecycle: queued → enhancing → queued → starting → loading → running →
 completed (a job without enhance skips straight from the first queued to
 starting). `enhanced_prompt` set ⇒ the enhancement is done and only the gen
@@ -261,7 +266,12 @@ PROMPT_ROWS = 256
 # conditioning budget), and radiance enforces it at SUBMIT with a 400 that
 # lands in the job's error. That failure IS the "too big" mark; the panel
 # does not second-guess it in chars.
-MAX_JOBS_KEPT = 500  # history kept in the state file (newer survive a trim)
+
+# History kept in the state file (newer survive a trim). A SAVED job is exempt
+# (see create_job's trim): dropping one would orphan its files, and the age GC
+# takes an orphan — so "saved" would delete itself. The kept set is therefore
+# the cap PLUS whatever the operator saved, which is the point of the mark.
+MAX_JOBS_KEPT = 500
 GEN_CAPS_PROBE_S = 60.0  # the capability pass's clock (its work list is usually empty)
 GEN_CAPS_REFRESH_S = 3600.0  # re-ask an answer this old — the path check only sees a re-pointed entry
 
@@ -269,6 +279,42 @@ GEN_CAP = 2  # flights per slot, each budget: the tick's claim (all in-flight
              # states) and the gen phase (LOADING + RUNNING)
 GEN_ENHANCE_CAP = 8  # enhancements in flight on the (single) enhance target
                      # (system-wide — the target's max-num-seqs carries it)
+
+# A tag is a lowercase slug: the gallery's filter is only useful while the
+# vocabulary stays small, so names are normalized on the way in ("Golden Hour"
+# and "golden-hour" are one tag) and a job carries at most TAGS_PER_JOB.
+TAG_RE = re.compile(r"^(?=.{1,32}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
+TAGS_PER_JOB = 8
+# The gallery's SEARCH is a small boolean expression — one param (`q`), one
+# parser, one evaluator. THE DEFAULT IS THE TAGS: a bare word is a name in the
+# record's vocabulary, because that is what the gallery is organized by (a chip
+# writes the bare name, the completion offers it first). Reaching the TEXT is
+# what QUOTES are for:
+#
+#   fox                the record is TAGGED fox (the vocabulary, exact)
+#   "lighthouse"       a case-insensitive SUBSTRING of the record's text: id,
+#                      model, either prompt (typed or rewritten), its negative,
+#                      its tags. Quotes are the phrase signifier, so one word
+#                      between them is a text term and two are a phrase — the
+#                      only way to reach a word that is not a tag
+#   model:x state:x user:x   a substring of that one field (`model:"foo bar"`)
+#   -night             NOT the TERM beside it, and it binds tightest — so
+#                      `fox | city -night` is fox ∨ (city ∧ ¬night): a job tagged
+#                      fox still answers even if it is also tagged night. The
+#                      exclusion over the WHOLE query is `(fox | city) -night`
+#   fox city           terms AND (implicit; `&` spells it out, `||` is one `|`),
+#                      `|` is OR, ( ) groups; precedence is NOT > AND > OR
+#
+# The cost of tags being the default is a word that is not a tag answering
+# nothing, silently — so the box's completion offers the quoted form of exactly
+# that word, and the empty grid says so.
+#
+# Deliberately not: fuzzy matching, field ranges, a sort key, OR/AND/NOT spelled
+# out. A query language accretes every one of those the moment it exists, and
+# the box behind it is used from a phone.
+QUERY_MAX_LEN = 400  # characters — the box is not a place for a document
+QUERY_TERMS_MAX = 32  # terms in one expression
+QUERY_QUALIFIERS = ("model", "state", "user")
 
 # Job states.
 QUEUED = "queued"
@@ -565,7 +611,7 @@ def _next_id(state: dict[str, Any]) -> str:
 JOB_CARD_FIELDS = (
     "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
     "user", "state", "slot", "error", "artifact", "edit", "cond",
-    "created_at", "started_at", "finished_at",
+    "created_at", "started_at", "finished_at", "saved", "tags",
 )
 JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
 MACHINE_CARD_ADD = ("progress",)
@@ -581,12 +627,16 @@ def create_job(
     user: Optional[str],
     enhance_variant: Optional[str] = None,
     negative: Optional[str] = None,
+    saved: bool = False,
+    tags: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
     the artifact class ("image" for an edit too); ``enhance_variant`` the
     named prompt set the enhance phase rewrites with (None = "default"); the
     edit and cond blocks are set by the create path in the same critical
-    section (their files are named after the job)."""
+    section (their files are named after the job). ``saved`` marks it for the
+    gallery (the trim below spares it) and ``tags`` the filter vocabulary —
+    both normalized by the caller's door (coerce_tags)."""
     state = load_jobs()
     job: dict[str, Any] = {
         "id": _next_id(state),
@@ -611,12 +661,21 @@ def create_job(
         "created_at": time.time(),
         "started_at": None,
         "finished_at": None,
+        # curation, not run state: the gallery's pin + its filter vocabulary
+        "saved": bool(saved),
+        "tags": list(tags or []),
     }
     state["jobs"][job["id"]] = job
     state["order"].append(job["id"])
-    # trim the history (newest MAX_JOBS_KEPT survive; in-flight jobs never are)
+    # trim the history (newest MAX_JOBS_KEPT survive; in-flight and SAVED jobs
+    # never are — a trimmed record orphans its files and the age GC takes them,
+    # so a saved job would delete itself)
     if len(state["order"]) > MAX_JOBS_KEPT:
-        drop = [j for j in state["order"][: -MAX_JOBS_KEPT] if state["jobs"][j]["state"] in TERMINAL_STATES]
+        drop = [
+            j
+            for j in state["order"][: -MAX_JOBS_KEPT]
+            if state["jobs"][j]["state"] in TERMINAL_STATES and not state["jobs"][j].get("saved")
+        ]
         for j in drop:
             del state["jobs"][j]
         state["order"] = [j for j in state["order"] if j in state["jobs"]]
@@ -673,6 +732,275 @@ def job_visible(job: dict[str, Any], who: Optional[str]) -> bool:
     if who != "machine":
         return True
     return job.get("user") == "machine"
+
+
+def norm_tag(value: str) -> str:
+    """A typed tag name → the stored form: trimmed, lowercased, whitespace runs
+    and underscores folded to hyphens ("Golden Hour" → ``golden-hour``). One
+    rule for every door that takes a name — the composer's chips, the modal's
+    input, the bar's picker and a ``?tags=`` filter all land on one key."""
+    return re.sub(r"[\s_]+", "-", value.strip().lower())
+
+
+def coerce_tags(values: Any) -> tuple[list[str], str]:
+    """(clean tags, error) for a create/tag request's list: normalized, in
+    order, de-duplicated. A tag is TYPED, not discovered, so a bad name is the
+    caller's 400 rather than a tag quietly dropped; an empty entry (the
+    trailing comma of a chip list) is nothing to add."""
+    if not isinstance(values, list):
+        return [], "tags: want a list of names"
+    out: list[str] = []
+    for v in values:
+        if not isinstance(v, str):
+            return [], "tags: every entry must be a string"
+        t = norm_tag(v)
+        if not t:
+            continue
+        if not TAG_RE.match(t):
+            return [], f"tags: {v!r} is not a tag name (letters, digits and hyphens, ≤32)"
+        if t not in out:
+            out.append(t)
+    if len(out) > TAGS_PER_JOB:
+        return [], f"tags: a job carries at most {TAGS_PER_JOB}"
+    return out, ""
+
+
+def apply_tag_delta(tags: list[str], add: list[str], remove: list[str]) -> tuple[list[str], str]:
+    """The tag list after adding/removing, or an error when the result is over
+    the cap. Removing a tag the job does not carry is a NO-OP, not a failure:
+    the ✕ on a stale chip (another tab just tagged it) must not 400."""
+    drop = set(remove)
+    out = [t for t in tags if t not in drop]
+    for t in add:
+        if t not in out:
+            out.append(t)
+    if len(out) > TAGS_PER_JOB:
+        return [], f"tags: a job carries at most {TAGS_PER_JOB}"
+    return out, ""
+
+
+def tag_list(job: dict[str, Any]) -> list[str]:
+    """A record's tags, coerced and never trusted (a hand-edited store can
+    carry anything): the entries that are valid names, in order, de-duplicated.
+    One reader for the filter, the counts and the vocabulary, so the tabs and
+    the chips cannot disagree about what a job carries."""
+    raw = job.get("tags")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for t in raw:
+        if isinstance(t, str) and TAG_RE.match(t) and t not in out:
+            out.append(t)
+    return out
+
+
+class _QuerySyntax(ValueError):
+    """A malformed expression — the parser raises it and ``parse_query`` turns
+    it into the caller's 400 (the message names the position, because a query
+    typed by hand is the only way to hit these)."""
+
+
+def _tokenize(q: str) -> list[tuple[str, str, int]]:
+    """(kind, text, position) tokens. A `-` opens a term (NOT) whenever a term
+    can start there, which is what keeps `NoctQ-V4` and `golden-hour` one word:
+    a hyphen inside a word is part of it, a hyphen in front of one is an
+    operator."""
+    out: list[tuple[str, str, int]] = []
+    i, n = 0, len(q)
+    while i < n:
+        c = q[i]
+        if c.isspace() or c == ",":  # a comma separates terms, like whitespace
+            i += 1
+        elif c in "()|&":
+            out.append((c, c, i))
+            i += 1
+        elif c == '"':
+            end = q.find('"', i + 1)
+            if end < 0:
+                raise _QuerySyntax(f'unterminated phrase (the " at {i} is never closed)')
+            text = " ".join(q[i + 1 : end].split())
+            if not text:
+                raise _QuerySyntax(f"an empty phrase at {i} — put the words between the quotes")
+            out.append(("phrase", text, i))
+            i = end + 1
+        elif c == "-":
+            out.append(("-", "-", i))
+            i += 1
+        else:
+            start = i
+            while i < n and not q[i].isspace() and q[i] not in '()|&",':
+                i += 1
+            out.append(("word", q[start:i], start))
+    return out
+
+
+def _qualifier(word: str, pos: int) -> tuple[str, str]:
+    """A word's (qualifier, value). NO qualifier means a tag — the default — and
+    a word that LOOKS qualified but isn't names what it could have been: `4:3`
+    is a ratio in a prompt, so the fix it is told about is quotes."""
+    if ":" not in word:
+        return "tag", word
+    qual, _, value = word.partition(":")
+    qual = qual.lower()
+    if qual not in QUERY_QUALIFIERS:
+        raise _QuerySyntax(
+            f"unknown qualifier {qual + ':'!r} at {pos} (one of {', '.join(QUERY_QUALIFIERS)}) — "
+            "a bare word is a tag, so quote this one to search the text instead"
+        )
+    return qual, value
+
+
+def _leaf(qual: str, value: str, pos: int, phrase: bool = False) -> tuple:
+    """The term itself. A tag is the vocabulary's own name (normalized); a
+    qualified term is a substring of its field — quotes around the value only
+    collapse its whitespace runs, they never turn the term into text (an
+    UNQUALIFIED phrase is the text leaf, and it never reaches here)."""
+    if qual == "tag":
+        name = norm_tag(value)
+        if not name:
+            raise _QuerySyntax(f"a term at {pos} has nothing in it")
+        return ("tag", name)
+    if not value.strip():
+        raise _QuerySyntax(f"a term at {pos} has nothing in it")
+    if phrase:
+        value = " ".join(value.split())
+    return ("field", qual, value.strip().lower())
+
+
+def _parse_atom(toks: list[tuple[str, str, int]], i: int) -> tuple[tuple, int]:
+    if i >= len(toks):
+        raise _QuerySyntax("the expression ends with an operator — it is missing a term")
+    kind, val, pos = toks[i]
+    if kind == "(":
+        node, j = _parse_or(toks, i + 1)
+        if j >= len(toks) or toks[j][0] != ")":
+            raise _QuerySyntax(f'unbalanced "(" (the group opened at {pos} is never closed)')
+        return node, j + 1
+    if kind in ("|", "&", "-"):
+        raise _QuerySyntax(f'"{val}" at {pos} has no term after it')
+    if kind == ")":
+        # _parse_and stops at one, so this is only reachable inside a group or
+        # after a `-` — a stray close, never a term
+        raise _QuerySyntax(f'unexpected ")" at {pos} — a term was due')
+    if kind == "phrase":
+        # quotes are the text signifier: a phrase is text, never a tag name (a
+        # tag is a slug and cannot hold a space) — and a colon inside one is a
+        # colon, not a qualifier
+        return ("text", " ".join(val.split()).lower()), i + 1
+    if kind == "word" and val.endswith(":"):  # `model:` — the value is the next token
+        qual = val[:-1].lower()
+        if qual not in QUERY_QUALIFIERS:
+            raise _QuerySyntax(f"unknown qualifier {qual + ':'!r} at {pos}")
+        if i + 1 >= len(toks) or toks[i + 1][0] not in ("word", "phrase"):
+            raise _QuerySyntax(f"{qual}: at {pos} has no value after it")
+        nk, nv, npos = toks[i + 1]
+        return _leaf(qual, nv, npos, phrase=nk == "phrase"), i + 2
+    qual, value = _qualifier(val, pos)
+    return _leaf(qual, value, pos), i + 1
+
+
+def _parse_unary(toks: list[tuple[str, str, int]], i: int) -> tuple[tuple, int]:
+    if i < len(toks) and toks[i][0] == "-":
+        node, j = _parse_unary(toks, i + 1)
+        return ("not", node), j
+    return _parse_atom(toks, i)
+
+
+def _parse_and(toks: list[tuple[str, str, int]], i: int) -> tuple[tuple, int]:
+    parts: list[tuple] = []
+    dangling = False  # a spelled-out AND must have a term after it, wherever the run sits
+    while i < len(toks) and toks[i][0] not in ("|", ")"):
+        if toks[i][0] == "&":  # spelled-out AND: implicit is the same thing
+            i += 1
+            dangling = True
+            continue
+        # `||` is one OR, not an OR with a term missing — the same tolerance a
+        # run of `&` already gets, and the habit C people bring with them
+        node, i = _parse_unary(toks, i)
+        parts.append(node)
+        dangling = False
+    if dangling:
+        raise _QuerySyntax('an "&" with no term after it')
+    if not parts:
+        raise _QuerySyntax("an operator with no term after it")
+    return (parts[0] if len(parts) == 1 else ("and", parts)), i
+
+
+def _parse_or(toks: list[tuple[str, str, int]], i: int) -> tuple[tuple, int]:
+    node, i = _parse_and(toks, i)
+    parts = [node]
+    while i < len(toks) and toks[i][0] == "|":
+        while i < len(toks) and toks[i][0] == "|":  # `||` — one OR
+            i += 1
+        node, i = _parse_and(toks, i)
+        parts.append(node)
+    return (parts[0] if len(parts) == 1 else ("or", parts)), i
+
+
+def parse_query(raw: Optional[str]) -> tuple[Optional[tuple], str]:
+    """(expression, error) for a search box's value — ``None`` is "no filter"
+    (empty), and the error is the caller's 400. The expression is a nested tuple
+    (``("and", [...])`` / ``("or", [...])`` / ``("not", node)`` over the leaves
+    ``("text", s)`` / ``("tag", s)`` / ``("field", name, s)``) that
+    ``query_matches`` reads — small enough to build and to test, and it carries
+    no state a request could hold."""
+    q = (raw or "").strip()
+    if not q:
+        return None, ""
+    if len(q) > QUERY_MAX_LEN:
+        return None, f"q: at most {QUERY_MAX_LEN} characters"
+    try:
+        toks = _tokenize(q)
+        node, i = _parse_or(toks, 0)
+        if i < len(toks):  # only ever a ")": _parse_and stops at one, and _parse_or eats the rest
+            raise _QuerySyntax(f'unbalanced ")" at {toks[i][2]} — nothing opened it')
+        terms = sum(1 for n in _walk(node))
+        if terms > QUERY_TERMS_MAX:
+            return None, f"q: at most {QUERY_TERMS_MAX} terms (this one has {terms})"
+    except _QuerySyntax as e:
+        return None, f"q: {e}"
+    return node, ""
+
+
+def _walk(node: tuple):
+    """Every leaf under an expression (the term count)."""
+    if node[0] in ("and", "or"):
+        for child in node[1]:
+            yield from _walk(child)
+    elif node[0] == "not":
+        yield from _walk(node[1])
+    else:
+        yield node
+
+
+def search_text(job: dict[str, Any]) -> str:
+    """A record's searchable text — what an unqualified term matches against.
+    One home for it: the query's terms, and nothing else invents a haystack."""
+    return (
+        f"{job.get('id')} {job.get('model')} {job.get('prompt')} {job.get('negative_prompt') or ''} "
+        f"{' '.join(tag_list(job))} {job.get('enhanced_prompt') or ''} {job.get('enhanced_negative') or ''}"
+    ).lower()
+
+
+def query_matches(job: dict[str, Any], node: Optional[tuple]) -> bool:
+    """Whether a record answers an expression (``None`` = no filter, matches).
+    A `text` term is a substring of ``search_text``; a `tag` term is a name in
+    the record's vocabulary; a qualified term is a substring of its own field."""
+    if node is None:
+        return True
+    kind = node[0]
+    if kind == "and":
+        return all(query_matches(job, c) for c in node[1])
+    if kind == "or":
+        return any(query_matches(job, c) for c in node[1])
+    if kind == "not":
+        return not query_matches(job, node[1])
+    if kind == "text":
+        return node[1] in search_text(job)
+    if kind == "tag":
+        return node[1] in tag_list(job)
+    field = {"model": "model", "state": "state", "user": "user"}.get(node[1])
+    return field is not None and node[2] in str(job.get(field) or "").lower()
 
 
 def has_work(jobs: dict[str, Any]) -> bool:
@@ -1848,7 +2176,11 @@ def gc_old_artifacts(
     endpoint removes its files with it (immediate), and a record trimmed by
     the count cap orphans its file — which this pass takes on the first sweep
     after the file ages past ``days``. No size caps by design. Returns the
-    removed names (the caller audits)."""
+    removed names (the caller audits).
+
+    A SAVED job is never trimmed (create_job's trim spares it), so its files
+    are in ``keep`` for as long as the record stands — the pin is what takes it
+    past ``days``, and unsaving hands it back to this pass."""
     now = now if now is not None else time.time()
     cutoff = now - days * 86400.0
     keep = keep_ids or frozenset()

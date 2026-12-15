@@ -3936,6 +3936,18 @@ class GenJobBody(BaseModel):
         "`size_origin` is fit), so it carries no trust. An image edit only; ignored with a "
         "`mask`.",
     )
+    saved: bool = Field(
+        False,
+        description="Pin the job for the gallery: a saved record is spared the store's count trim "
+        "(so its artifact never orphans into the age GC) and outlives it. Toggle it later on any "
+        "job — POST /api/gen/jobs/save.",
+    )
+    tags: list[str] = Field(
+        [],
+        description="Tag names for the gallery's filters — lowercase slugs (letters, digits and "
+        "hyphens, ≤32; spaces fold to hyphens), at most 8 per job. Editable later through "
+        "POST /api/gen/jobs/tags.",
+    )
 
 
 def _gen_validate_params(kind: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -4051,10 +4063,17 @@ def _gen_conditional(inm: Optional[str], payload: dict[str, Any]) -> Response:
 # tests/test_main.py pins exact coverage — an unclassified new key, or a stale
 # name in either set, fails make test): the machine door (the fleet key) gets
 # the slots it prices against, its own live jobs and the counts; the operator
-# STATE (the purpose map, the enhance prompts, the GC age) and the fleet's
-# llm-instance view (the enhance-target's pick) stay admin-only.
+# STATE (the purpose map, the enhance prompts, the GC age), the tag vocabulary
+# (the operator's curation — its own jobs' tags ride the machine's page anyway)
+# and the fleet's llm-instance view (the enhance-target's pick) stay admin-only.
 MACHINE_OVERVIEW_KEYS = ("slots", "active", "counts", "models", "row_model")
-ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "negative", "gc_days", "instances", "enhance_target")
+ADMIN_ONLY_OVERVIEW_KEYS = ("purposes", "enhance", "negative", "gc_days", "instances", "enhance_target", "tags")
+
+# The vocabulary's wire cap: tags are typed per job, so the list is bounded by
+# the store rather than by anything here — but a hand-tagged store should not
+# be able to grow the overview's body without limit (the page is the unit of
+# transfer). Most-used first, so the cut keeps the vocabulary that matters.
+GEN_TAG_VOCAB = 100
 
 
 def _gen_overview_payload(
@@ -4065,6 +4084,11 @@ def _gen_overview_payload(
     everything."""
     jobs = [w["jobs"][i] for i in w["store"]["order"] if i in w["jobs"]]
     jobs = [j for j in jobs if gen_jobs.job_visible(j, who)]
+    saved = [j for j in jobs if j.get("saved")]
+    vocab: dict[str, int] = {}
+    for j in jobs:
+        for t in gen_jobs.tag_list(j):
+            vocab[t] = vocab.get(t, 0) + 1
     # `eta_s` is DERIVED, not stored (the render tail's estimate, in memory):
     # the in-flight rows carry it, the cards and the single-job GETs never do
     active = [
@@ -4093,7 +4117,12 @@ def _gen_overview_payload(
             "video": sum(1 for j in jobs if j["kind"] == "video"),
             "edit": sum(1 for j in jobs if j.get("edit")),
             "failed": sum(1 for j in jobs if j["state"] in (gen_jobs.FAILED, gen_jobs.CANCELED)),
+            "saved": len(saved),
+            # what the pin costs on disk — the age GC and the trim are both
+            # lifted for these, so a saved set is bounded by curation alone
+            "saved_bytes": sum(((j.get("artifact") or {}).get("size") or 0) for j in saved),
         },
+        "tags": dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))[:GEN_TAG_VOCAB]),
         "models": gen_jobs.known_models(w["slots"]),
         # the row model both sides price a pass with — one home, so the
         # chips and the routing can never disagree
@@ -4125,7 +4154,7 @@ def gen_overview(
     unit of transfer). The in-flight set is the queue (whatever the operator
     queued — the create path is deliberately uncapped) plus the in-flight
     jobs, which the admission caps bound (GEN_CAP per slot + GEN_ENHANCE_CAP
-    system-wide); the store cap (MAX_JOBS_KEPT) bounds the whole. The gallery
+    system-wide). The gallery
     merges it into whatever page it is showing, subject to that page's
     filter/search.
 
@@ -4176,6 +4205,9 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
     prompt = (body.prompt or "").strip()
     if not prompt:
         raise HTTPException(400, "prompt is required")
+    tags, tag_err = gen_jobs.coerce_tags(body.tags)
+    if tag_err:
+        raise HTTPException(400, tag_err)
     # No length cap: the per-model token cap is radiance's, and its
     # submit-time 400 is the "too big" mark the job records.
     w = _gen_world()
@@ -4375,7 +4407,9 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
         payloads = [p for p, _ in ((images + clips) if cond else [*images, *([mask] if mask is not None else [])])]
         thumb_bytes = [gen_jobs.make_thumb(p) for p in payloads]
     with gen_jobs.gen_lock():
-        job = gen_jobs.create_job(model, kind, prompt, enhance, params, who, variant, body.negative_prompt)
+        job = gen_jobs.create_job(
+            model, kind, prompt, enhance, params, who, variant, body.negative_prompt, body.saved, tags
+        )
         key = "cond" if cond else "edit"
         if cond or images or mask:
             try:
@@ -4408,7 +4442,7 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
     return job
 
 
-GEN_JOB_FILTERS = ("all", "active", "image", "video", "edit", "failed")
+GEN_JOB_FILTERS = ("all", "active", "image", "video", "edit", "failed", "saved")
 
 
 def _gen_born(j: dict[str, Any]) -> Optional[float]:
@@ -4448,38 +4482,47 @@ def gen_jobs_list(
 ) -> Response:
     """One window of the job history, newest first — the gallery's page.
     `cursor` resumes BEFORE the record with that seq (the previous page's
-    `next`); `q` is a case-insensitive substring over id/model/prompt (typed and
-    rewritten, negatives included); `filter` is one of GEN_JOB_FILTERS (active =
-    anything not terminal, failed includes canceled — the UI's tab semantics);
-    `since` drops what was queued at or before that instant. EPOCH SECONDS, the
-    unit created_at is already in, so a client's "past week" is `now - 604800`
-    and any window — not just a day/week/month bucket — is one subtraction;
-    omit it for all history. It bounds created_at, not finished_at: the queue's
-    own line, which is also the order the seq cursor walks (finished_at is not
-    monotone with it — a slow render finishes out of order).
-    The scan is over the capped store (MAX_JOBS_KEPT), so even a full-history
-    search is a few hundred dict checks.
+    `next`). `q` is the gallery's SEARCH — a small boolean expression (gen_jobs.parse_query)
+    whose DEFAULT IS THE TAGS: a bare word is a name in the record's vocabulary
+    (`fox`), QUOTES reach the whole record's text — id, model, either prompt
+    (typed or rewritten), its negative, its tags — so `"lighthouse"` is a text
+    term and `"a red fox"` a phrase in it, and `model:`/`state:`/`user:` scope to
+    one field. `-` negates, a term beside another ANDs (explicitly with `&`),
+    `|` ORs and `( )` groups; `-` binds to the term beside it, so the exclusion
+    over a whole expression is `(fox | city) -"at night"`. A malformed
+    expression is a 400 naming the position rather than a page.
+    `filter` is one of GEN_JOB_FILTERS (active = anything not terminal, failed
+    includes canceled — the UI's tab semantics; saved = the pinned jobs,
+    whatever their state); `since` drops what was queued at or before that
+    instant. EPOCH SECONDS, the unit created_at is already in, so a client's
+    "past week" is `now - 604800` and any window — not just a day/week/month
+    bucket — is one subtraction; omit it for all history. It bounds created_at,
+    not finished_at: the queue's own line, which is also the order the seq
+    cursor walks (finished_at is not monotone with it — a slow render finishes
+    out of order).
 
     The records are CARD projections (`_gen_card`; gen_jobs classifies the
-    fields): the page is the gallery's window and the card its unit — the
-    search still matches the FULL text (it runs against the store, before the
-    projection), but the wire carries the clipped one, and the enhanced
-    prompts are dropped outright (the card previews the human ones; the
-    rewrites are the modal's);
-    the modal and the remix take the full record from the single-job GET,
-    per id, for a terminal job. The reply is
-    ETag/304'd — a tick that changes no card field costs headers only: the
-    idle ticks, and a render in flight too (PROGRESS is off the card —
-    gen_jobs' note)."""
+    fields): the page is the gallery's window and the card its unit — the search
+    still matches the FULL text (it runs against the store, before the
+    projection), but the wire carries the clipped one, and the enhanced prompts
+    are dropped outright (the card previews the human ones; the rewrites are the
+    modal's); the modal and the remix take the full record from the single-job
+    GET, per id, for a terminal job. The reply is ETag/304'd — a tick that
+    changes no card field costs headers only: the idle ticks, and a render in
+    flight too (PROGRESS is off the card — gen_jobs' note)."""
     limit = max(1, min(limit, 200))
     cursor = max(0, cursor)
     if filter not in GEN_JOB_FILTERS:
         raise HTTPException(400, f"filter: one of {', '.join(GEN_JOB_FILTERS)}")
-    needle = q.strip().lower()[:200]
+    expr, q_err = gen_jobs.parse_query(q)
+    if q_err:
+        raise HTTPException(400, q_err)
     store = gen_jobs.load_jobs()
 
     def matches(j: dict[str, Any]) -> bool:
         if filter == "active" and j["state"] in gen_jobs.TERMINAL_STATES:
+            return False
+        if filter == "saved" and not j.get("saved"):
             return False
         if filter == "image" and j["kind"] != "image":
             return False
@@ -4494,14 +4537,7 @@ def gen_jobs_list(
             born = _gen_born(j)
             if born is None or born < since:
                 return False
-        if needle:
-            hay = (
-                f"{j['id']} {j['model']} {j['prompt']} {j.get('negative_prompt') or ''} "
-                f"{j.get('enhanced_prompt') or ''} {j.get('enhanced_negative') or ''}"
-            ).lower()
-            if needle not in hay:
-                return False
-        return True
+        return gen_jobs.query_matches(j, expr)
 
     out: list[dict[str, Any]] = []
     last: Optional[int] = None  # seq of the last job on this page
@@ -4599,6 +4635,101 @@ def _gen_remove(jid: str, user: Optional[str]) -> str:
     _gen_delete_artifacts(job)
     _audit(user, "gen-job-delete", [jid], 0)
     return "deleted"
+
+
+def _gen_set_saved(jid: str, user: Optional[str], saved: bool) -> bool:
+    """One job's pin (this endpoint and the card's ★ share it): the mark, or a
+    404 for an unknown id / one outside the caller's namespace (never 403 — no
+    existence leak, as everywhere else here).
+
+    Pinning is what takes a job past the store's count trim (create_job spares
+    it) and therefore past the age GC — its files are in the sweep's keep-set
+    for as long as the record stands. Unpinning hands it back: the record stays
+    history."""
+    job = gen_jobs.get_job(jid)
+    if not job or not gen_jobs.job_visible(job, user):
+        raise HTTPException(404, "no such job")
+    gen_jobs.update_job(jid, lambda j: j.update(saved=bool(saved)))
+    _audit(user, "gen-job-save", [jid, "on" if saved else "off"], 0)
+    return bool(saved)
+
+
+class GenSaveBody(BaseModel):
+    ids: list[str] = []
+    saved: bool = True  # the ★ and the selbar's button both mean "keep this"
+
+
+@app.post(
+    "/api/gen/jobs/save",
+    tags=["admin"],
+    responses=_doc(schemas.GenSavedResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST),
+)
+def gen_jobs_save(body: GenSaveBody, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """Batch pin/unpin — the gallery's "keep this". Every id gets an answer and
+    one bad id never aborts the rest (the batch contract, as remove)."""
+    ids = list(dict.fromkeys(body.ids))
+    if not ids:
+        raise HTTPException(400, "no job ids")
+    results = []
+    for jid in ids:
+        try:
+            results.append({"id": jid, "ok": True, "saved": _gen_set_saved(jid, who, body.saved)})
+        except HTTPException as e:
+            results.append({"id": jid, "ok": False, "error": str(e.detail)})
+    return {"results": results}
+
+
+def _gen_retag(jid: str, user: Optional[str], add: list[str], remove: list[str]) -> list[str]:
+    """One job's tag edit: the record's own tags plus/minus the request's (a
+    name the job does not carry is a no-op to REMOVE, not a failure — a stale
+    chip's ✕ must not 400). The cap is the per-job condition it is: a job
+    already carrying TAGS_PER_JOB answers the error for its own id."""
+    job = gen_jobs.get_job(jid)
+    if not job or not gen_jobs.job_visible(job, user):
+        raise HTTPException(404, "no such job")
+    tags, err = gen_jobs.apply_tag_delta(gen_jobs.tag_list(job), add, remove)
+    if err:
+        raise HTTPException(400, err)
+    gen_jobs.update_job(jid, lambda j: j.update(tags=tags))
+    _audit(user, "gen-job-tags", [jid, "+" + (",".join(add) or "-"), "-" + (",".join(remove) or "-")], 0)
+    return tags
+
+
+class GenTagsBody(BaseModel):
+    ids: list[str] = []
+    add: list[str] = []
+    remove: list[str] = []
+
+
+@app.post(
+    "/api/gen/jobs/tags",
+    tags=["admin"],
+    responses=_doc(schemas.GenTaggedResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST),
+)
+def gen_jobs_tags(body: GenTagsBody, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """Batch tag edit — the gallery's vocabulary is typed by hand (a tag is a
+    name someone chose, not something the panel invents), applied to every id
+    in one call so retro-tagging a page is one action. Names are normalized the
+    way a typed one is (gen_jobs.norm_tag) and a bad one is the REQUEST's 400:
+    it is the same mistake on every id, not one job's condition."""
+    ids = list(dict.fromkeys(body.ids))
+    if not ids:
+        raise HTTPException(400, "no job ids")
+    add, add_err = gen_jobs.coerce_tags(body.add)
+    if add_err:
+        raise HTTPException(400, add_err)
+    drop, drop_err = gen_jobs.coerce_tags(body.remove)
+    if drop_err:
+        raise HTTPException(400, drop_err)
+    if not add and not drop:
+        raise HTTPException(400, "nothing to do: send add and/or remove")
+    results = []
+    for jid in ids:
+        try:
+            results.append({"id": jid, "ok": True, "tags": _gen_retag(jid, who, add, drop)})
+        except HTTPException as e:
+            results.append({"id": jid, "ok": False, "error": str(e.detail)})
+    return {"results": results}
 
 
 class GenBatchBody(BaseModel):
@@ -4873,8 +5004,10 @@ def gen_settings_patch(body: dict[str, Any], _admin: Optional[str] = Depends(req
 # — NO router may route /machine (make doctor, rule-based).
 # Curated set: discover + create + track + cancel + bytes. Deliberately NOT
 # on this surface: GET/PUT/PATCH settings (operator state — a shared fleet key
-# must not rewrite enhance prompts or the GC age) and the batch remove/archive
-# endpoints (gallery conveniences; DELETE covers cancel).
+# must not rewrite enhance prompts or the GC age), the batch remove/archive
+# endpoints (gallery conveniences; DELETE covers cancel) and the batch save/tags
+# pair (curation — a create still carries `saved`/`tags`, so the fleet key can
+# pin its own work and no more).
 
 
 def machine_overview(who: str = Depends(require_machine), if_none_match: Optional[str] = Header(default=None)) -> Response:
@@ -4891,7 +5024,9 @@ def machine_jobs_list(
 ) -> Response:
     """The machine's window of the same list — the row KEEPS progress
     (gen_jobs.MACHINE_CARD_ADD): this door rarely polls, so the page's wire
-    budget doesn't apply to it."""
+    budget doesn't apply to it. `q`, `filter` and `since` are the admin
+    endpoint's own — the same parser and the same values (gen_jobs_list
+    documents the `q` grammar)."""
     return gen_jobs_list(
         limit=limit, cursor=cursor, q=q, filter=filter, since=since, who=who, if_none_match=if_none_match
     )

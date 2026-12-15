@@ -778,6 +778,8 @@ def mkjob(
     user: str = "piet",
     edit: tuple[int, bool] | None = None,
     cond: tuple[str, int] | tuple[str, int, int] | None = None,
+    saved: bool = False,
+    tags: list[str] | None = None,
 ) -> dict:
     global SEQ
     SEQ += 1
@@ -811,6 +813,8 @@ def mkjob(
         "created_at": created,
         "started_at": started if state not in ("queued", "enhancing") else None,
         "finished_at": started + took if state in ("completed", "failed", "canceled") else None,
+        "saved": saved,
+        "tags": list(tags or []),
     }
     if edit:
         j["edit"] = put_inputs(jid, edit[0], edit[1], seed=SEQ)
@@ -1188,8 +1192,8 @@ def mock_validate_settings(s: dict) -> tuple[dict, list[str]]:
 def gen_seed() -> None:
     mkjob(IMAGE, "a lighthouse at dusk, oil painting", state="completed", ago=86400 * 3 + 900,
           enhanced="a lighthouse at dusk seen from the seawall, oil painting, impasto waves, warm lamp cutting cold blue haze, 35 mm, golden hour",
-          params={"size": "1024x1024", "seed": 7})
-    mkjob(VIDEO, PINE, state="completed", ago=86400 * 2 + 120,
+          params={"size": "1024x1024", "seed": 7}, saved=True, tags=["landscape", "golden-hour"])
+    mkjob(VIDEO, PINE, state="completed", ago=86400 * 2 + 120, tags=["fox", "snow"],
           enhanced="a red fox trots through a snowy pine forest, low morning sun raking the trunks, snow spraying under its paws, handheld tracking shot at fox height, 35 mm, shallow depth of field; soundscape: wind in the branches, snow crunching, distant jays",
           params={"size": "1344x768", "seconds": 5, "seed": 21})
     mkjob(IMAGE, FOX, state="completed", ago=86400 * 2 + 3000, params={"size": "1024x1024", "seed": -1})
@@ -1200,18 +1204,21 @@ def gen_seed() -> None:
           error="image generation failed: HTTP 400: size 2400x2400 exceeds the model's 2048x2048 (16384 latent tokens)",
           params={"size": "2400x2400", "seed": 9}, enhance=False)
     mkjob(IMAGE, "a copper teapot, product shot, softbox light", state="completed", ago=3600 * 20,
-          params={"size": "1536x1024", "seed": 500}, enhance=False)
+          params={"size": "1536x1024", "seed": 500}, enhance=False, tags=["product"])
     mkjob(VIDEO, PINE + " (vertical)", state="canceled", ago=3600 * 6,
           error="canceled", params={"size": "768x1344", "seconds": 10, "seed": 12})
     mkjob(IMAGE, "a workshop bench at 6 am, dust in the light", state="completed", ago=3600 * 5,
+          tags=["interior"],
           enhanced="a carpenter's workshop bench at 6 am, hand tools laid out, dust motes in a low window shaft of light, 50 mm, natural light, muted warm grade, quiet",
           params={"size": "1536x1024", "seed": 88})
     mkjob(IMAGE, "an aurora over a frozen lake, reflections", state="completed", ago=3600 * 4,
+          saved=True, tags=["landscape", "night"],
           enhanced="an aurora over a frozen lake, green and violet curtains mirrored in clear ice, foreground of cracked ice, 14 mm, long exposure, deep blue night, crisp",
           params={"size": "1344x768", "seed": 31337})
     # the EDIT rows: each record carries the picture it read (before/after,
     # archive) under the real names
     mkjob(EDIT, "put a red knitted scarf on the fox", state="completed", ago=3600 * 3 + 900,
+          saved=True, tags=["fox"],
           enhanced="put a red knitted scarf on the fox, wrapped once around its neck, wool texture matching the snow light, leave the snow, the pose and the fur unchanged",
           params={"size": "896x896", "seed": 4100}, edit=(1, True))
     # frames that FIT the tp1 pass once a reference is paid for
@@ -1254,7 +1261,7 @@ def gen_seed() -> None:
           enhanced="a robot barista mid-pour in a small café, steam curling over the cup, 85 mm macro, rim light, shallow depth of field, cinematic teal grade, cosy",
           # Krea2's set replies {positive, negative} — the rendered negative is the rewrite's, not the typed one
           negative="cartoonish, clutter", enhanced_negative="extra limbs, text, watermark, oversaturated colour",
-          params={"size": "1024x1024", "seed": 2024})
+          params={"size": "1024x1024", "seed": 2024}, tags=["product", "cinematic"])
     mkjob(VIDEO, "a paper boat drifting down a rain-filled gutter", state="completed", ago=3600 * 2,
           enhanced="a paper boat drifts down a rain-filled gutter past fallen leaves, low water-level follow shot, 50 mm, overcast light, grey city bokeh; soundscape: steady rain, traffic hum, a passing bicycle",
           params={"size": "1344x768", "seconds": 5, "seed": 6})
@@ -1430,7 +1437,13 @@ def gen_view() -> dict:
             "video": sum(1 for j in jobs if j["kind"] == "video"),
             "edit": sum(1 for j in jobs if j.get("edit")),
             "failed": sum(1 for j in jobs if j["state"] in ("failed", "canceled")),
+            "saved": sum(1 for j in jobs if j.get("saved")),
+            "saved_bytes": sum(((j.get("artifact") or {}).get("size") or 0) for j in jobs if j.get("saved")),
         }
+        vocab: dict[str, int] = {}
+        for j in jobs:
+            for t in tag_list(j):
+                vocab[t] = vocab.get(t, 0) + 1
         busy = {j["slot"] for j in JOBS.values() if j["state"] in ("starting", "loading", "running")}
     # a down instance has no live container — the real instance rows carry
     # container=None + ip="" in that case (the ip comes from the container)
@@ -1490,6 +1503,7 @@ def gen_view() -> dict:
         "enhance": GEN_SETTINGS["enhance"],
         "negative": GEN_SETTINGS["negative"],
         "gc_days": GEN_SETTINGS["gc_days"],
+        "tags": dict(sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))[:GEN_TAG_VOCAB]),
     }
 
 
@@ -1647,6 +1661,10 @@ def gen_create(body: dict) -> dict:
     variant = (body.get("enhance_variant") or "").strip() or None
     if variant and not VARIANT_RE.match(variant):
         raise ValueError(f"enhance_variant: bad name {variant!r} (letters, digits, hyphens; ≤32)")
+    tags, tag_err = coerce_tags(body.get("tags") or [])
+    if tag_err:
+        raise ValueError(tag_err)
+    saved = body.get("saved") is True
     # the media door, in the real endpoint's order (cond_parts is stored on the record)
     vmode = (body.get("mode") or "t2v").strip().lower()
     if vmode not in VIDEO_MODES:
@@ -1826,6 +1844,8 @@ def gen_create(body: dict) -> dict:
             params=params,
             enhance=enhance,
             enhance_variant=variant,
+            saved=saved,
+            tags=tags,
         )
         if parsed:
             j["edit" if not cond else "cond"] = mock_media_store(
@@ -1840,6 +1860,31 @@ def gen_create(body: dict) -> dict:
         j["created_at"] = time.time()
         STAGE[j["id"]] = time.time()
         return j
+
+
+def gen_mark(ids: list[str], saved: bool | None, add: list[str], remove: list[str]) -> list[dict]:
+    """The pin and the tag edit, the real endpoints' per-id contract: every id
+    gets an answer, an unknown one fails per id, and the tag edit answers with
+    the job's WHOLE list after it (the card re-renders from it)."""
+    out: list[dict] = []
+    with GEN_LOCK:
+        for jid in ids:
+            j = JOBS.get(jid)
+            if not j:
+                out.append({"id": jid, "ok": False, "error": "no such job"})
+                continue
+            if saved is not None:
+                j["saved"] = saved
+                out.append({"id": jid, "ok": True, "saved": saved})
+                continue
+            keep = [t for t in tag_list(j) if t not in remove]
+            keep += [t for t in add if t not in keep]
+            if len(keep) > TAGS_PER_JOB:
+                out.append({"id": jid, "ok": False, "error": f"tags: a job carries at most {TAGS_PER_JOB}"})
+                continue
+            j["tags"] = keep
+            out.append({"id": jid, "ok": True, "tags": keep})
+    return out
 
 
 def gen_remove(jid: str) -> str:
@@ -1918,6 +1963,16 @@ def gen_archive(ids: list[str]) -> bytes:
     return buf.getvalue()
 
 
+# ── the gallery's curation shapes: gen_jobs' own, not copies ─────────────────
+# (merge_settings' reason — a mirrored grammar drifts, and the search is the
+# part with a parser in it)
+TAG_RE = gen_jobs.TAG_RE
+TAGS_PER_JOB = gen_jobs.TAGS_PER_JOB
+GEN_TAG_VOCAB = 100  # the overview's wire cap (main.GEN_TAG_VOCAB)
+norm_tag = gen_jobs.norm_tag
+coerce_tags = gen_jobs.coerce_tags
+tag_list = gen_jobs.tag_list
+
 GEN_CARD_TEXT_CHARS = 200
 # mirrors gen_jobs.JOB_CARD_HIDDEN (an allowlist there, a drop list here)
 GEN_CARD_DROP = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
@@ -1938,14 +1993,13 @@ def gen_card(j: dict) -> dict:
 
 
 def gen_page(limit: int, cursor: int, q: str, flt: str, since: float = 0.0) -> dict:
-    """One window of the history (newest first) — mirrors /api/gen/jobs: same
-    cursor (seq of the record to start BEFORE), the same `q`/`filter` semantics
-    (the search matches the FULL text, before the projection), the same `since`
-    (epoch seconds — a lower bound on created_at), and the same
-    `next` (the seq of the last job on the page when it is full — resume
-    before it — or None at the end). The records are card projections.
+    """One window of the history (newest first) — mirrors /api/gen/jobs: the same
+    cursor (seq of the record to start BEFORE), the same `q` (the real parser,
+    run against the FULL record before the projection), the same `filter`, the
+    same `since` (epoch seconds — a lower bound on created_at) and the same
+    `next` (the seq of the last job on the page when it is full — resume before
+    it — or None at the end). The records are card projections.
     """
-    needle = q.strip().lower()[:200]
 
     def matches(j: dict) -> bool:
         if flt == "active" and j["state"] in ("completed", "failed", "canceled"):
@@ -1958,17 +2012,15 @@ def gen_page(limit: int, cursor: int, q: str, flt: str, since: float = 0.0) -> d
             return False
         if flt == "failed" and j["state"] not in ("failed", "canceled"):
             return False
+        if flt == "saved" and not j.get("saved"):
+            return False
         if since and (j.get("created_at") or 0) < since:
             return False
-        if needle:
-            hay = (
-                f"{j['id']} {j['model']} {j['prompt']} {j.get('negative_prompt') or ''} "
-                f"{j.get('enhanced_prompt') or ''} {j.get('enhanced_negative') or ''}"
-            ).lower()
-            if needle not in hay:
-                return False
-        return True
+        return gen_jobs.query_matches(j, expr)
 
+    expr, q_err = gen_jobs.parse_query(q)
+    if q_err:
+        raise ValueError(q_err)
     with GEN_LOCK:
         gen_advance()
         rows: list[dict] = []
@@ -2142,8 +2194,8 @@ class Handler(BaseHTTPRequestHandler):
             # the gallery's page — same params + semantics as the real endpoint
             # (card records, ETag/304'd)
             flt = params.get("filter", "all")
-            if flt not in ("all", "active", "image", "video", "edit", "failed"):
-                self._json({"detail": "filter: one of all, active, image, video, edit, failed"}, 400)
+            if flt not in ("all", "active", "image", "video", "edit", "failed", "saved"):
+                self._json({"detail": "filter: one of all, active, image, video, edit, failed, saved"}, 400)
                 return
             try:
                 limit = max(1, min(int(params.get("limit", "50")), 200))
@@ -2152,7 +2204,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._json({"detail": "bad limit/cursor/since"}, 400)
                 return
-            self._json_conditional(gen_page(limit, cursor, params.get("q", ""), flt, since))
+            try:
+                page = gen_page(limit, cursor, params.get("q", ""), flt, since)
+            except ValueError as e:
+                self._json({"detail": str(e)}, 400)  # the real endpoint refuses before it scans
+                return
+            self._json_conditional(page)
             return
         if p.startswith("/api/gen/jobs/"):
             # the single-job GET (the real endpoint 404s on an unknown id) —
@@ -2197,6 +2254,28 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p == "/api/gen/jobs":
                 self._json(gen_create(body), 201)
+            elif p in ("/api/gen/jobs/save", "/api/gen/jobs/tags"):
+                ids = list(dict.fromkeys(body.get("ids", [])))
+                if not ids:
+                    raise ValueError("no job ids")
+                if p.endswith("/save"):
+                    # the real endpoint's body coerces to bool or 422s — a
+                    # non-boolean here must not silently read as "pin it"
+                    saved = body.get("saved", True)
+                    if not isinstance(saved, bool):
+                        raise ValueError("saved: want a boolean")
+                    out = gen_mark(ids, saved, [], [])
+                else:
+                    add, add_err = coerce_tags(body.get("add") or [])
+                    if add_err:
+                        raise ValueError(add_err)
+                    drop, drop_err = coerce_tags(body.get("remove") or [])
+                    if drop_err:
+                        raise ValueError(drop_err)
+                    if not add and not drop:
+                        raise ValueError("nothing to do: send add and/or remove")
+                    out = gen_mark(ids, None, add, drop)
+                self._json({"results": out})
             elif p == "/api/gen/jobs/remove":
                 # like the real endpoint: every id gets an answer (unknown
                 # ones fail per id) — nothing is dropped silently

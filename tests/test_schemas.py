@@ -9,12 +9,13 @@ metric readers.
 
 import ast
 import asyncio
+import inspect
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, params
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.routing import APIRoute
 
@@ -101,6 +102,50 @@ def test_committed_openapi_is_current():
     commit the diff."""
     committed = json.loads((REPO / "panel-api" / "openapi.json").read_text())
     assert committed == _spec()
+
+
+def test_no_handler_loses_a_parameter_on_the_way_to_the_spec():
+    """The census below walks the SPEC, so a parameter FastAPI could not read —
+    and so never documented, never accepted — is invisible to it. That is not
+    hypothetical: `tags: Optional[list[str]] = None` on a route vanishes from
+    both (a list annotation with no default FastAPI can put on the wire), and
+    the endpoint answers as if the caller never sent it.
+
+    So compare the two: every parameter a handler declares that is neither a
+    dependency, a header, nor the request body must be in its operation."""
+    spec = _spec()
+    routes = [r for r in _api_routes(main.app.routes) if isinstance(r, APIRoute)]
+    assert {r.path for r in routes} - set(spec["paths"]) <= SPEC_EXCLUDED_PATHS, "a route with no spec entry"
+    for route in routes:
+        if route.path in SPEC_EXCLUDED_PATHS:
+            continue
+        endpoint = route.endpoint
+        for method in sorted(route.methods):
+            if method.lower() not in spec["paths"][route.path]:
+                continue  # HEAD/OPTIONS FastAPI adds but does not document
+            op = spec["paths"][route.path][method.lower()]
+            documented = {prm["name"] for prm in op.get("parameters", [])}
+            declared = set()
+            for name, prm in inspect.signature(endpoint, eval_str=True).parameters.items():  # main.py defers annotations
+                default = prm.default
+                # the gate's headers and the dependencies are not this operation's
+                # own parameters (their refusals are credited by the census below),
+                # and neither is the request body — which every handler here names
+                # `body` (FastAPI's own body_params cannot tell the two apart: it
+                # files an UNREADABLE param under the body too, which is the very
+                # case below)
+                if isinstance(default, (params.Header, params.Depends)) or name == "body":
+                    continue
+                if prm.kind is inspect.Parameter.VAR_KEYWORD:
+                    continue
+                declared.add(name)
+            missing = declared - documented
+            assert not missing, f"{method} {route.path}: {sorted(missing)} never reached the spec"
+            # and FastAPI has to actually READ them: a param missing here is
+            # answered as if the caller never sent it, whatever the spec says
+            read = {f.name for f in route.dependant.query_params} | {f.name for f in route.dependant.path_params}
+            unread = declared - read
+            assert not unread, f"{method} {route.path}: {sorted(unread)} FastAPI does not read as a query param"
 
 
 def test_every_operation_names_its_door():

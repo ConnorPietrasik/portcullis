@@ -624,6 +624,275 @@ def test_create_job_trim_keeps_in_flight(monkeypatch):
     assert (len(saved["jobs"]), len(saved["order"])) == (n + 1, n + 1)  # grows until it finishes
 
 
+def test_create_job_trim_spares_saved(monkeypatch):
+    """The pin's whole point: a trimmed record orphans its files and the age GC
+    takes an orphan, so a saved job that trimmed itself would delete its own
+    artifact. The store therefore grows past the cap by however much is
+    pinned — the kept set is the cap PLUS the saved, by design."""
+    n = g.MAX_JOBS_KEPT
+    store = {"seq": n + 1, "jobs": {}, "order": []}
+    for i in range(1, n + 2):
+        jid = f"job-{i:06d}"
+        store["jobs"][jid] = {"id": jid, "state": "completed", "saved": i == 1}
+        store["order"].append(jid)
+    saved = {}
+    monkeypatch.setattr(g, "load_jobs", lambda: store)
+    monkeypatch.setattr(g, "save_jobs", lambda s: saved.update(s))
+    g.create_job("M", "image", "p", False, {}, None)
+    # the new job pushes TWO records into the trim's window: the pinned oldest
+    # survives it, the unsaved one beside it drops as always
+    assert "job-000001" in saved["jobs"]
+    assert "job-000002" not in saved["jobs"]
+    assert (len(saved["jobs"]), len(saved["order"])) == (n + 1, n + 1)
+
+
+def test_create_job_saved_and_tags_defaults(monkeypatch):
+    """Unmarked is the ordinary job: not saved, no tags — and both keys are
+    minted anyway, so a reader never has to ask whether a record has them."""
+    monkeypatch.setattr(g, "load_jobs", lambda: {"seq": 0, "jobs": {}, "order": []})
+    monkeypatch.setattr(g, "save_jobs", lambda s: None)
+    plain = g.create_job("M", "image", "p", False, {}, None)
+    assert (plain["saved"], plain["tags"]) == (False, [])
+    pinned = g.create_job("M", "image", "p", False, {}, None, saved=True, tags=["fox", "snow"])
+    assert (pinned["saved"], pinned["tags"]) == (True, ["fox", "snow"])
+
+
+# ── tags: the gallery's vocabulary ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("given", "want"),
+    [
+        (["fox", "snow"], ["fox", "snow"]),  # as typed
+        ([" Golden Hour ", "GOLDEN-HOUR"], ["golden-hour"]),  # normalized, then de-duplicated
+        (["golden hour", "night_city"], ["golden-hour", "night-city"]),  # spaces and _ fold to -
+        (["a", "", "  ", "b"], ["a", "b"]),  # an empty entry is nothing to add
+        (["fox", "fox", "snow"], ["fox", "snow"]),
+        ([], []),
+    ],
+)
+def test_coerce_tags(given, want):
+    assert g.coerce_tags(given) == (want, "")
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "fox",  # not a list
+        None,
+        ["fox", 3],  # not a string
+        ["two words!!"],  # punctuation is not a tag name
+        ["-leading"],  # a name starts with a letter or a digit
+        ["trailing-"],  # ... and ends with one; no doubled hyphens either
+        ["a--b"],
+        ["x" * 33],  # too long
+        [f"t{i}" for i in range(g.TAGS_PER_JOB + 1)],  # over the per-job cap
+    ],
+)
+def test_coerce_tags_refuses(given):
+    tags, err = g.coerce_tags(given)
+    assert tags == [] and err  # a bad tag is the caller's 400, never a silent drop
+
+
+def test_apply_tag_delta():
+    assert g.apply_tag_delta(["fox"], ["snow"], []) == (["fox", "snow"], "")
+    assert g.apply_tag_delta(["fox", "snow"], ["fox"], []) == (["fox", "snow"], "")  # already there
+    assert g.apply_tag_delta(["fox", "snow"], [], ["fox"]) == (["snow"], "")
+    # a remove of a tag the job does not carry is a no-op — a stale chip's ✕
+    # (another tab just tagged it) must not fail the call
+    assert g.apply_tag_delta(["fox"], [], ["ghost"]) == (["fox"], "")
+    over = [f"t{i}" for i in range(g.TAGS_PER_JOB)]
+    assert g.apply_tag_delta(over, ["one-too-many"], [])[1]  # the cap is per job
+    assert g.apply_tag_delta(over, [], [over[0]])[0] == over[1:]  # but a remove makes room
+
+
+# ── the search expression ───────────────────────────────────────────────────
+
+# Two records with everything a term can look at: the id, the model, both
+# prompts, the negative, the tags, the state and the user.
+RECORDS = [
+    {
+        "name": "fox",
+        "id": "job-000007",
+        "model": "Krea2",
+        "prompt": "a red fox in fresh snow",
+        "negative_prompt": "blurry",
+        "tags": ["fox", "snow", "golden-hour"],
+        "state": "completed",
+        "user": "machine",
+        "enhanced_prompt": "a better red fox",
+    },
+    {
+        "name": "boat",
+        "id": "job-000009",
+        "model": "Minimax-H3-T2V",
+        "prompt": "a paper boat drifting down a gutter",
+        "negative_prompt": None,
+        "tags": ["city"],
+        "state": "failed",
+        "user": "piet",
+        "enhanced_prompt": None,
+    },
+]
+
+
+def hits(q: str) -> list[str]:
+    """The records a query answers (by name) — refusals are failures here, not
+    results: a query this suite types is one the endpoint accepts."""
+    node, err = g.parse_query(q)
+    assert not err, err
+    return [r["name"] for r in RECORDS if g.query_matches(r, node)]
+
+
+@pytest.mark.parametrize(
+    ("q", "want"),
+    [
+        # THE DEFAULT IS THE TAGS: a bare word is a name in the vocabulary
+        ("fox", ["fox"]),
+        ("FOX", ["fox"]),  # case is not the query's business
+        ("snow", ["fox"]),  # tagged — and its prompt says it too
+        ("golden-hour", ["fox"]),
+        ("city", ["boat"]),
+        # QUOTES are the text: a substring of the record's whole text
+        ('"fox"', ["fox"]),
+        ('"RED"', ["fox"]),
+        ('"snow"', ["fox"]),
+        ('"job-000009"', ["boat"]),
+        ('"blurry"', ["fox"]),  # its negative
+        ('"drifting"', ["boat"]),
+        ('"better red"', ["fox"]),  # the rewrite is text too
+        ('"better"', ["fox"]),
+        ('"golden-hour"', ["fox"]),  # the tags are part of that text
+        # quotes mean prose: a phrase in the text (a tag cannot hold a space)
+        ('"fresh snow"', ["fox"]),
+        ('"red dragon"', []),
+        # the other qualifiers: a substring of their own field
+        ("model:krea", ["fox"]),
+        ("model:minimax", ["boat"]),
+        ("state:completed", ["fox"]),
+        ("state:failed", ["boat"]),
+        ("user:mach", ["fox"]),
+        # a QUOTED value stays a field term (the quotes collapse whitespace,
+        # they do not turn the term into text): "fresh snow" is in the fox's
+        # prompt but in no model name
+        ('model:"fresh snow"', []),
+        ('model:"minimax"', ["boat"]),
+        ('user:"machine"', ["fox"]),
+        # AND — a term beside a term, spelled out or not
+        ("fox snow", ["fox"]),
+        ("fox,snow", ["fox"]),  # a comma separates terms, like whitespace
+        ("fox boat", []),  # no record carries both tags
+        ("fox & snow", ["fox"]),
+        ("fox || snow", ["fox"]),  # `||` is one `|`
+        # OR
+        ("fox | boat", ["fox"]),  # `boat` is a prompt word, not a tag
+        ("fox | city", ["fox", "boat"]),
+        ('"dragon" | "minimax"', ["boat"]),
+        # NOT — a term ANDs with the one beside it
+        ("-snow", ["boat"]),
+        ("-city", ["fox"]),
+        ("fox -snow", []),  # and it IS tagged snow
+        ('"fox" -snow', []),
+        # NOT binds to the term beside it — the fox record is ALSO tagged snow,
+        # so which half the `-snow` landed on is the whole question
+        ("fox | city -snow", ["fox", "boat"]),
+        ("(fox | city) -snow", ["boat"]),
+        # groups, and precedence (NOT > AND > OR)
+        ("(fox | city) & model:krea2", ["fox"]),
+        ('fox | ("boat" & model:minimax)', ["fox", "boat"]),
+        ("-(fox | city)", []),
+    ],
+)
+def test_query(q: str, want: list[str]) -> None:
+    assert hits(q) == want, q
+
+
+@pytest.mark.parametrize(
+    ("q", "why"),
+    [
+        ("fox |", "an operator with no term"),
+        ("| fox", "an operator with no term"),
+        ("(fox", 'unbalanced "("'),
+        ("fox)", 'unbalanced ")"'),
+        ("model:", "no value"),
+        ("bogus:fox", "unknown qualifier"),
+        ("4:3", "unknown qualifier"),  # a ratio in a prompt is quoted
+        ('"unterminated', "never closed"),
+        ('""', "empty phrase"),
+        ("-", "missing a term"),
+        ("fox -", "missing a term"),
+        ("fox &", "no term"),  # and `fox && snow` is the tolerant `&&`, tested above
+        ("a - ) b", 'unexpected ")"'),  # a stray close after `-` is not a term
+        ("(-)", 'unexpected ")"'),
+    ],
+)
+def test_query_refuses(q: str, why: str) -> None:
+    node, err = g.parse_query(q)
+    assert node is None and why in err, (q, err)
+
+
+@pytest.mark.parametrize(
+    ("q", "where"),
+    [('fox)', 'unbalanced ")" at 3'), ('(fox', 'unbalanced "(" (the group opened at 0'),
+     ("bogus:fox", "at 0"), ('"fox', 'the " at 0 is never closed')],
+)
+def test_a_refusal_names_where(q: str, where: str) -> None:
+    """A hand-typed query is the only way to hit these, so the message points at
+    the character rather than just refusing."""
+    _node, err = g.parse_query(q)
+    assert err and where in err, (q, err)
+
+
+def test_a_colon_inside_quotes_is_a_colon() -> None:
+    """`4:3` is a ratio in a prompt and the parser refuses it as a qualifier —
+    quoted, it is the text it looks like."""
+    node, err = g.parse_query('"4:3"')
+    assert not err, err
+    assert node == ("text", "4:3")
+
+
+def test_an_implicit_and_tolerates_a_run_of_ampersands() -> None:
+    """`&` is the implicit AND spelled out, so a run of them is one AND — the
+    box does not have to be exact about a character that means nothing extra."""
+    node, err = g.parse_query("fox && snow")
+    assert not err, err
+    assert hits("fox && snow") == ["fox"]
+
+
+def test_query_over_its_caps_is_a_400() -> None:
+    node, err = g.parse_query(" ".join(f"t{i}" for i in range(g.QUERY_TERMS_MAX + 1)))
+    assert node is None and f"at most {g.QUERY_TERMS_MAX} terms" in err
+    node, err = g.parse_query("x" * (g.QUERY_MAX_LEN + 1))
+    assert node is None and f"at most {g.QUERY_MAX_LEN} characters" in err
+
+
+def test_an_empty_query_is_no_filter() -> None:
+    for blank in ("", "   ", None):
+        node, err = g.parse_query(blank)
+        assert (node, err) == (None, "")
+        assert all(g.query_matches(r, node) for r in RECORDS)
+
+
+def test_search_text_is_the_one_haystack() -> None:
+    """What an unqualified term matches against — one home for it, and it is the
+    record's TEXT: what rendered is searchable, the user and the state are
+    fields (they have their own qualifiers)."""
+    hay = g.search_text(RECORDS[0])
+    for word in ("job-000007", "krea2", "fresh snow", "blurry", "golden-hour", "a better red fox"):
+        assert word in hay, word
+    assert "machine" not in hay and "completed" not in hay
+
+
+def test_tag_list_coerces_a_poisoned_store():
+    """A hand-edited record can carry anything as its tags — the readers
+    (filter, counts, vocabulary, the delta) get the valid names only, so the
+    tabs and the chips cannot disagree about what a job carries."""
+    assert g.tag_list({"tags": ["fox", "BAD NAME", 3, None, "fox", "snow"]}) == ["fox", "snow"]
+    assert g.tag_list({}) == []
+    assert g.tag_list({"tags": "fox"}) == []
+    assert g.tag_list({"tags": None}) == []
+
+
 def test_card_field_census(monkeypatch):
     """The card classification names every create_job record key (the note
     in gen_jobs): an unclassified field, or a stale name, fails here."""

@@ -1,4 +1,4 @@
-Make even the machine gen endpoint able to evict the LLM instance holding the needed cards
+Automated gen image tagging
 Add SeedVR2 for image/video upscaling
 Add LoRA support?
 Make an actual portfolio site

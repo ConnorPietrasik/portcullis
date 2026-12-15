@@ -14,6 +14,21 @@ export class NotModified extends Error {}
  *  from a blip without parsing the message (the Gen modal's gone-state). */
 export class NotFound extends Error {}
 
+/** The message inside a refusal body. FastAPI answers 400 as
+ *  `{"detail": "..."}`, and the message is the whole point of the reply — showing
+ *  the envelope around it hides the one part that says what to fix. A 422's
+ *  `detail` is a LIST of validation errors, not a string — there the raw body
+ *  is the more informative half, so anything that is not JSON or not a string
+ *  detail IS its own message. */
+function detailOf(body: string): string {
+  try {
+    const d = JSON.parse(body)?.detail
+    return typeof d === 'string' ? d : body
+  } catch {
+    return body
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   // headers last: a spread first would let init.headers replace the merge
   const res = await fetch(`/api${path}`, {
@@ -23,11 +38,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 304) throw new NotModified()
   if (res.status === 404) {
     const body = await res.text().catch(() => '')
-    throw new NotFound(`404 ${res.statusText}${body ? ` — ${body}` : ''}`)
+    throw new NotFound(`404 ${res.statusText}${body ? ` — ${detailOf(body).slice(0, 300)}` : ''}`)
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '')
-    throw new Error(`${res.status} ${res.statusText}${body ? ` — ${body}` : ''}`)
+    const detail = detailOf(body)
+    throw new Error(`${res.status} ${res.statusText}${detail ? ` — ${detail.slice(0, 300)}` : ''}`)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
@@ -47,13 +63,7 @@ export async function download(path: string, body: unknown, fallbackName = 'down
   })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    let detail = text
-    try {
-      detail = String(JSON.parse(text).detail ?? text)
-    } catch {
-      /* not JSON — the text is the message */
-    }
-    throw new Error(`${res.status} ${res.statusText}${detail ? ` — ${detail.slice(0, 300)}` : ''}`)
+    throw new Error(`${res.status} ${res.statusText}${text ? ` — ${detailOf(text).slice(0, 300)}` : ''}`)
   }
   const disp = res.headers.get('Content-Disposition') ?? ''
   const named = /filename="?([^";]+)"?/.exec(disp)?.[1]

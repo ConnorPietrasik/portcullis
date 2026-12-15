@@ -112,6 +112,9 @@ const STATE: Record<GenState, { cls: string; label: string }> = {
 
 const shortId = (id: string) => id.replace('job-', '#')
 
+/** A record's tags (absent on a record written before the gallery shipped). */
+const tagsOf = (j: GenJob | GenJobCard): string[] => j.tags ?? []
+
 /** A job's mode label: an edit (its `kind` is still "image"), or the video
  *  mode a video job ran in. */
 const modeOf = (j: GenJob | GenJobCard) => j.cond?.mode ?? (j.edit ? 'edit' : j.kind)
@@ -419,9 +422,10 @@ interface Draft {
   enhance: boolean | null // null → the settings' default
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
+  saved: boolean // queue it pinned (the gallery's ★ — it outlives the GC)
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, variant: '', autoFit: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, variant: '', autoFit: false, saved: false }
 
 function loadDraft(): Draft {
   try {
@@ -1576,6 +1580,10 @@ function Composer({
           </>
         )}
         {flash && <span className="flash">{flash} ✓</span>}
+        <label className="keep" title="save to the gallery — this job is pinned, so it outlives the age GC and the store's count cap">
+          <input type="checkbox" checked={draft.saved} disabled={running} onChange={e => patch({ saved: e.target.checked })} />
+          keep
+        </label>
         {err && (
           <span className="banner err gen-err" title={err}>
             {err}
@@ -1694,18 +1702,40 @@ function SrcChip({ job }: { job: GenJob | GenJobCard }) {
   )
 }
 
+/** One tag on a card: the same name the modal's editor adds, and a click puts
+ *  it in the search box — a bare word is a tag, so that is the query. */
+function TagChip({ name, onPick }: { name: string; onPick: (name: string) => void }) {
+  return (
+    <button
+      type="button"
+      className="jtag"
+      title={`search for the ${name} tag`}
+      onClick={e => {
+        e.stopPropagation()
+        onPick(name)
+      }}
+    >
+      #{name}
+    </button>
+  )
+}
+
 function JobCard({
   job,
   selected,
   onSel,
   onOpen,
   onRemove,
+  onSave,
+  onTag,
 }: {
   job: GenJob | GenJobCard
   selected: boolean
   onSel: (on: boolean) => void
   onOpen: () => void
   onRemove: () => void
+  onSave: (on: boolean) => void
+  onTag: (name: string) => void
 }) {
   const st = STATE[job.state]
   const inf = IN_FLIGHT.has(job.state)
@@ -1739,6 +1769,18 @@ function JobCard({
           ))}
         {/* the card opens on click — the actions must not also open it */}
         <span className="jacts" onClick={e => e.stopPropagation()}>
+          <button
+            type="button"
+            className={`star${job.saved ? ' kept' : ''}`}
+            title={
+              job.saved
+                ? 'pinned — unpin (the age GC and the store cap take it back)'
+                : 'save to the gallery (outlives the age GC and the store cap)'
+            }
+            onClick={() => onSave(!job.saved)}
+          >
+            {job.saved ? '★' : '☆'}
+          </button>
           {job.artifact && (
             <a href={job.artifact.url} download title="download">
               ↓
@@ -1752,6 +1794,7 @@ function JobCard({
       <div className="jbody" onClick={onOpen}>
         <div className="jline">
           <span className="jid">{shortId(job.id)}</span>
+          {job.saved && <span className="jkeep" title="pinned — it outlives the GC and the store's count cap">★</span>}
           {job.user === 'machine' && (
             <span className="badge dim" title="queued via the machine surface (servitor)">
               machine
@@ -1769,6 +1812,13 @@ function JobCard({
           <span className="muted">{job.model}</span>
           <span className="muted">{job.error && inf ? job.error : ago}</span>
         </div>
+        {tagsOf(job).length > 0 && (
+          <div className="jtags" onClick={e => e.stopPropagation()}>
+            {tagsOf(job).map(t => (
+              <TagChip key={t} name={t} onPick={onTag} />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1796,14 +1846,84 @@ function PromptBlock({ label, text, hint }: { label: string; text: string; hint?
   )
 }
 
+/** The tags row: the job's own chips (✕ removes) and an input that adds one —
+ *  the vocabulary it suggests is the store's own (`o.tags`, most used first), so
+ *  there is no tag list anyone keeps by hand. A name is normalized the way the
+ *  server does it (trim, lowercase, spaces to hyphens) before it is sent, and a
+ *  repeat is a no-op there — the chip is simply already on. */
+function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
+  job: GenJob | GenJobCard
+  vocab: Record<string, number>
+  busy: boolean
+  onAdd: (name: string) => void
+  onRemove: (name: string) => void
+}) {
+  const [val, setVal] = useState('')
+  const have = tagsOf(job)
+  const listId = `gen-tags-${job.id}`
+  const submit = () => {
+    const name = normTag(val)
+    setVal('')
+    if (name && !have.includes(name)) onAdd(name)
+  }
+  // what the input could complete to and the job does not carry yet
+  const ideas = Object.keys(vocab)
+    .filter(t => !have.includes(t) && (!val.trim() || t.startsWith(normTag(val))))
+    .slice(0, 8)
+  return (
+    <div className="mte">
+      <div className="mchips">
+        {have.map(t => (
+          <span className="jtag" key={t} title={`remove #${t}`}>
+            #{t}
+            <button type="button" disabled={busy} onClick={() => onRemove(t)}>
+              ✕
+            </button>
+          </span>
+        ))}
+        {!have.length && <span className="muted">no tags</span>}
+      </div>
+      <div className="madd">
+        <input
+          type="text"
+          list={ideas.length ? listId : undefined}
+          placeholder="add a tag"
+          value={val}
+          disabled={busy}
+          maxLength={32}
+          onChange={e => setVal(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault()
+              submit()
+            }
+          }}
+        />
+        <button type="button" className="mini" disabled={busy || !val.trim()} onClick={submit}>
+          add
+        </button>
+        {/* the suggestions as a datalist: native, and it never eats a keystroke */}
+        <datalist id={listId}>
+          {ideas.map(t => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+      </div>
+    </div>
+  )
+}
+
 function JobModal({
   job,
   o,
   tick,
   busy,
+  rev,
   onClose,
   onRemove,
   onRemix,
+  onSave,
+  onRetag,
 }: {
   job: GenJob | GenJobCard
   o: GenOverview
@@ -1811,9 +1931,14 @@ function JobModal({
    *  304 included) — the full-record fetch's retry clock */
   tick: number
   busy: boolean
+  /** a curation call landed — the record the modal is holding is stale (its own
+   *  fetch is not replaced by any poll) */
+  rev: number
   onClose: () => void
   onRemove: (j: GenJob | GenJobCard) => void
   onRemix: (j: GenJob | GenJobCard) => void
+  onSave: (on: boolean) => void
+  onRetag: (add: string[], remove: string[]) => void
 }) {
   // The page's records are card projections (clipped prompt, no params) —
   // the modal is the one place a clip would be seen, so a TERMINAL job takes
@@ -1832,6 +1957,16 @@ function JobModal({
   // retries, so one failed fetch never leaves the clipped card on display
   // for the modal's whole life.
   const [gone, setGone] = useState(false)
+  // a curation call landed: the fetched record is stale — drop it, and the fetch
+  // effect below re-runs on `full` going null (the first rev is the mount's)
+  const firstRev = useRef(true)
+  useEffect(() => {
+    if (firstRev.current) {
+      firstRev.current = false
+      return
+    }
+    setFull(null)
+  }, [rev])
   // A full live record in hand: the overview still lists the job in flight
   // (the source of truth — the record the modal stands on can be a stale
   // snapshot, and a stale in-flight state would skip the fetch, reading
@@ -1923,6 +2058,18 @@ function JobModal({
       width={1000}
       footer={
         <>
+          <button
+            className={j.saved ? 'kept' : ''}
+            disabled={busy}
+            onClick={() => onSave(!j.saved)}
+            title={
+              j.saved
+                ? 'unpin — the age GC and the store count cap take it back'
+                : 'save to the gallery: past the age GC and the store count cap'
+            }
+          >
+            {j.saved ? '★ saved' : '☆ save to gallery'}
+          </button>
           <button className="danger solid" disabled={busy} onClick={() => onRemove(j)}>
             delete
           </button>
@@ -2060,6 +2207,16 @@ function JobModal({
             </Row>
           )}
           {j.user && <Row k="by">{j.user}</Row>}
+          <div className="mtags">
+            <span className="mk">tags</span>
+            <TagEditor
+              job={j}
+              vocab={o.tags ?? {}}
+              busy={busy}
+              onAdd={t => onRetag([t], [])}
+              onRemove={t => onRetag([], [t])}
+            />
+          </div>
           {j.error && (
             <div className="merr">
               {j.error}
@@ -2664,7 +2821,157 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
 
 // ── the view ────────────────────────────────────────────────────────────────
 
-type Filter = 'all' | 'active' | 'image' | 'video' | 'edit' | 'failed'
+/** The qualifiers a term can carry (gen_jobs.QUERY_QUALIFIERS — the box's
+ *  completion offers them; the parser is the server's, and the only thing here
+ *  that repeats the list is what it suggests). */
+const QUALIFIERS = ['model', 'state', 'user']
+
+/** A typed tag name → the stored form (gen_jobs.norm_tag's twin): the server
+ *  normalizes what it is sent anyway, but a chip that lit up as `Golden Hour`
+ *  and came back as `golden-hour` would read as a failure. */
+const normTag = (v: string) => v.trim().toLowerCase().replace(/[\s_]+/g, '-')
+
+/** The gallery's search box: the query language (gen_jobs.parse_query) with
+ *  completion. A real dropdown, not a `<datalist>` — a datalist completes the
+ *  WHOLE value, and mid-expression (`fox | ci`) it never fires. What it offers
+ *  is the qualifiers and the store's own tag vocabulary, most used first: the
+ *  tags that exist are the ones worth completing, and they are derived from the
+ *  store rather than kept anywhere. */
+function QueryBox({ value, onChange, vocab, placeholder }: {
+  value: string
+  onChange: (v: string) => void
+  vocab: Record<string, number>
+  placeholder: string
+}) {
+  const box = useRef<HTMLInputElement>(null)
+  // the word under the caret — what a pick replaces. Tracked from the events
+  // that move it (typing, arrows, clicks) rather than read during render.
+  const [word, setWord] = useState('')
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(0)
+
+  // `v` is the value the word is read FROM: on a keystroke it is the new text
+  // (the prop is still the old one until the parent re-renders)
+  const wordAt = (at: number | null, v: string = value) => {
+    const head = v.slice(0, at ?? v.length)
+    const bare = head.match(/[^\s()|,"]*$/)?.[0] ?? ''
+    // an unclosed opening quote belongs to the word — a pick replaces it
+    // instead of splicing a second quote in beside the typed one
+    return (head.match(/"/g) ?? []).length % 2 === 1 && head[head.length - bare.length - 1] === '"'
+      ? `"${bare}`
+      : bare
+  }
+  const track = () => setWord(wordAt(box.current?.selectionStart ?? null))
+
+  // A BARE WORD IS A TAG, so the tags lead. The one thing a tag cannot be is a
+  // word that is not in the vocabulary, and QUOTES are how the text is reached —
+  // so the quoted form is offered exactly when it is the answer (the word typed
+  // is not a tag). Inside a quote the tags cannot be (a phrase is text), so the
+  // only completion there is the closing quote — and a qualifier is not one
+  // either (`model:` inside a phrase would replace the phrase, not join it).
+  // A leading `-` is the NOT operator, so its word is never offered as text.
+  const ideas = useMemo(() => {
+    const raw = word.trim()
+    const quoted = raw.startsWith('"')
+    const inner = (quoted ? raw.slice(1) : raw).toLowerCase()
+    const out: string[] = []
+    const tags = Object.keys(vocab).sort((a, b) => vocab[b] - vocab[a] || a.localeCompare(b))
+    if (!quoted) for (const t of tags) if (t !== inner && t.startsWith(inner)) out.push(t)
+    // the tags that match the word ARE the answer; the quoted form is offered
+    // only when the tag route is a dead end (no tag starts with what was typed),
+    // which is exactly when the word can only mean the text
+    const anyTag = !quoted && tags.some(t => t.startsWith(inner))
+    if (inner && !anyTag && !inner.includes(':') && !inner.startsWith('-')) out.push(`"${quoted ? raw.slice(1) : raw}"`)
+    if (!quoted) for (const q of QUALIFIERS) if (`${q}:`.startsWith(inner) && `${q}:` !== inner) out.push(`${q}:`)
+    return out.slice(0, 8)
+  }, [word, vocab])
+  const shown = open && ideas.length > 0
+  // the highlight is clamped to the list: a poll can shrink the ideas under an
+  // open dropdown, and an Enter on a gone index would be a dead key
+  const hiAt = ideas.length ? Math.min(hi, ideas.length - 1) : 0
+
+  function pick(i: number) {
+    const idea = ideas[i]
+    if (!idea) return
+    const at = box.current?.selectionStart ?? value.length
+    const head = value.slice(0, at)
+    const space = idea.endsWith(':') ? ' ' : ''
+    onChange(head.slice(0, head.length - word.length) + idea + space + value.slice(at))
+    setOpen(false)
+    // the caret follows the text we just typed for it
+    const caret = head.length - word.length + idea.length + space.length
+    requestAnimationFrame(() => {
+      box.current?.setSelectionRange(caret, caret)
+      box.current?.focus()
+    })
+  }
+
+  return (
+    <span className="qbox">
+      <input
+        ref={box}
+        className="search"
+        placeholder={placeholder}
+        value={value}
+        title={
+          'the whole history, not just this page. A BARE WORD IS A TAG: fox, fox city, -night. ' +
+          'QUOTES reach the text instead — "lighthouse" finds a prompt, "a red fox" is a phrase in one. ' +
+          'model: / state: / user: scope to one field. Terms AND, | ORs, ( ) group'
+        }
+        onChange={e => {
+          onChange(e.target.value)
+          setWord(wordAt(e.target.selectionStart, e.target.value))
+          setHi(0)
+          setOpen(true)
+        }}
+        onKeyUp={track}
+        onClick={track}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={e => {
+          if (!shown) {
+            if (e.key === 'Escape') setOpen(false)
+            return
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setHi(h => (h + 1) % ideas.length)
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHi(h => (h - 1 + ideas.length) % ideas.length)
+          } else if (e.key === 'Enter' || e.key === 'Tab') {
+            e.preventDefault()
+            pick(hiAt)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            setOpen(false)
+          }
+        }}
+      />
+      {shown && (
+        <span className="qdrop">
+          {ideas.map((idea, i) => (
+            <button
+              key={idea}
+              type="button"
+              className={i === hiAt ? 'on' : ''}
+              // mousedown beats the input's blur, so the pick lands
+              onMouseDown={e => {
+                e.preventDefault()
+                pick(i)
+              }}
+              onMouseEnter={() => setHi(i)}
+            >
+              {idea}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
+type Filter = 'all' | 'active' | 'image' | 'video' | 'edit' | 'failed' | 'saved'
 
 // The recency window (`since`, epoch seconds — the unit created_at is in). A
 // chip's width is a guess at "a day/week/month", not a calendar rule: the
@@ -2675,26 +2982,30 @@ type Since = 'all' | keyof typeof SINCE_S
 const PAGE = 24 // the gallery's window: one screenful of cards per transfer
 
 type BatchResult = { id: string; ok: boolean; action?: string; error?: string }
+/** One id's answer from the curation batches (save / tags) — the same contract
+ *  as BatchResult: one bad id never aborts the rest. */
+type BatchMark = { id: string; ok: boolean; saved?: boolean; tags?: string[]; error?: string }
 
-/** The page's context, as the server applies it (filter + q + the `since`
- *  window — same haystack, same 200-char needle) — the in-flight merge honors
- *  it too, so the tabs, the search and the window filter everything on screen:
- *  "failed" never floats a render in flight into the results (nothing in
- *  flight can be failed), and neither does a search or a job older than the
- *  window (a render that has been stuck for three days is not "the last day"). */
+/** The page's context as far as the CLIENT can judge it (filter + `since`, and
+ *  `q` when it is one bare word — which is a tag term, the check below): the
+ *  in-flight merge honors it too, so a render in flight never floats onto a page
+ *  its tabs, its search or its window excluded — and anything but that one word
+ *  (an expression is the server's to parse) leaves the live record alone. */
 function pageMatches(j: GenJob, filter: Filter, q: string, since: number): boolean {
   if (filter === 'image' && j.kind !== 'image') return false
   if (filter === 'video' && j.kind !== 'video') return false
   // "edit" is a modifier on the image class (its artifact is a picture too)
   if (filter === 'edit' && !j.edit) return false
   if (filter === 'failed') return false
+  if (filter === 'saved' && !j.saved) return false
   if (since && j.created_at < since) return false
-  const needle = q.trim().toLowerCase().slice(0, 200)
+  const needle = q.trim()
   if (needle) {
-    const hay = `${j.id} ${j.model} ${j.prompt} ${j.negative_prompt || ''} ${j.enhanced_prompt || ''} ${
-      j.enhanced_negative || ''
-    }`.toLowerCase()
-    if (!hay.includes(needle)) return false
+    // one bare word is a tag term (gen_jobs' rule) and checkable here; anything
+    // else — an operator, a quote, a qualifier — is the server's to parse, so
+    // the merge simply does not claim it
+    if (!/^\w[\w-]*$/.test(needle)) return false
+    if (!tagsOf(j).includes(normTag(needle))) return false
   }
   return true
 }
@@ -2765,6 +3076,13 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
   }, [qIn])
 
   const [busy, setBusy] = useState<string | null>(null)
+  // the selection's tag input (the selbar's "tag" button opens it)
+  const [tagOpen, setTagOpen] = useState(false)
+  const [tagVal, setTagVal] = useState('')
+  // bumped by every curation call (the pin, a tag): the open modal holds a
+  // FETCHED full record, which no poll replaces — without this its chips and
+  // its ★ would lag a change it just made until it is reopened
+  const [rev, setRev] = useState(0)
   const [draft, setDraft] = useState<Draft>(loadDraft)
   // an edit's attached pictures — deliberately OUT of the persisted draft
   // (base64 would eat the localStorage quota); they survive a submit (the same
@@ -2809,7 +3127,15 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
   const jobs = useMemo(() => {
     const m = new Map<string, GenJob | GenJobCard>()
     for (const j of page.data?.jobs ?? []) m.set(j.id, j)
-    for (const j of o?.active ?? []) if (pageMatches(j, filter, q, sinceCut.current)) m.set(j.id, j)
+    // the live set over the top — a card's progress comes from here, the page's
+    // projection carries none. A record the PAGE returned is refreshed whatever
+    // the query says; one it did not return merges only where pageMatches is
+    // exact (one bare word — a tag term), because an expression is the server's
+    // to parse: better a live job that waits for the next page than one the
+    // search never asked for.
+    const onPage = new Set((page.data?.jobs ?? []).map(j => j.id))
+    for (const j of o?.active ?? [])
+      if (onPage.has(j.id) || pageMatches(j, filter, q, sinceCut.current)) m.set(j.id, j)
     return [...m.values()].sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.created_at - a.created_at)
   }, [page.data, o, filter, q, since])
 
@@ -2841,6 +3167,24 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
   const openJob: GenJob | GenJobCard | null = open
     ? (jobs.find(j => j.id === open) ?? (openSnap.current?.id === open ? openSnap.current : null))
     : null
+
+  /** A tag chip drops its name into the box — a shortcut into the search, not a
+   *  filter of its own: the box IS the filter, and the language is what the
+   *  chips could never express. Appended as one more AND term where the box
+   *  holds a COMPLETE expression (balanced group, closed phrase, ends on a
+   *  term); a fragment would swallow the tag into whatever it left dangling,
+   *  so there the box is reset to the tag instead. */
+  function searchFor(text: string) {
+    setQIn(v => {
+      const cur = v.trim()
+      if (!cur) return text
+      const complete =
+        (cur.match(/\(/g) ?? []).length === (cur.match(/\)/g) ?? []).length &&
+        (cur.match(/"/g) ?? []).length % 2 === 0 &&
+        /[)\w"]$/.test(cur)
+      return complete ? `${cur} ${text}` : text
+    })
+  }
 
   function toggle(id: string, on: boolean) {
     setSel(s => {
@@ -2884,6 +3228,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       enhance: j.enhance,
       variant: j.enhance_variant ?? '',
       autoFit: false,
+      saved: false,
     })
     // the job's media remixes too, all stored under /gen/*. A file that is
     // gone is said, not silently dropped.
@@ -2964,8 +3309,38 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
     void pageRefresh()
   }
 
+  /** The two batch curation calls (the pin, the tags), one shape and one note:
+   *  the per-id answers are the server's — one bad id never aborts the rest —
+   *  so the note says what actually happened rather than guessing from the
+   *  selection. Both re-poll: the card's ★ and its chips come from the page. */
+  async function curation(path: 'save' | 'tags', ids: string[], body: Record<string, unknown>, verb: string) {
+    const res: { r: { results: BatchMark[] } | null } = { r: null }
+    const ok = await act(`${path}:${ids.join(',')}`, async () => {
+      res.r = await api<{ results: BatchMark[] }>(`/gen/jobs/${path}`, {
+        method: 'POST',
+        body: JSON.stringify({ ids, ...body }),
+      })
+    })
+    if (!ok || !res.r) return false
+    const bad = res.r.results.filter(x => !x.ok)
+    const done = res.r.results.length - bad.length
+    if (done) setRev(r => r + 1)
+    // the per-id answers ARE the note: "N failed" alone leaves the operator
+    // to guess which id and why
+    const why = [...new Set(bad.map(b => b.error).filter(Boolean))].join('; ')
+    setNote(
+      [done && `${done} ${verb}`, bad.length && `${bad.length} failed${why ? ` — ${why}` : ''}`]
+        .filter(Boolean)
+        .join(' · ') || null,
+    )
+    void pageRefresh()
+    return true
+  }
+
+  const setSaved = (ids: string[], on: boolean) => curation('save', ids, { saved: on }, on ? 'kept' : 'unpinned')
+  const retag = (ids: string[], add: string[], remove: string[]) => curation('tags', ids, { add, remove }, 'retagged')
+
   if (poll.error) return <div className="banner err">gen: {poll.error}</div>
-  if (page.error) return <div className="banner err">gen: {page.error}</div>
   if (!o) return <div className="banner">loading…</div>
 
   const liveIds = new Set(o.active.map(j => j.id))
@@ -3017,14 +3392,19 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
               { value: 'edit', label: 'edit', count: o.counts.edit },
               { value: 'video', label: 'video', count: o.counts.video },
               { value: 'failed', label: 'failed', count: o.counts.failed },
+              {
+                value: 'saved',
+                label: 'saved',
+                count: o.counts.saved,
+                title: `${o.counts.saved} pinned — past the age GC and the store's count cap · ${(o.counts.saved_bytes / 1048576).toFixed(1)} MiB on disk`,
+              },
             ]}
           />
-          <input
-            className="search"
-            placeholder="search"
+          <QueryBox
             value={qIn}
-            onChange={e => setQIn(e.target.value)}
-            title="id, model, prompt — searches the whole history, not just this page"
+            onChange={setQIn}
+            vocab={o.tags ?? {}}
+            placeholder={'fox, fox | city, -night, "a red fox"'}
           />
           <span className="sp" />
           <Segmented
@@ -3065,10 +3445,46 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
               >
                 {busy === 'archive' ? 'zipping…' : 'download'}
               </button>
+              <button
+                disabled={busy !== null}
+                onClick={() => void setSaved([...sel], true)}
+                title="save the selection to the gallery — it outlives the age GC and the store's count cap"
+              >
+                save
+              </button>
+              {tagOpen ? (
+                <input
+                  className="search"
+                  autoFocus
+                  placeholder="tag — Enter adds it to the selection"
+                  maxLength={32}
+                  value={tagVal}
+                  disabled={busy !== null}
+                  onChange={e => setTagVal(e.target.value)}
+                  onKeyDown={async e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const name = normTag(tagVal)
+                      if (name && (await retag([...sel], [name], []))) {
+                        setTagVal('')
+                        setTagOpen(false)
+                      }
+                    } else if (e.key === 'Escape') {
+                      setTagVal('')
+                      setTagOpen(false)
+                    }
+                  }}
+                  onBlur={() => setTagOpen(false)}
+                />
+              ) : (
+                <button disabled={busy !== null} onClick={() => setTagOpen(true)} title="add a tag to every selected job">
+                  tag
+                </button>
+              )}
               <button className="danger" disabled={busy !== null} onClick={() => setAsk({ ids: [...sel] })}>
                 delete
               </button>
-              <button className="mini" title="clear selection" onClick={() => setSel(new Set())}>
+              <button className="mini" title="clear selection" onClick={() => { setSel(new Set()); setTagOpen(false) }}>
                 ✕
               </button>
             </span>
@@ -3084,23 +3500,39 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
           )}
         </div>
 
-        <div className="jgrid">
-          {jobs.map(j => (
-            <JobCard
-              key={j.id}
-              job={j}
-              selected={sel.has(j.id)}
-              onSel={on => toggle(j.id, on)}
-              onOpen={() => openJobModal(j)}
-              onRemove={() => setAsk({ ids: [j.id] })}
-            />
-          ))}
-          {jobs.length === 0 && (
-            <div className="empty">
-              {q || filter !== 'all' || since !== 'all' ? 'nothing matches' : 'queue something above'}
-            </div>
-          )}
-        </div>
+        {/* the overview is the tab's oxygen — without it there is nothing to
+            render. A REFUSED query is not: the box stays where it is, so the
+            mistake gets fixed in it instead of from a banner with no way back
+            (the server's message names the character) */}
+        {page.error ? (
+          <div className="banner err" title="the query was refused — fix it in the box above">
+            {page.error}
+          </div>
+        ) : (
+          <div className="jgrid">
+            {jobs.map(j => (
+              <JobCard
+                key={j.id}
+                job={j}
+                selected={sel.has(j.id)}
+                onSel={on => toggle(j.id, on)}
+                onOpen={() => openJobModal(j)}
+                onRemove={() => setAsk({ ids: [j.id] })}
+                onSave={on => setSaved([j.id], on)}
+                onTag={name => searchFor(name)}
+              />
+            ))}
+            {jobs.length === 0 && (
+              <div className="empty">
+                {q || filter !== 'all' || since !== 'all'
+                  ? q
+                    ? 'nothing matches — a bare word is a tag, so "word" in quotes is the one that reaches the prompts'
+                    : 'nothing matches'
+                  : 'queue something above'}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {openJob && (
@@ -3110,9 +3542,12 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
           o={o}
           tick={poll.last ?? 0} // the full-record fetch's retry clock
           busy={busy !== null}
+          rev={rev}
           onClose={() => setOpen(null)}
           onRemove={j => setAsk({ ids: [j.id] })}
           onRemix={remix}
+          onSave={on => setSaved([openJob.id], on)}
+          onRetag={(add, remove) => retag([openJob.id], add, remove)}
         />
       )}
 
@@ -3202,6 +3637,8 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // the auto-fit's mark — the claim carries no trust: create records
   // size_origin "fit" only when the size IS the fit it computes itself
   if (draft.autoFit && typeof params.size === 'string') body.fit = true
+  // the pin — only when asked for (the field is the absence otherwise)
+  if (draft.saved) body.saved = true
   return body
 }
 

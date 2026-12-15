@@ -1,0 +1,101 @@
+[
+  {
+    "name": "gal-compose",
+    "tab": "Gen",
+    "wait": 1500
+  },
+  {
+    "name": "gal-keep",
+    "then": "(() => { const k=document.querySelector('.cfoot .keep input'); if(!k) return 'no keep box'; k.click(); return 'keep: ' + document.querySelector('.cfoot .keep input').checked })()",
+    "wait": 400,
+    "full": true
+  },
+  {
+    "name": "gal-saved-tab",
+    "then": "(() => { const b=[...document.querySelectorAll('.jobs-bar .seg button')].find(x=>x.textContent.startsWith('saved')); if(!b) return 'no saved tab'; b.click(); return 'saved tab: ' + b.title })()",
+    "wait": 1200,
+    "full": true
+  },
+  {
+    "name": "gal-tag-chips",
+    "then": "(() => JSON.stringify([...document.querySelectorAll('.jc')].slice(0,3).map(c => ({ id: c.querySelector('.jid')?.textContent, kept: !!c.querySelector('.jkeep'), tags: [...c.querySelectorAll('.jtag')].map(t=>t.textContent) })))) ()",
+    "wait": 300
+  },
+  {
+    "name": "gal-all-tab",
+    "then": "(() => { [...document.querySelectorAll('.jobs-bar .seg button')].find(x=>x.textContent.startsWith('all'))?.click(); return 'all tab' })()",
+    "wait": 1000
+  },
+  {
+    "name": "gal-chip-to-box",
+    "then": "(() => { const c=document.querySelector('.jc .jtag'); if(!c) return 'no tag chip'; const name=c.textContent; c.click(); return 'clicked ' + name })()",
+    "wait": 1200
+  },
+  {
+    "name": "gal-box",
+    "then": "(() => JSON.stringify({ value: document.querySelector('.qbox input').value, cards: document.querySelectorAll('.jc').length }))()",
+    "full": true
+  },
+  {
+    "name": "gal-complete",
+    "then": "(() => { const i=document.querySelector('.qbox input'); const s=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; s.call(i,'fox | \"pine forest\" -night'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'typed an expression' })()",
+    "wait": 1400,
+    "full": true
+  },
+  {
+    "name": "gal-expr-read",
+    "then": "(() => JSON.stringify({ value: document.querySelector('.qbox input').value, cards: document.querySelectorAll('.jc').length }))()"
+  },
+  {
+    "name": "gal-refused",
+    "then": "(() => { const i=document.querySelector('.qbox input'); const s=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; s.call(i,'bogus:fox'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'typed junk' })()",
+    "wait": 1200,
+    "full": true
+  },
+  {
+    "name": "gal-recovered",
+    "then": "(() => { const i=document.querySelector('.qbox input'); const s=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; s.call(i,'landscape'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'fixed in the box' })()",
+    "wait": 1200,
+    "full": true
+  },
+  {
+    "name": "gal-star",
+    "then": "(() => { const c=document.querySelector('.jc:not(.inf)'); const s=c?.querySelector('.jacts button.star'); if(!s) return 'no star'; const before=s.textContent; s.click(); return before + ' -> clicked' })()",
+    "wait": 1500,
+    "full": true
+  },
+  {
+    "name": "gal-modal",
+    "then": "(() => { document.querySelector('.jc:not(.inf) .jbody')?.click(); return 'opened' })()",
+    "wait": 1400,
+    "full": true
+  },
+  {
+    "name": "gal-add-tag",
+    "then": "(() => { const i=document.querySelector('.mtags .madd input'); if(!i) return 'no tag input'; const set=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i),'value').set; set.call(i,'studio light'); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); return 'added' })()",
+    "wait": 1600,
+    "full": true
+  },
+  {
+    "name": "gal-tags-read",
+    "then": "(() => JSON.stringify({ chips: [...document.querySelectorAll('.mchips .jtag')].map(t=>t.textContent.replace('\u2715','')), footer: [...document.querySelectorAll('.modal-footer button')].map(b=>b.textContent) }))()"
+  },
+  {
+    "name": "gal-drop-tag",
+    "then": "(() => { const b=document.querySelector('.mchips .jtag button'); if(!b) return 'no chip to drop'; b.click(); return 'dropped' })()",
+    "wait": 1500,
+    "full": true
+  },
+  {
+    "name": "gal-selbar",
+    "then": "(() => { document.querySelector('.modal .modal-x')?.click(); document.querySelector('.jobs-bar .selall')?.click(); return 'selected all' })()",
+    "wait": 900,
+    "full": true
+  },
+  {
+    "name": "gal-batch-save",
+    "then": "(() => { const b=[...document.querySelectorAll('.selbar button')].find(x=>x.textContent==='save'); if(!b) return 'no save button'; b.click(); return 'batch save' })()",
+    "wait": 1800,
+    "full": true
+  }
+]
