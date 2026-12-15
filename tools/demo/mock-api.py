@@ -1496,7 +1496,7 @@ def gen_autotag_pass(now: float, vocab: dict) -> None:
             continue
         names = mock_tag_select(j, vocab)
         keep = tag_list(j) + [n for n in names if n not in tag_list(j)]
-        j["tags"] = keep[: gen_jobs.TAGS_PER_JOB]
+        j["tags"] = keep
         at.update(state=gen_jobs.AUTOTAG_DONE, model=GEN_SETTINGS["autotag"]["model"], at=now, added=names, error=None)
 
 
@@ -1970,9 +1970,6 @@ def gen_mark(ids: list[str], saved: bool | None, add: list[str], remove: list[st
                 continue
             keep = [t for t in tag_list(j) if t not in remove]
             keep += [t for t in add if t not in keep]
-            if len(keep) > TAGS_PER_JOB:
-                out.append({"id": jid, "ok": False, "error": f"tags: a job carries at most {TAGS_PER_JOB}"})
-                continue
             j["tags"] = keep
             out.append({"id": jid, "ok": True, "tags": keep})
     return out
@@ -2084,7 +2081,6 @@ def gen_archive(ids: list[str]) -> bytes:
 # (merge_settings' reason — a mirrored grammar drifts, and the search is the
 # part with a parser in it)
 TAG_RE = gen_jobs.TAG_RE
-TAGS_PER_JOB = gen_jobs.TAGS_PER_JOB
 GEN_TAG_VOCAB = 100  # the overview's wire cap (main.GEN_TAG_VOCAB)
 norm_tag = gen_jobs.norm_tag
 coerce_tags = gen_jobs.coerce_tags

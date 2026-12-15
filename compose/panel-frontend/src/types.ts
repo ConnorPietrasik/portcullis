@@ -356,8 +356,8 @@ export interface GenJob {
    *  never orphans into the age GC). Optional — records written before the
    *  gallery shipped have neither field. */
   saved?: boolean
-  /** the hand-typed filter vocabulary (lowercase slugs, ≤8 per job) — a pass
-   *  lands its selection here too */
+  /** the hand-typed filter vocabulary (lowercase slugs) — a pass lands its
+   *  selection here too */
   tags?: string[]
   /** the auto-tag post-pass over this picture (null = never marked: a record
    *  that predates the feature, or one created while auto-tagging was off) */

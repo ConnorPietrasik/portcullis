@@ -7115,7 +7115,7 @@
             },
             "type": "array",
             "title": "Tags",
-            "description": "Tag names for the gallery's filters \u2014 lowercase slugs (letters, digits and hyphens, \u226432; spaces fold to hyphens), at most 8 per job. Editable later through POST /api/gen/jobs/tags.",
+            "description": "Tag names for the gallery's filters \u2014 lowercase slugs (letters, digits and hyphens, \u226432; spaces fold to hyphens). Editable later through POST /api/gen/jobs/tags.",
             "default": []
           },
           "autotag": {

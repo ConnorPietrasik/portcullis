@@ -668,6 +668,7 @@ def test_create_job_saved_and_tags_defaults(monkeypatch):
         (["golden hour", "night_city"], ["golden-hour", "night-city"]),  # spaces and _ fold to -
         (["a", "", "  ", "b"], ["a", "b"]),  # an empty entry is nothing to add
         (["fox", "fox", "snow"], ["fox", "snow"]),
+        ([f"t{i}" for i in range(20)], [f"t{i}" for i in range(20)]),  # nothing caps how many
         ([], []),
     ],
 )
@@ -686,7 +687,6 @@ def test_coerce_tags(given, want):
         ["trailing-"],  # ... and ends with one; no doubled hyphens either
         ["a--b"],
         ["x" * 33],  # too long
-        [f"t{i}" for i in range(g.TAGS_PER_JOB + 1)],  # over the per-job cap
     ],
 )
 def test_coerce_tags_refuses(given):
@@ -695,15 +695,12 @@ def test_coerce_tags_refuses(given):
 
 
 def test_apply_tag_delta():
-    assert g.apply_tag_delta(["fox"], ["snow"], []) == (["fox", "snow"], "")
-    assert g.apply_tag_delta(["fox", "snow"], ["fox"], []) == (["fox", "snow"], "")  # already there
-    assert g.apply_tag_delta(["fox", "snow"], [], ["fox"]) == (["snow"], "")
+    assert g.apply_tag_delta(["fox"], ["snow"], []) == ["fox", "snow"]
+    assert g.apply_tag_delta(["fox", "snow"], ["fox"], []) == ["fox", "snow"]  # already there
+    assert g.apply_tag_delta(["fox", "snow"], [], ["fox"]) == ["snow"]
     # a remove of a tag the job does not carry is a no-op — a stale chip's ✕
     # (another tab just tagged it) must not fail the call
-    assert g.apply_tag_delta(["fox"], [], ["ghost"]) == (["fox"], "")
-    over = [f"t{i}" for i in range(g.TAGS_PER_JOB)]
-    assert g.apply_tag_delta(over, ["one-too-many"], [])[1]  # the cap is per job
-    assert g.apply_tag_delta(over, [], [over[0]])[0] == over[1:]  # but a remove makes room
+    assert g.apply_tag_delta(["fox"], [], ["ghost"]) == ["fox"]
 
 
 # ── auto-tagging (the post-pass over a finished picture) ─────────────────────
@@ -725,12 +722,11 @@ def marked(**over):
 @pytest.mark.parametrize(
     ("job", "want"),
     [
-        (marked(), True),  # marked, completed, an image, room left
+        (marked(), True),  # marked, completed, an image
         (marked(state=g.QUEUED), False),  # not finished — a queued job is simply not due yet
         (marked(state=g.FAILED), False),
         (marked(kind="video"), False),  # a video has no picture to read tags from
-        (marked(tags=[f"t{i}" for i in range(g.TAGS_PER_JOB)]), False),  # no slot left to fill
-        (marked(tags=[f"t{i}" for i in range(g.TAGS_PER_JOB - 1)]), True),
+        (marked(tags=[f"t{i}" for i in range(20)]), True),  # however many it carries — a pass is still due
         ({"kind": "image", "state": g.COMPLETED}, False),  # null: never marked, never backfilled
         (marked(autotag={"state": g.AUTOTAG_DONE}), False),
         (marked(autotag={"state": g.AUTOTAG_RUNNING}), False),
@@ -846,10 +842,10 @@ def test_parse_tag_reply(reply, want):
     assert g.parse_tag_reply(reply, VOCAB) == (want, "")
 
 
-def test_parse_tag_reply_caps_and_refuses():
-    many = [f"t{i}" for i in range(g.TAGS_PER_JOB + 3)]
+def test_parse_tag_reply_takes_the_whole_selection_and_refuses():
+    many = [f"t{i}" for i in range(11)]
     names, err = g.parse_tag_reply(", ".join(many), many)
-    assert err == "" and names == many[: g.TAGS_PER_JOB]
+    assert err == "" and names == many
     assert g.parse_tag_reply('["fox"]', []) == ([], "")  # nothing to select from
     for bad in ("none apply", "", "{}", '["fox"', '["fox"}'):  # not a list at all
         names, err = g.parse_tag_reply(bad, VOCAB)
@@ -862,7 +858,7 @@ def test_parse_tag_reply_caps_and_refuses():
 def test_autotag_instruction_carries_the_vocabulary_and_the_contract():
     text = g.autotag_instruction(VOCAB)
     assert "golden-hour, fox, snow, city" in text
-    assert str(g.TAGS_PER_JOB) in text and "JSON array" in text
+    assert "JSON array" in text and "actually apply" in text
 
 
 # ── the search expression ───────────────────────────────────────────────────

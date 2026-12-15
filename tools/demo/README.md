@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, overview, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, overview, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video, gen-gallery, gen-autotag, gen-tags)
 └── screens/      # the captured PNGs
 ```
 
@@ -94,6 +94,11 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-gallery.json
 #             reason + `tag again`), the two settings rows, and the selection's
 #             batch mark
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-autotag.json
+#    gen-tags — the tags TYPED AT THE COMPOSER (the record is born with them): the
+#             chips + the store's own vocabulary as the input's suggestions, a name
+#             the server's rule refuses, and the chips back on the card and in
+#             the modal
+node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-tags.json
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

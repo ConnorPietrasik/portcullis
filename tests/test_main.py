@@ -1320,15 +1320,12 @@ def test_the_batch_tag_edit_answers_with_the_whole_list(gen_store):
     assert g.tag_list(g.get_job(a)) == ["golden-hour"]
 
 
-def test_a_tag_over_the_cap_fails_that_id_alone(gen_store):
-    """The cap is a per-job condition, not a request error: the jobs with room
-    are tagged and the full one says why it wasn't."""
-    room = g.create_job("M", "image", "a", False, {}, "u", None, None, False, ["t1"])["id"]
-    full = g.create_job("M", "image", "b", False, {}, "u", None, None, False, [f"t{i}" for i in range(g.TAGS_PER_JOB)])["id"]
-    out = main.gen_jobs_tags(main.GenTagsBody(ids=[room, full], add=["one-more"]), "admin")
-    by_id = {r["id"]: r for r in out["results"]}
-    assert by_id[room]["tags"] == ["t1", "one-more"]
-    assert by_id[full]["ok"] is False and "at most" in by_id[full]["error"]
+def test_nothing_caps_a_jobs_tags(gen_store):
+    """Curation is the bound: a record already carrying many still takes more,
+    and the batch answers the whole list back."""
+    a = g.create_job("M", "image", "a", False, {}, "u", None, None, False, [f"t{i}" for i in range(20)])["id"]
+    out = main.gen_jobs_tags(main.GenTagsBody(ids=[a], add=["one-more"]), "admin")
+    assert out["results"][0]["tags"] == [f"t{i}" for i in range(20)] + ["one-more"]
 
 
 def test_tag_refusals_are_the_requests_not_the_jobs(gen_store):
@@ -1337,7 +1334,6 @@ def test_tag_refusals_are_the_requests_not_the_jobs(gen_store):
         main.GenTagsBody(ids=[]),  # nothing selected
         main.GenTagsBody(ids=[a]),  # neither add nor remove
         main.GenTagsBody(ids=[a], add=["bad tag!"]),  # a name the shape refuses
-        main.GenTagsBody(ids=[a], add=[f"t{i}" for i in range(g.TAGS_PER_JOB + 1)]),  # over the cap
     ):
         with pytest.raises(HTTPException) as e:
             main.gen_jobs_tags(body, "admin")
@@ -1637,14 +1633,13 @@ def test_the_runner_claims_a_batch_only_when_the_target_is_quiet(tmp_path, monke
     assert g.get_job(a)["autotag"]["state"] == g.AUTOTAG_DONE
 
 
-def test_a_pass_fills_the_remaining_slots_and_stops_at_the_cap(tmp_path, monkeypatch):
-    """A selection larger than the room left is CLIPPED to the slots, not
-    refused whole: the merge is all-or-nothing over the cap, so an unclipped
-    add would leave the pass `done` having written nothing."""
+def test_a_pass_merges_the_whole_selection(tmp_path, monkeypatch):
+    """Nothing caps the record, so the selection lands whole: every name the
+    tagger picked that the record does not carry yet is added."""
     monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
     monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
     monkeypatch.setattr(main, "_gen_tag_cached", (0.0, {}))
-    names = [f"t{i}" for i in range(1, g.TAGS_PER_JOB + 1)]  # a full vocab of 8
+    names = [f"t{i}" for i in range(1, 9)]  # a vocab of 8
     g.create_job("M", "image", "seed vocab", False, {}, "u", None, None, False, names)
     a = g.create_job("M", "image", "a fox", False, {}, "u", autotag=True)["id"]
     g.update_job(a, lambda j: j.update(state="completed", tags=["keep1", "keep2"]))
@@ -1656,7 +1651,7 @@ def test_a_pass_fills_the_remaining_slots_and_stops_at_the_cap(tmp_path, monkeyp
         return False, ""
 
     async def reply(base: str, model: str, vocab: list[str], data: bytes, mime: str) -> str:
-        return json.dumps(names)  # all 8 vocabulary names — 6 more than the room left
+        return json.dumps(names)  # all 8 vocabulary names
 
     monkeypatch.setattr(main, "_gen_tag_busy", quiet)
     monkeypatch.setattr(main, "_gen_tag_picture", lambda job: (b"webp", "image/webp"))
@@ -1665,8 +1660,8 @@ def test_a_pass_fills_the_remaining_slots_and_stops_at_the_cap(tmp_path, monkeyp
 
     job = g.get_job(a)
     assert job["autotag"]["state"] == g.AUTOTAG_DONE
-    assert job["tags"] == ["keep1", "keep2"] + names[: g.TAGS_PER_JOB - 2]  # clipped to the room left
-    assert job["autotag"]["added"] == names[: g.TAGS_PER_JOB - 2]
+    assert job["tags"] == ["keep1", "keep2"] + names
+    assert job["autotag"]["added"] == names
 
 
 async def _gate(gates: list[bool]) -> tuple[bool, str]:

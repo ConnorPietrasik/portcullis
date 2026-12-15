@@ -296,9 +296,9 @@ GEN_TAG_TARGET_S = 60.0  # a target that cannot take a batch defers the world bu
 
 # A tag is a lowercase slug: the gallery's filter is only useful while the
 # vocabulary stays small, so names are normalized on the way in ("Golden Hour"
-# and "golden-hour" are one tag) and a job carries at most TAGS_PER_JOB.
+# and "golden-hour" are one tag). Nothing caps how many a record carries —
+# curation is the bound.
 TAG_RE = re.compile(r"^(?=.{1,32}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
-TAGS_PER_JOB = 8
 # The gallery's SEARCH is a small boolean expression — one param (`q`), one
 # parser, one evaluator. THE DEFAULT IS THE TAGS: a bare word is a name in the
 # record's vocabulary, because that is what the gallery is organized by (a chip
@@ -797,23 +797,19 @@ def coerce_tags(values: Any) -> tuple[list[str], str]:
             return [], f"tags: {v!r} is not a tag name (letters, digits and hyphens, ≤32)"
         if t not in out:
             out.append(t)
-    if len(out) > TAGS_PER_JOB:
-        return [], f"tags: a job carries at most {TAGS_PER_JOB}"
     return out, ""
 
 
-def apply_tag_delta(tags: list[str], add: list[str], remove: list[str]) -> tuple[list[str], str]:
-    """The tag list after adding/removing, or an error when the result is over
-    the cap. Removing a tag the job does not carry is a NO-OP, not a failure:
-    the ✕ on a stale chip (another tab just tagged it) must not 400."""
+def apply_tag_delta(tags: list[str], add: list[str], remove: list[str]) -> list[str]:
+    """The tag list after adding/removing. Removing a tag the job does not
+    carry is a NO-OP, not a failure: the ✕ on a stale chip (another tab just
+    tagged it) must not 400."""
     drop = set(remove)
     out = [t for t in tags if t not in drop]
     for t in add:
         if t not in out:
             out.append(t)
-    if len(out) > TAGS_PER_JOB:
-        return [], f"tags: a job carries at most {TAGS_PER_JOB}"
-    return out, ""
+    return out
 
 
 def tag_list(job: dict[str, Any]) -> list[str]:
@@ -1396,13 +1392,13 @@ explanation, and an empty array when nothing applies.
 Every name must come from this list; anything else is dropped:
 {vocab}
 
-Pick at most {cap}, and only the tags that actually apply to THIS picture."""
+Pick only the tags that actually apply to THIS picture."""
 
 
 def autotag_instruction(vocab: list[str]) -> str:
     """The tagger's system message: the derived vocabulary inside the reply
     contract."""
-    return AUTOTAG_INSTRUCTION.format(vocab=", ".join(vocab), cap=TAGS_PER_JOB)
+    return AUTOTAG_INSTRUCTION.format(vocab=", ".join(vocab))
 
 
 # radiance's own counters (/metrics, Prometheus text). Only an OPEN entry
@@ -1435,9 +1431,8 @@ def parse_busy_metrics(text: str) -> tuple[int, int]:
 def parse_tag_reply(text: str, vocab: list[str]) -> tuple[list[str], str]:
     """A tagger reply → (names, error): SELECT-ONLY. Every name goes through
     norm_tag, anything the vocabulary does not carry is DROPPED, the rest are
-    de-duplicated and capped at TAGS_PER_JOB. Tolerates the same room a
-    parse_enhance_reply gives: a ``` fence, prose around the array, a JSON
-    array or a comma/newline list.
+    de-duplicated. Tolerates the same room a parse_enhance_reply gives: a ```
+    fence, prose around the array, a JSON array or a comma/newline list.
 
     A reply that is not a list at all is the ERROR — the raw reply is quoted in
     it and NOTHING from it reaches the store: the vocabulary stays
@@ -1474,20 +1469,20 @@ def parse_tag_reply(text: str, vocab: list[str]) -> tuple[list[str], str]:
         name = norm_tag(re.sub(r"^[\s\-•*#\"'`]+|[\s\-•*#\"'`]+$", "", v))
         if name and name in allowed and name not in out:
             out.append(name)
-    return out[:TAGS_PER_JOB], ""
+    return out, ""
 
 
 def autotag_due(job: dict[str, Any]) -> bool:
     """May this record take a pass? MARKED (autotag is a dict that says
-    pending — null is "never marked", the only ineligible value), completed, an
-    image (a video is never tagged) and with room left: a job already at
-    TAGS_PER_JOB would have every selection dropped."""
+    pending — null is "never marked", the only ineligible value), completed and
+    an image (a video is never tagged). However many tags it already carries, a
+    selection always has somewhere to land."""
     at = job.get("autotag")
     if not isinstance(at, dict) or at.get("state") != AUTOTAG_PENDING:
         return False
     if job.get("state") != COMPLETED or job.get("kind") != "image":
         return False
-    return len(tag_list(job)) < TAGS_PER_JOB
+    return True
 
 
 def tag_batch(jobs: dict[str, Any], cap: int, order: Optional[list[str]] = None) -> list[str]:

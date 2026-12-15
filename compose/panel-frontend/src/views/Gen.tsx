@@ -426,9 +426,13 @@ interface Draft {
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
   saved: boolean // queue it pinned (the gallery's ★ — it outlives the GC)
+  /** tags typed at the composer — the record is BORN with them (create takes
+   *  the list), so a run of related pictures is tagged once, up front. Like the
+   *  pin, it survives a submit: the same tags twice is a thing to want. */
+  tags: string[]
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, autotag: null, variant: '', autoFit: false, saved: false }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, autotag: null, variant: '', autoFit: false, saved: false, tags: [] }
 
 function loadDraft(): Draft {
   try {
@@ -932,6 +936,19 @@ function Composer({
   const replyJson = enhanceOn && configured && !!resolved && !!pMode && promptJson(o, resolved, pMode, effVariant)
 
   const patch = (p: Partial<Draft>) => setDraft({ ...draft, ...p })
+
+  /** A tag typed here rides the CREATE body, so the composer keeps to the
+   *  server's name rule: a name create would 400 on is refused before the
+   *  queue button rather than as a failed job. */
+  function addTag(name: string) {
+    if (draft.tags.includes(name)) return
+    if (!TAG_NAME_RE.test(name)) {
+      setErr(`#${name} is not a tag name`)
+      return
+    }
+    setErr(null)
+    patch({ tags: [...draft.tags, name] })
+  }
 
   function say(msg: string | null) {
     setFlash(msg)
@@ -1586,6 +1603,18 @@ function Composer({
           />
         </Field>
       )}
+      {/* the tags this record is BORN with — the create body carries the list,
+          so the gallery filters it from the first render (no second trip) */}
+      <Field label="tags" className="tags">
+        <TagEntry
+          tags={draft.tags}
+          vocab={o.tags ?? {}}
+          listId="gen-tags-compose"
+          busy={running}
+          onAdd={addTag}
+          onRemove={t => patch({ tags: draft.tags.filter(x => x !== t) })}
+        />
+      </Field>
       <div className="cfoot">
         {over ? (
           <span className="note warn" title={`${overLabel} (the frame is ${rows} rows, a reference picture ${rm.ref_rows}, the prompt allowance ${rm.prompt_rows}) — create refuses it instead of queueing a job that spends a slot start to fail`}>
@@ -1886,25 +1915,32 @@ const AT_LABEL: Record<GenAutotag['state'], string> = {
   failed: 'tag again',
 }
 
-/** The tags row: the job's own chips (✕ removes) and an input that adds one —
- *  the vocabulary it suggests is the store's own (`o.tags`, most used first), so
- *  there is no tag list anyone keeps by hand. A name is normalized the way the
- *  server does it (trim, lowercase, spaces to hyphens) before it is sent, and a
- *  repeat is a no-op there — the chip is simply already on.
+/** The server's tag name rule (gen_jobs.TAG_RE) — the composer holds to it,
+ *  because a create it lets through with a name the server refuses is a job
+ *  that never queues. Nothing caps how many a record carries. */
+const TAG_NAME_RE = /^(?=.{1,32}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** The tags row: chips (✕ removes) and an input that adds one — the vocabulary
+ *  it suggests is the store's own (`vocab`, most used first), so there is no tag
+ *  list anyone keeps by hand. A name is normalized and validated by the
+ *  server's rule before it is sent, and a repeat is a no-op there — the chip
+ *  is simply already on.
  *
- *  A chip a pass ADDED wears the auto mark (the record's `autotag.added`), so a
- *  selection and a hand-typed name stay told apart. */
-function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
-  job: GenJob | GenJobCard
+ *  Two doors: the composer, where the names ride the CREATE body and the record
+ *  is born tagged, and the modal, over a record that already exists — there the
+ *  chips a pass contributed wear the auto mark (`auto`), so a selection and a
+ *  hand-typed name stay told apart. */
+function TagEntry({ tags: have, vocab, listId, busy, onAdd, onRemove, auto }: {
+  tags: string[]
   vocab: Record<string, number>
+  listId: string
   busy: boolean
   onAdd: (name: string) => void
   onRemove: (name: string) => void
+  /** the names to wear the auto mark */
+  auto?: Set<string>
 }) {
   const [val, setVal] = useState('')
-  const have = tagsOf(job)
-  const auto = new Set(job.autotag?.added ?? [])
-  const listId = `gen-tags-${job.id}`
   const submit = () => {
     const name = normTag(val)
     setVal('')
@@ -1918,8 +1954,8 @@ function TagEditor({ job, vocab, busy, onAdd, onRemove }: {
     <div className="mte">
       <div className="mchips">
         {have.map(t => (
-          <span className={`jtag${auto.has(t) ? ' auto' : ''}`} key={t} title={auto.has(t) ? `remove #${t} — the auto-tag pass added it` : `remove #${t}`}>
-            {auto.has(t) && <em>✦</em>}
+          <span className={`jtag${auto?.has(t) ? ' auto' : ''}`} key={t} title={auto?.has(t) ? `remove #${t} — the auto-tag pass added it` : `remove #${t}`}>
+            {auto?.has(t) && <em>✦</em>}
             #{t}
             <button type="button" disabled={busy} onClick={() => onRemove(t)}>
               ✕
@@ -2301,9 +2337,11 @@ function JobModal({
           )}
           <div className="mtags">
             <span className="mk">tags</span>
-            <TagEditor
-              job={j}
+            <TagEntry
+              tags={tagsOf(j)}
+              auto={new Set(j.autotag?.added ?? [])}
               vocab={o.tags ?? {}}
+              listId={`gen-tags-${j.id}`}
               busy={busy}
               onAdd={t => onRetag([t], [])}
               onRemove={t => onRetag([], [t])}
@@ -3382,7 +3420,9 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       autotag: null,
       variant: j.enhance_variant ?? '',
       autoFit: false,
+      // curation, like the pin: the tags are THIS record's, not the remix's
       saved: false,
+      tags: [],
     })
     // the job's media remixes too, all stored under /gen/*. A file that is
     // gone is said, not silently dropped.
@@ -3810,6 +3850,9 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   if (draft.autoFit && typeof params.size === 'string') body.fit = true
   // the pin — only when asked for (the field is the absence otherwise)
   if (draft.saved) body.saved = true
+  // the tags typed at the composer: the record carries them from birth (an
+  // empty list is the absence — the field is the server's default)
+  if (draft.tags.length) body.tags = draft.tags
   return body
 }
 

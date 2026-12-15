@@ -1,0 +1,64 @@
+[
+  {
+    "name": "tg-fresh",
+    "then": "(() => { localStorage.removeItem('panel.gen.draft'); location.reload(); return 'a fresh composer — the draft is the browser\u2019s' })()",
+    "wait": 2500
+  },
+  { "name": "tg-compose", "tab": "Gen", "wait": 1800 },
+  {
+    "name": "tg-prompt",
+    "then": "(() => { const ta=document.querySelector('.gen-comp textarea'); if(!ta) return 'no composer'; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,'a red fox in fresh snow, golden hour'); ta.dispatchEvent(new Event('input',{bubbles:true})); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "tg-type",
+    "then": "(() => { const i=document.querySelector('.gen-comp .fld.tags .madd input'); if(!i) return 'no tag input'; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'Golden Hour'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'typed Golden Hour — the datalist is the store\\u2019s vocabulary' })()",
+    "wait": 400
+  },
+  {
+    "name": "tg-suggest",
+    "then": "(() => JSON.stringify({ options: [...(document.querySelector('.gen-comp .fld.tags datalist')?.options ?? [])].map(o=>o.value) }))()",
+    "wait": 300
+  },
+  {
+    "name": "tg-two",
+    "then": "(() => { const i=document.querySelector('.gen-comp .fld.tags .madd input'), b=i.nextElementSibling; for (const n of ['Golden Hour','snow']) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,n); i.dispatchEvent(new Event('input',{bubbles:true})); b.click() } return 'added golden hour + snow' })()",
+    "wait": 1000
+  },
+  {
+    "name": "tg-chips",
+    "then": "(() => JSON.stringify({ chips: [...document.querySelectorAll('.gen-comp .fld.tags .jtag')].map(x=>x.textContent.trim()), auto: document.querySelectorAll('.gen-comp .fld.tags .jtag.auto').length }))()",
+    "wait": 300,
+    "full": true
+  },
+  {
+    "name": "tg-bad",
+    "then": "(() => { const i=document.querySelector('.gen-comp .fld.tags .madd input'), b=i.nextElementSibling; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'fox!'); i.dispatchEvent(new Event('input',{bubbles:true})); b.click(); return 'typed fox! — the server\\u2019s rule (letters, digits, hyphens) refuses it' })()",
+    "wait": 600
+  },
+  {
+    "name": "tg-bad-read",
+    "then": "(() => JSON.stringify({ err: document.querySelector('.gen-comp .gen-err')?.textContent ?? null, chips: document.querySelectorAll('.gen-comp .fld.tags .jtag').length }))()",
+    "wait": 300
+  },
+  {
+    "name": "tg-queue",
+    "then": "(() => { const b=document.querySelector('button.go'); if(!b||b.disabled) return 'no queue button'; b.click(); return 'queued' })()",
+    "wait": 3500,
+    "full": true
+  },
+  {
+    "name": "tg-card",
+    "then": "(() => { const c=[...document.querySelectorAll('.jc')].find(x=>(x.querySelector('.jprompt')?.textContent||'').includes('golden hour')); return JSON.stringify({ id: c?.querySelector('.jid')?.textContent ?? null, chips: [...(c?.querySelectorAll('.jtag') ?? [])].map(x=>x.textContent.trim()), auto: (c?.querySelectorAll('.jtag.auto') ?? []).length }) })()"
+  },
+  {
+    "name": "tg-modal",
+    "then": "(() => { const c=[...document.querySelectorAll('.jc')].find(x=>(x.querySelector('.jprompt')?.textContent||'').includes('golden hour')); c?.querySelector('.jbody')?.click(); return c ? 'opened' : 'no card' })()",
+    "wait": 1800,
+    "full": true
+  },
+  {
+    "name": "tg-modal-read",
+    "then": "(() => JSON.stringify({ chips: [...document.querySelectorAll('.modal .mchips .jtag')].map(x=>x.textContent.trim()), auto: document.querySelectorAll('.modal .mchips .jtag.auto').length }))()"
+  }
+]

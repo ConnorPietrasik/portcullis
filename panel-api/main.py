@@ -4065,13 +4065,9 @@ async def _gen_tag_one(jid: str, base: str, target: dict[str, Any], vocab: list[
             if not isinstance(at, dict) or at["state"] != gen_jobs.AUTOTAG_RUNNING:
                 return
             have = gen_jobs.tag_list(job2)
-            # clipped to the room left: the merge is all-or-nothing over the
-            # cap, so a selection larger than the slots would drop whole
-            add = [n for n in names if n not in have][: max(0, gen_jobs.TAGS_PER_JOB - len(have))]
-            merged, why = gen_jobs.apply_tag_delta(have, add, [])
-            if not why:
-                job2["tags"] = merged
-                at["added"] = add
+            add = [n for n in names if n not in have]
+            job2["tags"] = gen_jobs.apply_tag_delta(have, add, [])
+            at["added"] = add
             at.update(state=gen_jobs.AUTOTAG_DONE, model=model, at=time.time(), error=None)
 
         await asyncio.to_thread(gen_jobs.update_job, jid, _m)
@@ -4225,7 +4221,7 @@ class GenJobBody(BaseModel):
     tags: list[str] = Field(
         [],
         description="Tag names for the gallery's filters — lowercase slugs (letters, digits and "
-        "hyphens, ≤32; spaces fold to hyphens), at most 8 per job. Editable later through "
+        "hyphens, ≤32; spaces fold to hyphens). Editable later through "
         "POST /api/gen/jobs/tags.",
     )
     autotag: Optional[bool] = Field(
@@ -5001,14 +4997,11 @@ def gen_jobs_save(body: GenSaveBody, who: Optional[str] = Depends(require_admin)
 def _gen_retag(jid: str, user: Optional[str], add: list[str], remove: list[str]) -> list[str]:
     """One job's tag edit: the record's own tags plus/minus the request's (a
     name the job does not carry is a no-op to REMOVE, not a failure — a stale
-    chip's ✕ must not 400). The cap is the per-job condition it is: a job
-    already carrying TAGS_PER_JOB answers the error for its own id."""
+    chip's ✕ must not 400)."""
     job = gen_jobs.get_job(jid)
     if not job or not gen_jobs.job_visible(job, user):
         raise HTTPException(404, "no such job")
-    tags, err = gen_jobs.apply_tag_delta(gen_jobs.tag_list(job), add, remove)
-    if err:
-        raise HTTPException(400, err)
+    tags = gen_jobs.apply_tag_delta(gen_jobs.tag_list(job), add, remove)
     gen_jobs.update_job(jid, lambda j: j.update(tags=tags))
     _audit(user, "gen-job-tags", [jid, "+" + (",".join(add) or "-"), "-" + (",".join(remove) or "-")], 0)
     return tags

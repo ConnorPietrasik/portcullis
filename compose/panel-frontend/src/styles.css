@@ -2077,6 +2077,18 @@ textarea::placeholder {
   margin-top: 8px;
 }
 
+/* the composer's tags — the record is born with them, so the row sits with the
+   prompt it describes rather than in the rail's fields */
+.gen-comp .fld.tags {
+  margin-top: 10px;
+}
+
+/* .fld's width:100% would stretch the input past the chips it completes */
+.gen-comp .fld.tags .madd input {
+  width: auto;
+  flex: 0 1 320px;
+}
+
 .cfoot {
   display: flex;
   align-items: center;
