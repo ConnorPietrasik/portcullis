@@ -35,6 +35,11 @@ models:
     max-num-batched-tokens: 2048
     num-speculative-tokens: 3
     vision-tower-placement: ram
+    # The Gen tab's v2v rewriter reads a source clip as a video part (radiance's
+    # caps.video). Gemma 4's own default is 1 frame a second, at most 32; these
+    # are what it sees per clip (each frame costs the container's soft tokens).
+    video-fps: 4
+    video-max-frames: 24
     temp: 1.0
     top-p: 0.95
     top-k: 64

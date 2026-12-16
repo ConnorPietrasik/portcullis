@@ -2802,20 +2802,24 @@ async def _gen_enhance_call(
     user_prompt: str,
     instruction: str,
     images: Optional[list[str]] = None,
+    videos: Optional[list[str]] = None,
     want_json: bool = False,
 ) -> tuple[str, Optional[str]]:
     """One non-streaming chat completion against the enhance target (the
     settings' instance + model). The per-gen-model ``instruction`` is the
     admin's enhancement prompt; the positive comes back to replace the user
-    prompt for the gen request. ``images`` (an edit job's source pictures,
-    data: URLs) ride along as vision parts beside the prompt text — the
-    target's LLMs always read pictures. ``want_json`` (the prompt's flag)
-    splits the reply with gen_jobs.parse_enhance_reply — a reply that is not
-    that object fails the job."""
+    prompt for the gen request. The media a job reads rides along as parts
+    beside the prompt text (data: URLs): ``images`` as ``image_url`` — the
+    target's LLMs always read pictures — and ``videos`` (a v2v job's source
+    clips) as ``video_url``, which radiance decodes and samples at the
+    target's own rate. A target with no video encoder 501s the job. ``want_json``
+    (the prompt's flag) splits the reply with gen_jobs.parse_enhance_reply — a
+    reply that is not that object fails the job."""
     if not model:
         raise _GenError("no enhance model configured (Gen settings)")
-    if images:
-        user: Any = [{"type": "image_url", "image_url": {"url": url}} for url in images]
+    if images or videos:
+        user: Any = [{"type": "image_url", "image_url": {"url": url}} for url in images or ()]
+        user += [{"type": "video_url", "video_url": {"url": url}} for url in videos or ()]
         user.append({"type": "text", "text": user_prompt})
     else:
         user = user_prompt
@@ -3213,7 +3217,8 @@ def _gen_write_cond(
 
 def _gen_pics(job: dict[str, Any]) -> list[dict[str, Any]]:
     """The job's stored pictures (an edit's sources, or a conditioned video's
-    frames and references) — never its clip: no chat model reads one."""
+    frames and references) — never its clip: a clip is its own part
+    (``_gen_clips``)."""
     if job.get("edit"):
         return list(job["edit"].get("images") or [])
     return [
@@ -3252,10 +3257,26 @@ def _gen_input_urls(job: dict[str, Any]) -> list[str]:
     return [_gen_input_url(r) for r in refs]
 
 
+def _gen_clips(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The job's source clips (a v2v job's conditioning) — the rows
+    _gen_pics leaves out."""
+    return [
+        p
+        for p in (job.get("cond") or {}).get("parts") or []
+        if str(p.get("mime") or "").startswith("video/")
+    ]
+
+
 def _gen_pics_urls(job: dict[str, Any]) -> list[str]:
     """The job's stored pictures as data: URLs, [] when it reads none (the
     enhance phase's vision parts). Sync — the caller runs it in a thread."""
     return [u for u in (_gen_input_url(r) for r in _gen_pics(job)) if u]
+
+
+def _gen_clips_urls(job: dict[str, Any]) -> list[str]:
+    """The job's stored clips as data: URLs, [] when it reads none (the
+    enhance phase's video parts). Sync — the caller runs it in a thread."""
+    return [u for u in (_gen_input_url(r) for r in _gen_clips(job)) if u]
 
 
 def _gen_cond_parts(job: dict[str, Any]) -> list[tuple[str, tuple[str, bytes, str]]]:
@@ -3555,13 +3576,15 @@ async def _gen_enhance_phase(jid: str) -> None:
             return
         # video jobs carry their length in the prompt ("[5s video] …") — the
         # rewriter plans scene timing against it (images: the helper is a
-        # no-op); the media a job reads rides along as vision parts, so the
-        # rewriter sees what it is working from (the gen phase re-sends it)
+        # no-op); the media a job reads rides along — its pictures as image
+        # parts, a v2v job's clips as video parts — so the rewriter sees what
+        # it is working from (the gen phase re-sends it)
         user_prompt = _gen_video_prompt(job, job["prompt"])
         images = await asyncio.to_thread(_gen_pics_urls, job) or None
+        videos = await asyncio.to_thread(_gen_clips_urls, job) or None
         final_prompt, final_negative = await _gen_await_request(
             _gen_enhance_call(
-                f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images, want_json
+                f"http://{et_ip}:8000", et["model"], user_prompt, instruction, images, videos, want_json
             ),
             jid,
         )

@@ -656,8 +656,8 @@ def test_missing_video_media_fails_rather_than_drops_it(monkeypatch, tmp_path):
 
 
 def test_conditioning_pictures_exclude_the_clip():
-    """The media that rides to the enhance rewriter (the vision parts) is the
-    job's pictures — never its clip."""
+    """The pictures are the pictures: a v2v job's clip is a row _gen_pics
+    leaves out (it rides as a video part — _gen_clips)."""
     pic, clip = {"part": "ref_image_1", "mime": "image/png"}, {"part": "ref_video_1", "mime": "video/mp4"}
     assert main._gen_pics({"cond": {"mode": "v2v", "parts": [pic, clip]}}) == [pic]
     assert main._gen_pics({"edit": {"images": [pic]}}) == [pic]
@@ -999,14 +999,52 @@ def test_the_gen_allowlists_serve_every_name_the_backend_writes():
 
 def test_enhance_call_splits_the_json_reply(monkeypatch):
     sent = _stub_post(monkeypatch, {"choices": [{"message": {"content": '{"positive": "a fox", "negative": "blurry"}'}}]})
-    got = asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "answer in JSON", None, True))
+    got = asyncio.run(
+        main._gen_enhance_call("http://w:8000", "Writer", "a fox", "answer in JSON", want_json=True)
+    )
     assert got == ("a fox", "blurry")
     assert sent["body"]["messages"][0]["content"] == "answer in JSON"
-    plain = asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "rewrite", None, False))
+    plain = asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "rewrite"))
     assert plain == ('{"positive": "a fox", "negative": "blurry"}', None)  # no flag: the reply IS the prompt
     _stub_post(monkeypatch, {"choices": [{"message": {"content": "a red fox, in prose"}}]})
     with pytest.raises(main._GenError, match="not the"):
-        asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "x", None, True))
+        asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "x", want_json=True))
+
+
+def test_enhance_call_sends_a_clips_own_video_part(monkeypatch, tmp_path):
+    """A v2v job's enhance request carries the clip too: its pictures as image
+    parts, the clip as a video_url part (radiance decodes and samples it), the
+    prompt last. A job that reads no media keeps the plain string."""
+    art = tmp_path / "gen"
+    art.mkdir()
+    (art / "job-1-in0.png").write_bytes(b"png-bytes")
+    (art / "job-1-in1.mp4").write_bytes(b"mp4-bytes")
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", art)
+    job = {
+        "cond": {
+            "mode": "v2v",
+            "parts": [
+                {"part": "ref_image_1", "url": "/gen/job-1-in0.png", "mime": "image/png"},
+                {"part": "ref_video_1", "url": "/gen/job-1-in1.mp4", "mime": "video/mp4"},
+            ],
+        }
+    }
+    assert main._gen_clips(job)[0]["part"] == "ref_video_1"
+    assert main._gen_clips_urls(job) == ["data:video/mp4;base64,bXA0LWJ5dGVz"]
+    sent = _stub_post(monkeypatch, {"choices": [{"message": {"content": "the same shot, in rain"}}]})
+    asyncio.run(
+        main._gen_enhance_call(
+            "http://w:8000", "Uncensored", "[5s video] a fox", "rewrite",
+            main._gen_pics_urls(job), main._gen_clips_urls(job),
+        )
+    )
+    user = sent["body"]["messages"][1]["content"]
+    assert [p["type"] for p in user] == ["image_url", "video_url", "text"]
+    assert user[1]["video_url"]["url"] == "data:video/mp4;base64,bXA0LWJ5dGVz"
+    assert user[-1]["text"] == "[5s video] a fox"
+    bare = _stub_post(monkeypatch, {"choices": [{"message": {"content": "a fox"}}]})
+    asyncio.run(main._gen_enhance_call("http://w:8000", "Writer", "a fox", "rewrite"))
+    assert bare["body"]["messages"][1]["content"] == "a fox"  # no media: no parts at all
 
 
 # ── the gen polls' conditional reply ────────────────────────────────────────
