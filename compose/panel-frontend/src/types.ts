@@ -279,7 +279,7 @@ export interface GenEditInput {
   mime: string
   size: number
   /** the small webp beside a picture — what the gallery loads instead of the
-   *  full file (absent for a clip, or a picture stored before thumbs) */
+   *  full file (absent for a picture stored before thumbs existed) */
   thumb?: string | null
 }
 

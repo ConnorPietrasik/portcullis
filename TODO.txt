@@ -2,3 +2,11 @@ Add SeedVR2 for image/video upscaling
 Add LoRA support?
 Make an actual portfolio site
 Classic money management app
+
+Fix - occurs after switching back to the panel tab, black screen and goes away after refresh:
+/api/gen:1  Failed to load resource: the server responded with a status of 401 ()
+/api/gen/jobs?limit=24&cursor=0&filter=all&q=:1  Failed to load resource: the server responded with a status of 401 ()
+Gpus-Drw3sTAp.js:1  Failed to load resource: the server responded with a status of 404 ()
+index-DWpWvGhT.js:41 TypeError: Failed to fetch dynamically imported module: https://panel.pietrasik.top/assets/Gpus-Drw3sTAp.js
+xu @ index-DWpWvGhT.js:41
+index-DWpWvGhT.js:41 Uncaught TypeError: Failed to fetch dynamically imported module: https://panel.pietrasik.top/assets/Gpus-Drw3sTAp.js

@@ -4118,7 +4118,7 @@
           "admin"
         ],
         "summary": "Gen Jobs Archive",
-        "description": "Batch download: the selected jobs' artifacts in one ZIP (stored, not\ndeflated \u2014 PNG/MP4 are already compressed) plus a prompts.txt manifest; an\nedit's source pictures ride along. No size cap (the selection is explicit;\nthe store bounds it); files gone from disk are skipped; nothing to pack is\na 404.",
+        "description": "Batch download: the selected jobs' artifacts in one ZIP (stored, not\ndeflated \u2014 PNG/MP4 are already compressed) plus a prompts.txt manifest; the\njob's stored inputs ride along. No size cap (the selection is explicit;\nthe store bounds it); files gone from disk are skipped; nothing to pack is\na 404.",
         "operationId": "gen_jobs_archive_api_gen_jobs_archive_post",
         "parameters": [
           {
@@ -4261,7 +4261,7 @@
           "admin"
         ],
         "summary": "Gen Job Content",
-        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside a picture\ninstead (the record's `thumb`) \u2014 a consumer that cannot reach Authelia has\nno other way to one. Radiance's own video content takes the same param\nfor its first frame. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside the file instead\n(the record's `thumb`) \u2014 a consumer that cannot reach Authelia has no other\nway to one. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
         "operationId": "gen_job_content_api_gen_jobs__jid__content_get",
         "parameters": [
           {
@@ -4338,7 +4338,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+            "description": "The artifact's bytes \u2014 or its thumb's with `?variant=thumbnail` \u2014 inline; the media type is the file's own.",
             "content": {
               "image/png": {
                 "schema": {
@@ -4409,7 +4409,7 @@
             }
           },
           "404": {
-            "description": "No such job, or one with no artifact.",
+            "description": "No such job, or one with no artifact (no thumb, for `variant=thumbnail`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4419,7 +4419,7 @@
             }
           },
           "410": {
-            "description": "The job's artifact is gone from disk for good \u2014 not a server fault, not a retry.",
+            "description": "The job's file is gone from disk for good \u2014 not a server fault, not a retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5421,7 +5421,7 @@
           "machine"
         ],
         "summary": "Machine Job Content",
-        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside a picture\ninstead (the record's `thumb`) \u2014 a consumer that cannot reach Authelia has\nno other way to one. Radiance's own video content takes the same param\nfor its first frame. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
+        "description": "The artifact bytes (image or video \u2014 one endpoint, as settled). The\nmachine surface re-exposes this under /machine/gen/* behind the bearer\nkey \u2014 the machine consumer's ONLY byte path (the record's /gen/... URL is\nthe browser twin, behind Authelia). Served inline (no Content-\nDisposition): the UI displays via the /gen/ static twin, and a machine\nconsumer takes the bytes regardless of the header. 404 also answers a job\noutside the caller's namespace (never 403 \u2014 no existence leak).\n\n`?variant=thumbnail` answers the small webp stored beside the file instead\n(the record's `thumb`) \u2014 a consumer that cannot reach Authelia has no other\nway to one. `variant` is one of GEN_CONTENT_VARIANTS.\n\nThe job's door answers first: an invalid variant on a job the caller\ncannot see is that job's 404, not a 400 (no leak, one shape).",
         "operationId": "machine_job_content_machine_gen_jobs__jid__content_get",
         "parameters": [
           {
@@ -5466,7 +5466,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+            "description": "The artifact's bytes \u2014 or its thumb's with `?variant=thumbnail` \u2014 inline; the media type is the file's own.",
             "content": {
               "image/png": {
                 "schema": {
@@ -5537,7 +5537,7 @@
             }
           },
           "404": {
-            "description": "No such job, or one with no artifact.",
+            "description": "No such job, or one with no artifact (no thumb, for `variant=thumbnail`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5547,7 +5547,7 @@
             }
           },
           "410": {
-            "description": "The job's artifact is gone from disk for good \u2014 not a server fault, not a retry.",
+            "description": "The job's file is gone from disk for good \u2014 not a server fault, not a retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7417,7 +7417,7 @@
           "size"
         ],
         "title": "GenMedia",
-        "description": "A stored file (an artifact, an edit's source, a conditioning part).\n\n`thumb` is the small webp written beside a PICTURE (an artifact, a source\npicture, a mask, a conditioning frame) \u2014 what the gallery loads instead of the\nmulti-MiB original; absent for a clip, and for a picture stored before\nthumbs existed whose backfill hasn't reached it yet."
+        "description": "A stored file (an artifact, an edit's source, a conditioning part).\n\n`thumb` is the small webp written beside it \u2014 what the gallery loads instead\nof the multi-MiB original. A video artifact's is shrunk from radiance's first\nframe; a picture stored before thumbs existed may still be waiting for the\nbackfill."
       },
       "GenModelInfo": {
         "properties": {

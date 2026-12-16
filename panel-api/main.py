@@ -5131,8 +5131,8 @@ def gen_jobs_remove(body: GenBatchBody, _admin: Optional[str] = Depends(require_
 )
 def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require_admin)) -> FileResponse:
     """Batch download: the selected jobs' artifacts in one ZIP (stored, not
-    deflated — PNG/MP4 are already compressed) plus a prompts.txt manifest; an
-    edit's source pictures ride along. No size cap (the selection is explicit;
+    deflated — PNG/MP4 are already compressed) plus a prompts.txt manifest; the
+    job's stored inputs ride along. No size cap (the selection is explicit;
     the store bounds it); files gone from disk are skipped; nothing to pack is
     a 404."""
     ids = list(dict.fromkeys(body.ids))
@@ -5176,7 +5176,7 @@ def gen_jobs_archive(body: GenBatchBody, _admin: Optional[str] = Depends(require
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
             for _j, path in files:
                 zf.write(path, arcname=path.name)
-            # an edit's sources ride along (job-…-in0/-mask names tie them to
+            # the job's inputs ride along (job-…-in0/-mask names tie them to
             # the result)
             for path in extra:
                 zf.write(path, arcname=path.name)
@@ -5245,10 +5245,9 @@ def gen_job_content(
     consumer takes the bytes regardless of the header. 404 also answers a job
     outside the caller's namespace (never 403 — no existence leak).
 
-    `?variant=thumbnail` answers the small webp stored beside a picture
-    instead (the record's `thumb`) — a consumer that cannot reach Authelia has
-    no other way to one. Radiance's own video content takes the same param
-    for its first frame. `variant` is one of GEN_CONTENT_VARIANTS.
+    `?variant=thumbnail` answers the small webp stored beside the file instead
+    (the record's `thumb`) — a consumer that cannot reach Authelia has no other
+    way to one. `variant` is one of GEN_CONTENT_VARIANTS.
 
     The job's door answers first: an invalid variant on a job the caller
     cannot see is that job's 404, not a 400 (no leak, one shape)."""

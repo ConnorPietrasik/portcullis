@@ -77,11 +77,13 @@ def not_found(description: str) -> dict[int, dict[str, object]]:
 
 
 JOB_NOT_FOUND: dict[int, dict[str, object]] = not_found("No such job.")
-ARTIFACT_NOT_FOUND: dict[int, dict[str, object]] = not_found("No such job, or one with no artifact.")
+ARTIFACT_NOT_FOUND: dict[int, dict[str, object]] = not_found(
+    "No such job, or one with no artifact (no thumb, for `variant=thumbnail`)."
+)
 
 # The artifact path only: the record still answers 200.
 ARTIFACT_GONE: dict[int, dict[str, object]] = {
-    410: {"model": Detail, "description": "The job's artifact is gone from disk for good — not a server fault, not a retry."},
+    410: {"model": Detail, "description": "The job's file is gone from disk for good — not a server fault, not a retry."},
 }
 
 # The two gen polls only — a route that does not conditional-respond must not carry it.
@@ -444,10 +446,10 @@ ModelKind = Literal["llm", "image", "video"]  # gen_jobs.KIND_DIRS, from the /mo
 class GenMedia(Contract):
     """A stored file (an artifact, an edit's source, a conditioning part).
 
-    `thumb` is the small webp written beside a PICTURE (an artifact, a source
-    picture, a mask, a conditioning frame) — what the gallery loads instead of the
-    multi-MiB original; absent for a clip, and for a picture stored before
-    thumbs existed whose backfill hasn't reached it yet."""
+    `thumb` is the small webp written beside it — what the gallery loads instead
+    of the multi-MiB original. A video artifact's is shrunk from radiance's first
+    frame; a picture stored before thumbs existed may still be waiting for the
+    backfill."""
 
     url: str  # the /gen/ static twin (panel-web's allowlisted location)
     mime: str
@@ -809,7 +811,7 @@ _ARTIFACT_BINARY = {"schema": {"type": "string", "format": "binary"}}
 
 ARTIFACT_BYTES = {
     200: {
-        "description": "The artifact's bytes, inline; the media type is the artifact's own.",
+        "description": "The artifact's bytes — or its thumb's with `?variant=thumbnail` — inline; the media type is the file's own.",
         "content": {
             media: _ARTIFACT_BINARY
             for media in (
