@@ -3,7 +3,7 @@
 // only renders and asks; every mutation re-derives the whole view from the
 // response (assigned = the ledger's intent, holding = the live truth).
 import { Fragment, useState } from 'react'
-import { api } from '../api'
+import { api, Unauthorized } from '../api'
 import { usePoll } from '../usePoll'
 import { DashboardLink, Meter } from '../ui'
 import { mem, num } from '../fmt'
@@ -128,7 +128,7 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
       const next = await fn()
       if (next) pool.adopt(next)
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     }
     setBusy(null)
   }

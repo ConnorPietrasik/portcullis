@@ -24,7 +24,7 @@
 // settings) or an exact model name; the server resolves it.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Tab } from '../App'
-import { api, download, NotFound } from '../api'
+import { api, download, NotFound, Unauthorized, unauthorized, sessionBack } from '../api'
 import { usePoll } from '../usePoll'
 import MaskEditor from './MaskEditor'
 import type { Painted } from './MaskEditor'
@@ -599,6 +599,8 @@ function readSource(file: File, mask: boolean): Promise<Source> {
  *  rather than queueing an edit with a missing picture. */
 async function fetchSource(url: string, mask: boolean, mime?: string): Promise<Source> {
   const r = await fetch(url)
+  if (r.status === 401) return unauthorized(r)
+  sessionBack() // any non-401 answer proves the session is alive — banner down
   if (!r.ok) throw new Error(`${url}: ${r.status}`)
   const blob = await r.blob()
   const name = url.split('/').pop() ?? 'picture'
@@ -1140,7 +1142,7 @@ function Composer({
       say(id ? `queued ${shortId(id)}` : 'queued')
       ta.current?.focus()
     } catch (e) {
-      setErr(String(e instanceof Error ? e.message : e))
+      if (!(e instanceof Unauthorized)) setErr(String(e instanceof Error ? e.message : e))
     }
   }
 
@@ -2624,7 +2626,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
       onClose()
       return true
     } catch (e) {
-      setErr(String(e instanceof Error ? e.message : e))
+      if (!(e instanceof Unauthorized)) setErr(String(e instanceof Error ? e.message : e))
       return false
     } finally {
       setSaving(false)
@@ -3302,7 +3304,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       poll.refresh()
       return true
     } catch (e) {
-      setNote(String(e instanceof Error ? e.message : e))
+      if (!(e instanceof Unauthorized)) setNote(String(e instanceof Error ? e.message : e))
       return false
     } finally {
       setBusy(null)
@@ -3430,12 +3432,19 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
     const refs = stored.map(s => fetchSource(s.url, false, s.mime))
     const mask = j.edit?.mask ? [fetchSource(j.edit.mask.url, true, j.edit.mask.mime)] : []
     if (refs.length + mask.length) {
-      void Promise.all([...refs, ...mask])
-        .then(setSrcs)
-        .catch(e => {
-          setSrcs([])
-          setNote(`remix: media it read is gone (${e instanceof Error ? e.message : String(e)}) — attach it again to repeat the job`)
-        })
+      // allSettled: a dead session fails every fetch at once — Promise.all
+      // would leave the rest of the rejections unhandled
+      void Promise.allSettled([...refs, ...mask]).then(rs => {
+        const rejected = rs.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+        setSrcs(rejected.length ? [] : rs.flatMap(r => (r.status === 'fulfilled' ? [r.value] : [])))
+        // a dead session gets the app's sign-in banner — but a real failure
+        // mixed in with it (an artifact GC'd mid-session) still gets said
+        const why = rejected.map(r => r.reason).find(r => !(r instanceof Unauthorized))
+        if (!why) return
+        setNote(
+          `remix: media it read is gone (${why instanceof Error ? why.message : String(why)}) — attach it again to repeat the job`,
+        )
+      })
     } else {
       setSrcs([])
     }
@@ -3460,7 +3469,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       .then(loadRemix)
       .catch(e => {
         setOpen(null)
-        setNote(`remix: ${e instanceof Error ? e.message : String(e)}`)
+        if (!(e instanceof Unauthorized)) setNote(`remix: ${e instanceof Error ? e.message : String(e)}`)
       })
   }
 

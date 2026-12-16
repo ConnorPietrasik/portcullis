@@ -16,7 +16,7 @@
 // history.ts) so every panel here has a past, not just a number.
 
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, Unauthorized } from '../api'
 import { usePoll } from '../usePoll'
 import { useHistory, seriesOf, tail } from '../history'
 import type { Sample } from '../history'
@@ -148,10 +148,11 @@ export default function Overview({ intervalMs }: { intervalMs: number }) {
     const gitError = prev.data?.git_error ?? null
     const msg =
       'run the stack update now?\n\n' +
-      (prev.data == null || prev.error != null
-        ? // The preview poll failed (or never succeeded) — don't claim a
-          // clean preview the API could not confirm; the action re-checks
-          // the clone itself (dirty skips, unreadable status refuses).
+      (prev.data == null || prev.error != null || prev.signedOut
+        ? // The preview poll failed (or never succeeded, or is parked on a
+          // dead session holding stale data) — don't claim a clean preview
+          // the API could not confirm; the action re-checks the clone itself
+          // (dirty skips, unreadable status refuses).
           'the pending-changes preview could not be read just now — the update still re-checks the clone (a dirty one skips, an unreadable status refuses)\n\n'
         : majors.length > 0
           ? `MAJOR changes pending:\n${majors.map((m) => `  ${m.kind} ${m.name}: ${m.old} → ${m.new}`).join('\n')}\n\n`
@@ -168,7 +169,7 @@ export default function Overview({ intervalMs }: { intervalMs: number }) {
       if (!r.ok) window.alert(r.stderr || r.stdout)
       await upd.refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     } finally {
       setUpdBusy(false)
     }
@@ -182,7 +183,7 @@ export default function Overview({ intervalMs }: { intervalMs: number }) {
       if (!r.ok) window.alert(r.stderr || r.stdout)
       await upd.refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     } finally {
       setUpdBusy(false)
     }

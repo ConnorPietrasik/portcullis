@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, Unauthorized } from '../api'
 import { usePoll } from '../usePoll'
 import type { ActionResult, LLMSettings, UpdateReport } from '../types'
 
@@ -70,7 +70,7 @@ function AutoUpdateCard({ intervalMs }: { intervalMs: number }) {
       if (!r.ok) window.alert(r.stderr || r.stdout)
       await refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     } finally {
       setBusy(false)
     }
@@ -139,7 +139,7 @@ function LLMRouterCard({ intervalMs }: { intervalMs: number }) {
       await api('/settings/llm', { method: 'PUT', body: JSON.stringify({ order }) })
       await refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     }
     setSaving(false)
   }

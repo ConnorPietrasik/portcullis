@@ -14,6 +14,68 @@ export class NotModified extends Error {}
  *  from a blip without parsing the message (the Gen modal's gone-state). */
 export class NotFound extends Error {}
 
+/** The 401 — usually the Authelia session behind the tab is gone: forward-auth
+ *  answers a FETCH with a bare 401 (a fetch cannot follow the portal redirect
+ *  the way a navigation does), so one expiry fails every poll of the view you
+ *  are on at once. The app subscribes with onSignedOut and shows a banner over
+ *  the top — the polls' copies of it go there instead of per-view.
+ *  panel-api's own 401s (bad X-Panel-Token, missing Remote-User) arrive here
+ *  too — their JSON detail names the real cause, so the banner shows it
+ *  instead of guessing. Deliberately not automatic: reloading on any 401
+ *  would turn a broken X-Panel-Token into a reload loop. */
+export class Unauthorized extends Error {}
+
+const signedOutListeners = new Set<(message: string | null) => void>()
+let sessionDead = false
+
+/** Register the sign-in handler; the return value unsubscribes. The handler
+ *  gets null when a request succeeds again — the session is back. */
+export function onSignedOut(fn: (message: string | null) => void): () => void {
+  signedOutListeners.add(fn)
+  return () => {
+    signedOutListeners.delete(fn)
+  }
+}
+
+function notify(message: string | null): void {
+  for (const fn of [...signedOutListeners]) {
+    try {
+      fn(message)
+    } catch {
+      // a broken listener must not change what this call does
+    }
+  }
+}
+
+/** Any answer that is not a 401 got through the gate — the session is alive,
+ *  however it got back (re-authed in another tab, the portal re-opened). The
+ *  banner comes down on the first such answer from ANYWHERE in the app — a
+ *  poll, a mutation, a remix-media fetch — not only from a poll recovering. */
+export function sessionBack(): void {
+  if (!sessionDead) return
+  sessionDead = false
+  notify(null)
+}
+
+/** The 401's body holds the cause when there is one to hold: panel-api answers
+ *  with a JSON detail; Authelia's carries nothing readable (HTML at best,
+ *  which is not a message). */
+export async function unauthorized(res: Response): Promise<never> {
+  const body = await res.text().catch(() => '')
+  let detail = ''
+  try {
+    const d = JSON.parse(body)?.detail
+    if (typeof d === 'string') detail = d
+  } catch {
+    // not the JSON envelope — nothing readable in it
+  }
+  const status = [res.status, res.statusText].filter(Boolean).join(' ')
+  const message = detail ? `${status}: ${detail}` : `${status}: sign-in required`
+  sessionDead = true
+  notify(message)
+  throw new Unauthorized(message)
+}
+
 /** The message inside a refusal body. FastAPI answers 400 as
  *  `{"detail": "..."}`, and the message is the whole point of the reply — showing
  *  the envelope around it hides the one part that says what to fix. A 422's
@@ -35,11 +97,13 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })
+  if (res.status !== 401) sessionBack() // auth passed whatever the outcome
   if (res.status === 304) throw new NotModified()
   if (res.status === 404) {
     const body = await res.text().catch(() => '')
     throw new NotFound(`404 ${res.statusText}${body ? ` — ${detailOf(body).slice(0, 300)}` : ''}`)
   }
+  if (res.status === 401) return unauthorized(res)
   if (!res.ok) {
     const body = await res.text().catch(() => '')
     const detail = detailOf(body)
@@ -61,6 +125,8 @@ export async function download(path: string, body: unknown, fallbackName = 'down
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+  if (res.status !== 401) sessionBack()
+  if (res.status === 401) return unauthorized(res)
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`${res.status} ${res.statusText}${text ? ` — ${detailOf(text).slice(0, 300)}` : ''}`)

@@ -7,7 +7,7 @@
 // history. The registry stays the only whitelist: this view renders what
 // `panel-do --list` reports and posts to `/api/action/<name>`, nothing else.
 import { useEffect, useMemo, useState } from 'react'
-import { api } from '../api'
+import { api, Unauthorized } from '../api'
 import { usePoll } from '../usePoll'
 import { ConfirmModal } from '../ui'
 import { CopyBtn } from '../ui'
@@ -156,6 +156,12 @@ export default function Actions({ intervalMs }: { intervalMs: number }) {
     try {
       res = await api<ActionResult>(`/action/${a.name}`, { method: 'POST', body: JSON.stringify({ args: argv }) })
     } catch (e) {
+      // a dead session is the app banner's business, not a failed run — the
+      // pending entry goes away instead of logging a 401 the banner already said
+      if (e instanceof Unauthorized) {
+        setRuns(rs => rs.filter(r => r.key !== key))
+        return
+      }
       res = { ok: false, exit_code: -1, stdout: '', stderr: String(e) }
     }
     setRuns(rs =>
@@ -169,7 +175,9 @@ export default function Actions({ intervalMs }: { intervalMs: number }) {
   const current = runs.find(r => r.key === shown) ?? runs[0] ?? null
 
   if (reg.error) return <div className="banner err">actions: {reg.error}</div>
-  if (!reg.data) return <div className="banner">loading…</div>
+  // not a plain "loading…" while parked on a dead session — the app banner says
+  // why, and this view loads itself once the session is back (probe chain)
+  if (!reg.data) return <div className="banner">{reg.signedOut ? 'waiting for sign-in…' : 'loading…'}</div>
 
   return (
     <div className="acts">

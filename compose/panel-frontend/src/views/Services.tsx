@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api } from '../api'
+import { api, Unauthorized } from '../api'
 import { usePoll } from '../usePoll'
 import { DashboardLink } from '../ui'
 import type { ActionResult, ContainerInfo, StackService } from '../types'
@@ -80,7 +80,7 @@ export default function Services({ intervalMs }: { intervalMs: number }) {
       }
       await refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     }
   }
 
@@ -105,7 +105,7 @@ export default function Services({ intervalMs }: { intervalMs: number }) {
       await refresh()
       await svcs.refresh()
     } catch (e) {
-      window.alert(String(e))
+      if (!(e instanceof Unauthorized)) window.alert(String(e))
     }
   }
 

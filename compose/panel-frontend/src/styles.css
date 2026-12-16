@@ -158,6 +158,13 @@ footer {
   color: var(--red);
 }
 
+/* a banner's action (sign in again, reload) sits in its sentence, not on a line
+   of its own at full control height */
+.banner-act {
+  margin-left: 6px;
+  padding: 2px 10px;
+}
+
 .badge {
   display: inline-block;
   border-radius: 999px;
