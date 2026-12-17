@@ -1551,6 +1551,218 @@ def test_create_refuses_only_an_EXPLICIT_autotag(create_world, monkeypatch):
     assert main.gen_job_create(main.GenJobBody(model="V", prompt="a fox"), "admin")["autotag"] is None
 
 
+@pytest.fixture
+def sweep_world(tmp_path, monkeypatch):
+    """The sweep's world: two image models on seats of DIFFERENT bounds and
+    image caps (so a shared-frame resolution has something to choose between),
+    a video model (never in a sweep's set) and a tmp store — the fan-out runs
+    through the real create door."""
+    monkeypatch.setattr(g, "JOBS_PATH", tmp_path / "gen-jobs.json")
+    monkeypatch.setattr(g, "LOCK_PATH", tmp_path / "gen-jobs.lock")
+    monkeypatch.setattr(g, "SETTINGS_PATH", tmp_path / "gen-settings.json")
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {}})
+    monkeypatch.setattr(main, "GEN_ARTIFACT_DIR", tmp_path / "art")
+    slots = {
+        "s1": {
+            "name": "s1", "display": "S1", "cards": 1, "running": True, "ip": "172.17.0.9",
+            "models": {"M": "image", "V": "video"}, "paths": {}, "mlens": {"M": 8000, "V": 8000},
+            "max_px": {"M": 4194304, "V": 4194304},
+        },
+        "s2": {
+            "name": "s2", "display": "S2", "cards": 2, "running": True, "ip": "172.17.0.10",
+            "models": {"N": "image"}, "paths": {}, "mlens": {"N": 16000}, "max_px": {"N": 2097152},
+        },
+    }
+    target = {"ok": True, "instance": "gpu-writer", "model": "Writer", "running": False, "ip": "", "reason": ""}
+    monkeypatch.setattr(
+        main, "_gen_world",
+        lambda: {"slots": slots, "instances": {}, "enhance_target": target, "autotag_target": target},
+    )
+    g.save_settings(_settings())
+    return slots
+
+
+def _png_data_url(w: int, h: int) -> str:
+    """A data: URL whose header reads (w, h) — the frame resolutions read the
+    header only, so the pixels behind it are never decoded."""
+    import struct
+
+    head = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h) + b"\0" * 13
+    return "data:image/png;base64," + base64.b64encode(head).decode()
+
+
+def test_sweep_fans_out_over_every_image_model(sweep_world):
+    """Empty `models` = every kind=="image" model, `shots` samples each, MODEL
+    MAJOR (a model's samples sit together in the queue); the video model is not
+    in the set, and every record carries the one fan-out it belongs to."""
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox"), "admin")
+    assert (out["models"], out["shots"]) == (["M", "N"], 2)
+    assert [r["model"] for r in out["results"]] == ["M", "M", "N", "N"]
+    assert all(r["ok"] for r in out["results"])
+    blocks = [r["job"]["sweep"] for r in out["results"]]
+    assert {b["id"] for b in blocks} == {out["sweep"]}  # one fan-out, one id
+    assert [b["idx"] for b in blocks] == [1, 2, 3, 4]
+    assert (blocks[0]["models"], blocks[0]["shots"], blocks[0]["n"]) == (["M", "N"], 2, 4)
+    # and it is the STORED record that carries it (the card projects from there)
+    assert g.get_job(out["results"][0]["job"]["id"])["sweep"]["id"] == out["sweep"]
+
+
+def test_sweep_takes_the_models_it_is_asked_for(sweep_world):
+    """An explicit list is trimmed and de-duplicated, in the asked order; a
+    video model and an unknown name are refusals, not skipped rows."""
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", models=[" N ", "N", "M"], shots=1), "admin")
+    assert out["models"] == ["N", "M"] and len(out["results"]) == 2
+    for body, want in [
+        (main.GenSweepBody(prompt="a fox", models=["V"]), "video model"),
+        (main.GenSweepBody(prompt="a fox", models=["Q"]), "unknown model"),
+    ]:
+        with pytest.raises(HTTPException) as e:
+            main.gen_sweep(body, "admin")
+        assert e.value.status_code == 400 and want in e.value.detail
+
+
+def test_sweep_refuses_once_what_every_row_would(sweep_world):
+    """The refusals that would be identical on every row — an empty prompt, a
+    mode, a clip, a bad tag, a shots of 0, too many pictures, a mask without
+    its picture, a bad params.size — answer as one 400 instead of a sweep of
+    them. The fan-out itself is UNCAPPED, like the create path it is: `shots`
+    is a count, not something to police."""
+    for body, want in [
+        (main.GenSweepBody(prompt="   "), "prompt is required"),
+        (main.GenSweepBody(prompt="a fox", mode="i2v"), "conditions a video"),
+        (main.GenSweepBody(prompt="a fox", clips=["data:video/mp4;base64,AAAA"]), "video model"),
+        (main.GenSweepBody(prompt="a fox", tags=["x" * 40]), "not a tag name"),
+        (main.GenSweepBody(prompt="a fox", shots=0), "shots"),
+        (main.GenSweepBody(prompt="a fox", shots=-3), "shots"),
+        (main.GenSweepBody(prompt="a fox", images=[_png_data_url(64, 64)] * 11), "at most 10"),
+        (main.GenSweepBody(prompt="a fox", mask=_png_data_url(64, 64)), "mask belongs to the first picture"),
+        (main.GenSweepBody(prompt="a fox", params={"size": "abc"}), "params.size"),
+        (main.GenSweepBody(prompt="a fox", params={"size": "fit"}), "needs a source picture"),
+        (
+            main.GenSweepBody(
+                prompt="a fox", images=[_png_data_url(64, 64)], mask=_png_data_url(64, 64), params={"size": "fit"}
+            ),
+            "don't mix",
+        ),
+        (
+            main.GenSweepBody(
+                prompt="a fox",
+                images=["data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\njunk").decode()],
+                params={"size": "fit"},
+            ),
+            "cannot be read from its header",
+        ),
+    ]:
+        with pytest.raises(HTTPException) as e:
+            main.gen_sweep(body, "admin")
+        assert e.value.status_code == 400 and want in e.value.detail
+
+
+def test_a_sweep_is_as_big_as_asked(sweep_world):
+    """No ceiling on the fan-out: 8 samples of 2 models is 16 ordinary jobs, in
+    the plan's order, with the plan's count on every record."""
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", shots=8), "admin")
+    assert len(out["results"]) == 16
+    assert [r["job"]["sweep"]["idx"] for r in out["results"]] == list(range(1, 17))
+    assert {r["job"]["sweep"]["n"] for r in out["results"]} == {16}
+    assert len(g.load_jobs()["order"]) == 16
+
+
+def test_sweep_answers_a_refused_model_as_a_row(sweep_world, monkeypatch):
+    """One awkward model does not cancel the sweep: the model radiance says
+    reads no pictures answers as a row while the rest queue — and a sweep that
+    queued NOTHING is a 400, not a 201 of empty rows."""
+    monkeypatch.setattr(g, "load_caps", lambda: {"models": {"N": {"edits": False, "path": "", "at": 0.0}}})
+    pic = _png_data_url(1024, 768)
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic]), "admin")
+    assert [(r["model"], r["ok"]) for r in out["results"]] == [("M", True), ("M", True), ("N", False), ("N", False)]
+    assert "reads no pictures" in out["results"][2]["error"]
+    assert len(g.load_jobs()["order"]) == 2  # the refused rows cost no record
+    with pytest.raises(HTTPException) as none:
+        main.gen_sweep(main.GenSweepBody(prompt="a fox", models=["N"], images=[pic]), "admin")
+    assert none.value.status_code == 400 and "reads no pictures" in none.value.detail
+
+
+def test_sweep_resolves_the_frame_once_for_all_of_them(sweep_world):
+    """A typed size is the comparable case and rides as typed. An absent one is
+    resolved ONCE against the seat and the image cap the SELECTED models share
+    (the smallest longest pass here, 8000; the smallest max_px, 2 MP) — a
+    per-model fit would hand N the roomier frame and answer "which size"."""
+    typed = main.gen_sweep(main.GenSweepBody(prompt="a fox", params={"size": "1024x1024"}), "admin")
+    assert {r["job"]["params"]["size"] for r in typed["results"]} == {"1024x1024"}
+    pic = _png_data_url(4032, 3024)  # past every model's own cap: the fit answers
+    fitted = main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic]), "admin")
+    sizes = {r["job"]["params"]["size"] for r in fitted["results"]}
+    assert len(sizes) == 1, sizes
+    want = g.fit_size((4032, 3024), 8000, 1, 2097152)
+    assert sizes == {f"{want[0]}x{want[1]}"}
+
+
+def test_sweep_fit_is_the_largest_shared_frame(sweep_world):
+    """A typed "fit" prices the frame the way create's does — the LARGEST frame
+    the shared longest pass takes at the source's aspect — not the edit
+    default's "source when it fits": a small source comes back UP, the same on
+    every row."""
+    pic = _png_data_url(512, 384)  # fits both seats: the edit default would keep it
+    want = g.fit_size((512, 384), 8000, 1, 2097152)  # refs=1: the source rides the pass, as create's fit does
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic], params={"size": "fit"}), "admin")
+    assert all(r["ok"] for r in out["results"])
+    assert {r["job"]["params"]["size"] for r in out["results"]} == {f"{want[0]}x{want[1]}"}
+    assert want[0] > 512  # up, not the source's own size
+
+
+def test_sweep_fit_refuses_once_against_the_shared_figures(sweep_world):
+    """The fit's two refusals — create answers them per model — answer ONCE
+    here, against the shared figures: the pictures' reference rows leave the
+    shared pass no frame, and no selected model is bounded anywhere."""
+    pic = _png_data_url(512, 384)
+    with pytest.raises(HTTPException) as e:
+        main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic, pic], params={"size": "fit"}), "admin")
+    assert e.value.status_code == 400 and "leave no frame" in e.value.detail
+    for s in sweep_world.values():
+        s["mlens"] = {}
+    with pytest.raises(HTTPException) as e:
+        main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic], params={"size": "fit"}), "admin")
+    assert e.value.status_code == 400 and "no selected model is bounded" in e.value.detail
+
+
+def test_a_machine_sweep_lands_in_the_machines_namespace(sweep_world):
+    """The same handler over the machine key: its rows are its own jobs
+    (job_visible), like any create from that door."""
+    out = main.machine_sweep(main.GenSweepBody(prompt="a fox", shots=1), "machine")
+    assert {r["job"]["user"] for r in out["results"]} == {"machine"}
+
+
+def test_a_masked_sweep_never_resizes(sweep_world):
+    """A masked edit's frame is its source's own — the canvas is 1:1 — so the
+    sweep resolves no shared frame for it: a source no seat takes fails the
+    rows exactly as the create door fails it, where a maskless sweep fits the
+    same source down."""
+    pic = _png_data_url(2048, 1536)  # a 17144-row pass: past both seats
+    with pytest.raises(HTTPException) as e:
+        main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic], mask=pic), "admin")
+    assert e.value.status_code == 400
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", images=[pic]), "admin")
+    assert all(r["ok"] for r in out["results"])
+    assert {r["job"]["params"]["size"] for r in out["results"]} != {"2048x1536"}
+
+
+def test_a_row_that_is_not_a_refusal_is_still_a_row(sweep_world, monkeypatch):
+    """A fault on one row that is not a refusal (a write that failed) answers
+    as a row too: a 500 mid-fan-out would strand its queued rows un-audited."""
+    real = main._gen_create
+
+    def boom(body, who=None, sweep=None):
+        if body.model == "N":
+            raise OSError("disk full")
+        return real(body, who, sweep)
+
+    monkeypatch.setattr(main, "_gen_create", boom)
+    out = main.gen_sweep(main.GenSweepBody(prompt="a fox", shots=1), "admin")
+    assert [(r["model"], r["ok"]) for r in out["results"]] == [("M", True), ("N", False)]
+    assert "OSError" in out["results"][1]["error"] and "disk full" in out["results"][1]["error"]
+
+
 def test_the_batch_mark_is_per_id_and_requeues_the_pass(gen_store):
     """Marking is the only way an old picture is tagged, and it works whatever
     the settings say: pending, the previous failure cleared, per-id answers."""

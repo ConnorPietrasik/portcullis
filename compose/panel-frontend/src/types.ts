@@ -362,6 +362,21 @@ export interface GenJob {
   /** the auto-tag post-pass over this picture (null = never marked: a record
    *  that predates the feature, or one created while auto-tagging was off) */
   autotag?: GenAutotag | null
+  /** the image-model sweep this record is one row of (null = queued on its
+   *  own). `n` is the PLAN's count, so a model the door refused leaves a gap */
+  sweep?: GenSweep | null
+}
+
+/** One fan-out of the same prompt over every image model (POST /gen/sweep).
+ *  The rows are ordinary jobs; this is only what ties them together — the
+ *  gallery's chip and the `sweep:` qualifier. */
+export interface GenSweep {
+  id: string
+  models: string[]
+  shots: number
+  /** 1-based position in the fan-out, model major */
+  idx: number
+  n: number
 }
 
 /** The auto-tag pass over a finished picture — curation, not run state: the

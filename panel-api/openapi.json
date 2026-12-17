@@ -3370,6 +3370,151 @@
         }
       }
     },
+    "/api/gen/sweep": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Gen Sweep",
+        "description": "The image-model sweep: ONE prompt, every image model, `shots` samples\neach \u2014 which model a prompt suits. There is no sweep state and no engine\npath: this is the create path called once per (model, shot), so a single\njob's refusals are a row's here, the engine's own admission parks them (one\nmodel in flight per slot, so a model's samples spread over the slots and\neach slot swaps its entry once per model) and the machine door gets the same\nhandler over its own key.\n\nWhat makes the comparison honest is the FRAME. A typed `params.size` goes to\nevery model as typed; one that is absent or \"fit\" is resolved ONCE, against\nthe seat and the image cap the SELECTED models share \u2014 a per-model fit would\nhand the roomiest model a bigger frame and answer \"which size\" rather than\n\"which model\". With no pictures and no typed size there is no aspect to fit,\nso the size stays unset and each model draws its own default.\n\nPer-model refusals (a model that reads no pictures, a pass no seat takes) are\nROWS, not a 400: one awkward model does not cancel the sweep. Nothing at all\ncreated is a 400 \u2014 a sweep that queued nothing is not a 201.\n\nNO CAP on the fan-out, for the reason the create path and the batches have\nnone: the ask is the operator's, the queue is uncapped, the admission parks\nwhat the cards cannot take and the store's trim bounds the history. `shots`\nis validated as \"at least 1\" and nothing else.",
+        "operationId": "gen_sweep_api_gen_sweep_post",
+        "parameters": [
+          {
+            "name": "x-panel-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Panel-Token"
+            }
+          },
+          {
+            "name": "remote-user",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-User"
+            }
+          },
+          {
+            "name": "remote-groups",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Remote-Groups"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenSweepBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Gen Sweep Api Gen Sweep Post",
+                  "$ref": "#/components/schemas/GenSweepResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a bad or absent X-Panel-Token, or no Remote-User (forward-auth never ran).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but not in `admins`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/gen/jobs/{jid}": {
       "get": {
         "tags": [
@@ -5237,6 +5382,119 @@
         }
       }
     },
+    "/machine/gen/sweep": {
+      "post": {
+        "tags": [
+          "machine"
+        ],
+        "summary": "Machine Sweep",
+        "description": "The image-model sweep: ONE prompt, every image model, `shots` samples\neach \u2014 which model a prompt suits. There is no sweep state and no engine\npath: this is the create path called once per (model, shot), so a single\njob's refusals are a row's here, the engine's own admission parks them (one\nmodel in flight per slot, so a model's samples spread over the slots and\neach slot swaps its entry once per model) and the machine door gets the same\nhandler over its own key.\n\nWhat makes the comparison honest is the FRAME. A typed `params.size` goes to\nevery model as typed; one that is absent or \"fit\" is resolved ONCE, against\nthe seat and the image cap the SELECTED models share \u2014 a per-model fit would\nhand the roomiest model a bigger frame and answer \"which size\" rather than\n\"which model\". With no pictures and no typed size there is no aspect to fit,\nso the size stays unset and each model draws its own default.\n\nPer-model refusals (a model that reads no pictures, a pass no seat takes) are\nROWS, not a 400: one awkward model does not cancel the sweep. Nothing at all\ncreated is a 400 \u2014 a sweep that queued nothing is not a 201.\n\nNO CAP on the fan-out, for the reason the create path and the batches have\nnone: the ask is the operator's, the queue is uncapped, the admission parks\nwhat the cards cannot take and the store's trim bounds the history. `shots`\nis validated as \"at least 1\" and nothing else.",
+        "operationId": "machine_sweep_machine_gen_sweep_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenSweepBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Machine Sweep Machine Gen Sweep Post",
+                  "$ref": "#/components/schemas/GenSweepResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated: a wrong or absent Bearer LLM_API_KEY.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM_API_KEY not configured on the host \u2014 the fleet is not set up. Not a key fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was rejected \u2014 the detail says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A server fault behind the route \u2014 not the request's fault.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "panel-do or the instance answered something unusable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Detail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/machine/gen/jobs/{jid}": {
       "get": {
         "tags": [
@@ -6187,6 +6445,16 @@
               }
             ]
           },
+          "sweep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenSweep"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "eta_s": {
             "anyOf": [
               {
@@ -6981,6 +7249,16 @@
                 "type": "null"
               }
             ]
+          },
+          "sweep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenSweep"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -7362,6 +7640,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/GenAutotag"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sweep": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenSweep"
               },
               {
                 "type": "null"
@@ -8050,6 +8338,277 @@
           "busy"
         ],
         "title": "GenSlotStatus"
+      },
+      "GenSweep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "shots": {
+            "type": "integer",
+            "title": "Shots"
+          },
+          "idx": {
+            "type": "integer",
+            "title": "Idx"
+          },
+          "n": {
+            "type": "integer",
+            "title": "N"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "models",
+          "shots",
+          "idx",
+          "n"
+        ],
+        "title": "GenSweep",
+        "description": "The fan-out a record is one row of (`POST /api/gen/sweep`). `n` is the\nPLAN's job count (models \u00d7 shots), not the number that got created \u2014 a model\nthe door refused leaves a gap the gallery shows."
+      },
+      "GenSweepBody": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "Ignored by a sweep \u2014 its own `models` list decides.",
+            "default": ""
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "enhance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance"
+          },
+          "enhance_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enhance Variant"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params",
+            "description": "The model's knobs. Both classes take `size` (WIDTHxHEIGHT, e.g. 1344x768 \u2014 the string fit, the auto-fit, is an image edit's) and `seed` (integer \u2265 -1, -1 = random); a video job also takes `seconds` and `latent_upscale` (positive numbers \u2014 the model's own range is radiance's, and its refusal lands in the job record). A key the class doesn't take is a 400 naming the allowed set. On an edit, an omitted `size` defaults to the FIRST picture's size \u2014 or the fit when it outruns the seats or the model's largest image.",
+            "default": {}
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images",
+            "description": "The job's pictures, each a base64 `data:` URL with its mime declared png/jpeg/webp (the bytes' magic must be one of the three too; the stored format comes from the bytes, not the declaration): at most 10 pictures, 16 MiB and 64 MP each. What they MEAN is the model's class: on an image model they are an EDIT's sources (the job goes to /v1/images/edits), on a video model they are the `mode`'s conditioning (i2v takes 1, fl2v 2, ref2v 1\u20139, v2v 0\u20139).",
+            "default": []
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask",
+            "description": "The FIRST picture's mask, in the same `data:` URL shape \u2014 declared png/webp (a jpeg mask decodes fully opaque and would change nothing). An image model only, and it needs that picture sent with it; its size must be the first picture's EXACTLY (radiance compares the two, it does not resample)."
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode",
+            "description": "A video model's conditioning mode (one of `t2v`/`i2v`/`fl2v`/`ref2v`/`v2v`; absent = t2v, text to video). The rest read media: i2v/fl2v take the first/last frame from `images`, ref2v reference pictures, v2v reference pictures plus `clips`. Nothing conditions an image model \u2014 a mode but t2v there is refused."
+          },
+          "clips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Clips",
+            "description": "A v2v job's source clips as base64 `data:` URLs (mp4/webm, magic-checked; 32 MiB each, 1\u20133 clips). A video model only.",
+            "default": []
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit",
+            "description": "A mark that `params.size` came from a client's auto-fit \u2014 the LARGEST frame the longest pass takes at the first picture's aspect, the reference pictures' and the prompt's rows charged, clamped to the model's largest image when known. Ask for the frame itself by sending the string fit as `params.size` and the server computes it; this field is a CLAIM, honored only when the size sent IS that fit (then the record's `size_origin` is fit), so it carries no trust. An image edit only; ignored with a `mask`."
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "description": "Pin the job for the gallery: a saved record is spared the store's count trim (so its artifact never orphans into the age GC) and outlives it. Toggle it later on any job \u2014 POST /api/gen/jobs/save.",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "description": "Tag names for the gallery's filters \u2014 lowercase slugs (letters, digits and hyphens, \u226432; spaces fold to hyphens). Editable later through POST /api/gen/jobs/tags.",
+            "default": []
+          },
+          "autotag": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autotag",
+            "description": "Ask for the auto-tag post-pass: after the picture exists, a vision model SELECTS tags from the store's own vocabulary and the record carries them (plus `autotag.added`, which names what the pass contributed). Absent \u2192 the settings' default; images only \u2014 an explicit true on a video is a 400, and so is one whose target is misconfigured. Old pictures are never tagged unless they are MARKED (POST /api/gen/jobs/autotag)."
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models",
+            "description": "The image models to sweep, by exact name \u2014 empty = every model of kind `image` the gen slots host. A video model is never in the set (naming one is a 400, not a skipped row).",
+            "default": []
+          },
+          "shots": {
+            "type": "integer",
+            "title": "Shots",
+            "description": "Samples per model (\u2265 1): one render cannot tell a weak model from an unlucky seed. NO CAP, like the create path this fans out of \u2014 the queue is uncapped and the admission parks what the cards cannot take. Seeds are NOT aligned across models (a seed reproduces within one model's latent space only), so `params.seed` is sent to every row as typed \u2014 unset is the fair default.",
+            "default": 2
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "title": "GenSweepBody",
+        "description": "One job's payload, fanned out. Everything a single create takes is here\n(the prompt, the frame, the pictures, the curation) \u2014 the model is the one\nfield a sweep does not get, because the model IS the list."
+      },
+      "GenSweepResult": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "ok"
+        ],
+        "title": "GenSweepResult",
+        "description": "One model's answer from the sweep \u2014 `job` is the record it queued (the\ncreate path's own body), and a model the door refuses is a row, not a 400."
+      },
+      "GenSweepResults": {
+        "properties": {
+          "sweep": {
+            "type": "string",
+            "title": "Sweep"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "shots": {
+            "type": "integer",
+            "title": "Shots"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GenSweepResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sweep",
+          "models",
+          "shots",
+          "results"
+        ],
+        "title": "GenSweepResults",
+        "description": "POST /api/gen/sweep: the whole fan-out's answer \u2014 every model gets a row,\nand a sweep that queued nothing answers 400 instead."
       },
       "GenTaggedResult": {
         "properties": {

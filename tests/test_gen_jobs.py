@@ -317,6 +317,9 @@ def test_edit_default_size():
     assert g.edit_default_size((2048, 2048), 0, "M", SLOTS8000) == ("1408x1408", "fit")
     # no seat bounds the model: radiance answers
     assert g.edit_default_size((2048, 2048), 0, "M", SLOTS_OPEN) == ("2048x2048", "source")
+    # the sweep's bound: 0 defers to the model's own pass, a figure overrides it
+    assert g.edit_default_size((2048, 2048), 0, "M", SLOTS8000, bound=0) == ("1408x1408", "fit")
+    assert g.edit_default_size((2048, 2048), 0, "M", SLOTS8000, bound=20000) == ("2048x2048", "source")
 
 
 # ── artifact naming + GC ───────────────────────────────────────────────────
@@ -1036,6 +1039,22 @@ def test_search_text_is_the_one_haystack() -> None:
     for word in ("job-000007", "krea2", "fresh snow", "blurry", "golden-hour", "a better red fox"):
         assert word in hay, word
     assert "machine" not in hay and "completed" not in hay
+
+
+def test_sweep_qualifier_reads_the_block() -> None:
+    """`sweep:` matches the id INSIDE the fan-out block — the block's own repr
+    would make every row of a sweep answer for the others'. A record queued on
+    its own has no id to match."""
+    one = {"id": "job-1", "sweep": g.sweep_block("ab12cd", ["M", "N"], 2, 1)}
+    two = {"id": "job-2", "sweep": g.sweep_block("ab12cd", ["M", "N"], 2, 2)}
+    other = {"id": "job-3", "sweep": g.sweep_block("99ee00", ["M"], 1, 1)}
+    alone = {"id": "job-4"}
+    node, err = g.parse_query("sweep:ab12")
+    assert not err, err
+    assert [g.query_matches(r, node) for r in (one, two, other, alone)] == [True, True, False, False]
+    assert (g.sweep_of(alone), g.sweep_of(one)) == ("", "ab12cd")
+    # the id is the plan's, not the count that landed: a refused model leaves a gap
+    assert (one["sweep"]["idx"], one["sweep"]["n"]) == (1, 4)
 
 
 def test_tag_list_coerces_a_poisoned_store():

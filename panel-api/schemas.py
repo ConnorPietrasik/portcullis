@@ -478,6 +478,18 @@ class GenCond(Contract):
     parts: list[GenCondPart]
 
 
+class GenSweep(Contract):
+    """The fan-out a record is one row of (`POST /api/gen/sweep`). `n` is the
+    PLAN's job count (models × shots), not the number that got created — a model
+    the door refused leaves a gap the gallery shows."""
+
+    id: str
+    models: list[str]
+    shots: int
+    idx: int  # 1-based position in the fan-out, model-major
+    n: int
+
+
 class GenJob(Contract):
     """The full job record (GET by id, POST create)."""
 
@@ -510,6 +522,7 @@ class GenJob(Contract):
     saved: bool = False
     tags: list[str] = []
     autotag: Optional[GenAutotag] = None
+    sweep: Optional[GenSweep] = None  # null = queued on its own
 
 
 class GenJobCard(GenJob):
@@ -799,6 +812,27 @@ class GenAutotagResult(Contract):
 
 class GenAutotagResults(Contract):
     results: list[GenAutotagResult]
+
+
+class GenSweepResult(Contract):
+    """One model's answer from the sweep — `job` is the record it queued (the
+    create path's own body), and a model the door refuses is a row, not a 400.
+    """
+
+    model: str
+    ok: bool
+    job: Optional[GenJob] = None
+    error: Optional[str] = None
+
+
+class GenSweepResults(Contract):
+    """POST /api/gen/sweep: the whole fan-out's answer — every model gets a row,
+    and a sweep that queued nothing answers 400 instead."""
+
+    sweep: str
+    models: list[str]
+    shots: int
+    results: list[GenSweepResult]
 
 
 # ── the two byte paths: not JSON, so no model — the content map says what

@@ -84,6 +84,7 @@ import os
 import re
 import struct
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
@@ -312,6 +313,7 @@ TAG_RE = re.compile(r"^(?=.{1,32}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 #                      between them is a text term and two are a phrase — the
 #                      only way to reach a word that is not a tag
 #   model:x state:x user:x   a substring of that one field (`model:"foo bar"`)
+#   sweep:x                  the sweep a record belongs to (its block's id)
 #   -night             NOT the TERM beside it, and it binds tightest — so
 #                      `fox | city -night` is fox ∨ (city ∧ ¬night): a job tagged
 #                      fox still answers even if it is also tagged night. The
@@ -328,7 +330,7 @@ TAG_RE = re.compile(r"^(?=.{1,32}$)[a-z0-9]+(?:-[a-z0-9]+)*$")
 # the box behind it is used from a phone.
 QUERY_MAX_LEN = 400  # characters — the box is not a place for a document
 QUERY_TERMS_MAX = 32  # terms in one expression
-QUERY_QUALIFIERS = ("model", "state", "user")
+QUERY_QUALIFIERS = ("model", "state", "user", "sweep")
 
 # Job states.
 QUEUED = "queued"
@@ -641,7 +643,7 @@ def _next_id(state: dict[str, Any]) -> str:
 # tradeoff is one re-sent page per record tagged.
 JOB_CARD_FIELDS = (
     "id", "model", "kind", "prompt", "negative_prompt", "enhance", "enhance_variant",
-    "user", "state", "slot", "error", "artifact", "edit", "cond", "autotag",
+    "user", "state", "slot", "error", "artifact", "edit", "cond", "autotag", "sweep",
     "created_at", "started_at", "finished_at", "saved", "tags",
 )
 JOB_CARD_HIDDEN = ("params", "radiance_video_id", "enhanced_prompt", "enhanced_negative", "progress")
@@ -661,6 +663,7 @@ def create_job(
     saved: bool = False,
     tags: Optional[list[str]] = None,
     autotag: bool = False,
+    sweep: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Append a queued job; returns it. Call inside gen_lock(). ``kind`` is
     the artifact class ("image" for an edit too); ``enhance_variant`` the
@@ -701,6 +704,8 @@ def create_job(
         # and the auto-tag pass this job asked for (None = never marked, so a
         # record predating the feature is not backfilled)
         "autotag": _new_autotag() if autotag else None,
+        # the fan-out this job is one row of (None = queued on its own)
+        "sweep": sweep,
     }
     state["jobs"][job["id"]] = job
     state["order"].append(job["id"])
@@ -718,6 +723,26 @@ def create_job(
         state["order"] = [j for j in state["order"] if j in state["jobs"]]
     save_jobs(state)
     return job
+
+
+def new_sweep_id() -> str:
+    """One id per fan-out, stamped on every job it creates: what the gallery
+    groups by and the `sweep:` qualifier matches."""
+    return uuid.uuid4().hex[:8]
+
+
+def sweep_block(sweep_id: str, models: list[str], shots: int, idx: int) -> dict[str, Any]:
+    """A record's sweep block. ``n`` is the PLAN's job count (models × shots),
+    not the number that got created — a model the door refused leaves a gap the
+    gallery shows rather than a sweep that looks complete."""
+    return {"id": sweep_id, "models": list(models), "shots": shots, "idx": idx, "n": len(models) * shots}
+
+
+def sweep_of(job: dict[str, Any]) -> str:
+    """The record's sweep id ("" = queued on its own) — the `sweep:`
+    qualifier's field. One home for it: the query's leaf, and nothing else
+    reads the block to answer a filter."""
+    return str((job.get("sweep") or {}).get("id") or "")
 
 
 def update_job(jid: str, mutate: Callable[[dict[str, Any]], None]) -> Optional[dict[str, Any]]:
@@ -1032,6 +1057,8 @@ def query_matches(job: dict[str, Any], node: Optional[tuple]) -> bool:
         return node[1] in search_text(job)
     if kind == "tag":
         return node[1] in tag_list(job)
+    if node[1] == "sweep":  # the id inside the block, not the block's repr
+        return node[2] in sweep_of(job)
     field = {"model": "model", "state": "state", "user": "user"}.get(node[1])
     return field is not None and node[2] in str(job.get(field) or "").lower()
 
@@ -2045,6 +2072,7 @@ def edit_default_size(
     model: str,
     slots: dict[str, dict[str, Any]],
     max_px: int = 0,
+    bound: Optional[int] = None,
 ) -> tuple[Optional[str], str]:
     """(size, origin) — the frame a size-less MASKLESS edit defaults to. The
     source's own size when its pass fits a seat — or is uncostable (an
@@ -2069,6 +2097,9 @@ def edit_default_size(
     (With a mask the caller keeps the old source-size rule: any other size
     STRETCHES the first picture, so there is no fit to offer.) ``max_px`` is
     the caller's known_models figure (the capability cache is its, not ours).
+    ``bound`` OVERRIDES the model's longest pass — the sweep prices the frame
+    against the seat its WHOLE model list shares, so every row gets the same
+    frame instead of each model's own roomiest one (0/None = the model's).
     """
     if not dims:
         return None, "source"
@@ -2079,6 +2110,8 @@ def edit_default_size(
     if rows is None:
         return None, "source"
     longest, _ = longest_pass(slots, model)
+    if bound:
+        longest = bound
     if longest <= 0:
         return size, "source"  # no seat bounds the model — radiance answers
     if rows <= longest and (not max_px or dims[0] * dims[1] <= max_px):

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "sw-fresh",
+    "then": "(() => { localStorage.removeItem('panel.gen.draft'); location.reload(); return 'a fresh composer' })()",
+    "wait": 2500
+  },
+  { "name": "sw-compose", "tab": "Gen", "wait": 1800 },
+  {
+    "name": "sw-prompt",
+    "then": "(() => { const ta=document.querySelector('.gen-comp textarea'); if(!ta) return 'no composer'; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,'a red fox crossing a frozen creek, low winter sun'); ta.dispatchEvent(new Event('input',{bubbles:true})); return 'ok' })()",
+    "wait": 400
+  },
+  {
+    "name": "sw-on",
+    "then": "(() => { const l=[...document.querySelectorAll('.cfoot .sweeprail label')].find(x=>/sweep/.test(x.textContent)); const i=l?.querySelector('input'); if(!i) return 'no sweep toggle'; i.click(); return 'sweep on — the queue button now names the fan-out' })()",
+    "wait": 600
+  },
+  {
+    "name": "sw-read",
+    "then": "(() => JSON.stringify({ go: document.querySelector('.cfoot .go')?.textContent, title: document.querySelector('.cfoot .go')?.title }))()",
+    "wait": 300
+  },
+  {
+    "name": "sw-shots",
+    "then": "(() => { const s=document.querySelector('.cfoot .sweeprail input.shots'); if(!s) return 'no field'; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(s,'8'); s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new Event('change',{bubbles:true})); return '8 samples each — the count is not capped' })()",
+    "wait": 500
+  },
+  {
+    "name": "sw-composer",
+    "wait": 700,
+    "full": true
+  },
+  {
+    "name": "sw-queue",
+    "then": "(() => { const b=document.querySelector('.cfoot .go'); b.click(); return 'queued the fan-out' })()",
+    "wait": 2200
+  },
+  {
+    "name": "sw-flash",
+    "then": "(() => document.querySelector('.cfoot .flash')?.textContent ?? 'no flash')()",
+    "wait": 300
+  },
+  {
+    "name": "sw-gallery",
+    "wait": 1400,
+    "full": true
+  },
+  {
+    "name": "sw-filter",
+    "then": "(() => { const chip=[...document.querySelectorAll('.jc .jline .badge')].find(b=>/\\d+\\/\\d+/.test(b.textContent)); if(!chip) return 'no sweep chip on a card'; chip.click(); return 'clicked the row chip — the gallery is the whole sweep: ' + chip.textContent })()",
+    "wait": 1400
+  },
+  {
+    "name": "sw-swept",
+    "wait": 900,
+    "full": true
+  }
+]

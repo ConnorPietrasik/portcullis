@@ -4509,6 +4509,24 @@ def _gen_media_door(kind: str, model: str, body: GenJobBody) -> tuple[str, list[
     return vmode, gen_jobs.video_parts(vmode, len(body.images), len(body.clips))
 
 
+def _gen_fit_door(editing: bool, masked: bool, dims: Optional[tuple[int, int]]) -> None:
+    """The three doors `params.size == "fit"` refuses at — one home, because a
+    sweep's rows would answer them identically and the fan-out asks once."""
+    if not editing:
+        raise HTTPException(400, 'params.size "fit" needs a source picture (an image edit)')
+    if masked:
+        raise HTTPException(
+            400,
+            "params.size \"fit\" and a mask don't mix: a masked edit resizes the picture to the "
+            "output size, so another size stretches it — downscale the picture and the mask together",
+        )
+    if not dims:
+        raise HTTPException(
+            400,
+            "params.size \"fit\": the first picture's size cannot be read from its header — send a size",
+        )
+
+
 @app.post(
     "/api/gen/jobs", status_code=201,
     tags=["admin"],
@@ -4524,6 +4542,15 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
     v2v. Every file rides as a base64 data: URL and is checked before a slot
     is spent — format by magic, size, dimensions where the header reads — so a
     job that could never run answers here rather than at submit."""
+    return _gen_create(body, who)
+
+
+def _gen_create(
+    body: GenJobBody, who: Optional[str] = None, sweep: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
+    """The create path itself, off the route: the sweep calls it once per model
+    (``sweep`` stamps the block each record is born with), so there is one door
+    and one set of refusals for a single job and a fan-out of them alike."""
     prompt = (body.prompt or "").strip()
     if not prompt:
         raise HTTPException(400, "prompt is required")
@@ -4627,20 +4654,8 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
     # refusals are the doors' job, not radiance's submit.
     size_origin = "explicit" if "size" in params else "source"
     if params.get("size") == "fit":
-        if not editing:
-            raise HTTPException(400, 'params.size "fit" needs a source picture (an image edit)')
-        if mask is not None:
-            raise HTTPException(
-                400,
-                "params.size \"fit\" and a mask don't mix: a masked edit resizes the picture to the "
-                "output size, so another size stretches it — downscale the picture and the mask together",
-            )
-        first_dims = gen_jobs.image_size(images[0][0])
-        if not first_dims:
-            raise HTTPException(
-                400,
-                "params.size \"fit\": the first picture's size cannot be read from its header — send a size",
-            )
+        first_dims = gen_jobs.image_size(images[0][0]) if images else None
+        _gen_fit_door(editing, mask is not None, first_dims)
         longest, _ = gen_jobs.longest_pass(slots, model)
         if longest <= 0:
             raise HTTPException(
@@ -4745,7 +4760,8 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
         thumb_bytes = [gen_jobs.make_thumb(p) for p in payloads]
     with gen_jobs.gen_lock():
         job = gen_jobs.create_job(
-            model, kind, prompt, enhance, params, who, variant, body.negative_prompt, body.saved, tags, autotag
+            model, kind, prompt, enhance, params, who, variant, body.negative_prompt, body.saved, tags, autotag,
+            sweep,
         )
         key = "cond" if cond else "edit"
         if cond or images or mask:
@@ -4777,6 +4793,158 @@ def gen_job_create(body: GenJobBody, who: Optional[str] = Depends(require_admin)
         0,
     )
     return job
+
+
+class GenSweepBody(GenJobBody):
+    """One job's payload, fanned out. Everything a single create takes is here
+    (the prompt, the frame, the pictures, the curation) — the model is the one
+    field a sweep does not get, because the model IS the list."""
+
+    models: list[str] = Field(
+        [],
+        description="The image models to sweep, by exact name — empty = every model of "
+        "kind `image` the gen slots host. A video model is never in the set (naming one "
+        "is a 400, not a skipped row).",
+    )
+    shots: int = Field(
+        2,
+        description="Samples per model (≥ 1): one render cannot tell a weak model from an unlucky "
+        "seed. NO CAP, like the create path this fans out of — the queue is uncapped and the "
+        "admission parks what the cards cannot take. Seeds are NOT aligned across models (a seed "
+        "reproduces within one model's latent space only), so `params.seed` is sent to every row "
+        "as typed — unset is the fair default.",
+    )
+    model: str = Field("", description="Ignored by a sweep — its own `models` list decides.")
+
+
+@app.post(
+    "/api/gen/sweep", status_code=201,
+    tags=["admin"],
+    responses=_doc(
+        schemas.GenSweepResults, schemas.ADMIN_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.host_faults(500, 502),
+        status=201,
+    ),
+)
+def gen_sweep(body: GenSweepBody, who: Optional[str] = Depends(require_admin)) -> dict[str, Any]:
+    """The image-model sweep: ONE prompt, every image model, `shots` samples
+    each — which model a prompt suits. There is no sweep state and no engine
+    path: this is the create path called once per (model, shot), so a single
+    job's refusals are a row's here, the engine's own admission parks them (one
+    model in flight per slot, so a model's samples spread over the slots and
+    each slot swaps its entry once per model) and the machine door gets the same
+    handler over its own key.
+
+    What makes the comparison honest is the FRAME. A typed `params.size` goes to
+    every model as typed; one that is absent or "fit" is resolved ONCE, against
+    the seat and the image cap the SELECTED models share — a per-model fit would
+    hand the roomiest model a bigger frame and answer "which size" rather than
+    "which model". With no pictures and no typed size there is no aspect to fit,
+    so the size stays unset and each model draws its own default.
+
+    Per-model refusals (a model that reads no pictures, a pass no seat takes) are
+    ROWS, not a 400: one awkward model does not cancel the sweep. Nothing at all
+    created is a 400 — a sweep that queued nothing is not a 201.
+
+    NO CAP on the fan-out, for the reason the create path and the batches have
+    none: the ask is the operator's, the queue is uncapped, the admission parks
+    what the cards cannot take and the store's trim bounds the history. `shots`
+    is validated as "at least 1" and nothing else."""
+    prompt = (body.prompt or "").strip()
+    if not prompt:
+        raise HTTPException(400, "prompt is required")
+    if body.shots < 1:
+        raise HTTPException(400, f"shots: want at least 1 (got {body.shots} — nothing to sweep)")
+    # The refusals that would be IDENTICAL on every row answer once, here.
+    vmode = (body.mode or "t2v").strip().lower()
+    if vmode != "t2v":
+        raise HTTPException(400, f"mode {vmode!r}: a sweep runs image models — a mode conditions a video")
+    if body.clips:
+        raise HTTPException(400, "clips: a sweep runs image models — a source clip goes to a video model")
+    _tags, tag_err = gen_jobs.coerce_tags(body.tags)
+    if tag_err:
+        raise HTTPException(400, tag_err)
+    w = _gen_world()
+    slots = w["slots"]
+    known = gen_jobs.known_models(slots)
+    models = list(dict.fromkeys(m.strip() for m in body.models if m.strip())) or sorted(
+        n for n, m in known.items() if m["kind"] == "image"
+    )
+    for m in models:
+        if m not in known:
+            avail = ", ".join(sorted(known)) or "(none — no gen slot is up in compose)"
+            raise HTTPException(400, f"models: unknown model {m!r} (known: {avail})")
+        if known[m]["kind"] != "image":
+            raise HTTPException(400, f"models: {m!r} is a video model — a sweep is image models only")
+    if not models:
+        raise HTTPException(400, "no image model to sweep (no gen slot hosts one)")
+    if len(body.images) > gen_jobs.EDIT_MAX_IMAGES:
+        raise HTTPException(400, f"images: a job takes at most {gen_jobs.EDIT_MAX_IMAGES} pictures")
+    if body.mask is not None and not body.images:
+        raise HTTPException(400, "mask: a mask belongs to the first picture — send that picture too")
+    # THE FRAME, RESOLVED ONCE (the docstring's rule). The pictures' bytes are
+    # read for the header only — every row's own door re-reads them. A masked
+    # edit keeps its source size (1:1 on the canvas) on every row alike, so
+    # there is no shared frame to resolve for it.
+    params = _gen_validate_params("image", body.params or {})
+    typed = str(params.get("size") or "").strip()
+    if typed == "fit" or (not typed and body.mask is None):
+        dims = None
+        if body.images:
+            data, _mime = _gen_data_bytes("images[0]", body.images[0], gen_jobs.EDIT_INPUT_MIMES, "an edit format")
+            dims = gen_jobs.image_size(data)
+        # The two figures a frame is priced against, SHARED by the list: the
+        # smallest longest pass (0 = a model no seat bounds, so the smallest of
+        # the ones that do) and the smallest declared image cap (0 = not every
+        # model declares one — known_models' own rule).
+        bounds = [gen_jobs.longest_pass(slots, m)[0] for m in models]
+        bounded = [b for b in bounds if b > 0]
+        px = [known[m]["max_px"] for m in models]
+        shared_px = min(px) if px and all(v > 0 for v in px) else 0
+        shared_bound = min(bounded) if bounded else 0
+        if typed == "fit":
+            # create's fit door and its two refusals, answered once for the
+            # list against the shared figures: a row's refusal would be N
+            # copies of one message
+            _gen_fit_door(bool(body.images), body.mask is not None, dims)
+            if shared_bound <= 0:
+                raise HTTPException(400, 'params.size "fit": no selected model is bounded (max-model-len) — send a size')
+            fit = gen_jobs.fit_size(dims, shared_bound, len(body.images), shared_px)
+            if not fit:
+                raise HTTPException(
+                    400,
+                    f'params.size "fit": {len(body.images)} reference picture(s) + the prompt leave no frame for a '
+                    f"{shared_bound}-row pass — fewer pictures or a typed size",
+                )
+            params = {**params, "size": f"{fit[0]}x{fit[1]}"}
+        elif dims:
+            # The size-less edit default, once: the model argument goes inert
+            # under the shared bound (it is only there for the signature's sake)
+            size, _origin = gen_jobs.edit_default_size(dims, len(body.images), models[0], slots, shared_px, shared_bound)
+            if size:
+                params = {**params, "size": size}
+    sweep_id = gen_jobs.new_sweep_id()
+    results: list[dict[str, Any]] = []
+    idx = 0
+    for m in models:
+        for _ in range(body.shots):
+            idx += 1
+            row = body.model_copy(update={"model": m, "params": params})
+            try:
+                job = _gen_create(row, who, gen_jobs.sweep_block(sweep_id, models, body.shots, idx))
+            except HTTPException as e:
+                results.append({"model": m, "ok": False, "error": str(e.detail)})
+            except Exception as e:
+                # a fault on ONE row (a write that failed, a bug) must not 500
+                # the fan-out and strand its queued rows un-audited
+                results.append({"model": m, "ok": False, "error": f"{type(e).__name__}: {e}"})
+            else:
+                results.append({"model": m, "ok": True, "job": job})
+    ok = [r["model"] for r in results if r["ok"]]
+    bad = "; ".join(f"{r['model']}: {r['error']}" for r in results if not r["ok"])
+    if not ok:
+        raise HTTPException(400, bad)
+    _audit(who, "gen-sweep", [sweep_id, f"{len(models)}x{body.shots}"] + ok, 0, bad)
+    return {"sweep": sweep_id, "models": models, "shots": body.shots, "results": results}
 
 
 GEN_JOB_FILTERS = ("all", "active", "image", "video", "edit", "failed", "saved")
@@ -5383,12 +5551,13 @@ def gen_settings_patch(body: dict[str, Any], _admin: Optional[str] = Depends(req
 # never dev-bypassed). Edge-segment-only: the 172.17.0.1:8010 bind under the
 # existing UFW edge line (the servitor VM is a KVM domain on the edge bridge)
 # — NO router may route /machine (make doctor, rule-based).
-# Curated set: discover + create + track + cancel + bytes. Deliberately NOT
+# Curated set: discover + create + sweep + track + cancel + bytes. Deliberately NOT
 # on this surface: GET/PUT/PATCH settings (operator state — a shared fleet key
 # must not rewrite enhance prompts or the GC age), the batch remove/archive
 # endpoints (gallery conveniences; DELETE covers cancel) and the batch save/tags
 # pair (curation — a create still carries `saved`/`tags`, so the fleet key can
-# pin its own work and no more).
+# pin its own work and no more; the sweep is a create fan-out, so it rides the
+# same rule and its jobs land in the machine's own namespace).
 
 
 def machine_overview(who: str = Depends(require_machine), if_none_match: Optional[str] = Header(default=None)) -> Response:
@@ -5397,6 +5566,10 @@ def machine_overview(who: str = Depends(require_machine), if_none_match: Optiona
 
 def machine_job_create(body: GenJobBody, who: str = Depends(require_machine)) -> dict[str, Any]:
     return gen_job_create(body=body, who=who)
+
+
+def machine_sweep(body: GenSweepBody, who: str = Depends(require_machine)) -> dict[str, Any]:
+    return gen_sweep(body=body, who=who)
 
 
 def machine_jobs_list(
@@ -5445,6 +5618,13 @@ machine_gen.add_api_route(
 machine_gen.add_api_route(
     "/jobs", machine_jobs_list, methods=["GET"], description=machine_jobs_list.__doc__,
     responses=_doc(schemas.GenPage, schemas.MACHINE_DOOR_REFUSALS, schemas.BAD_REQUEST, schemas.NOT_MODIFIED),
+)
+machine_gen.add_api_route(
+    "/sweep", machine_sweep, methods=["POST"], status_code=201, description=gen_sweep.__doc__,
+    responses=_doc(
+        schemas.GenSweepResults, schemas.MACHINE_DOOR_REFUSALS, schemas.BAD_REQUEST,
+        schemas.host_faults(500, 502), status=201,
+    ),
 )
 machine_gen.add_api_route(
     "/jobs/{jid}", machine_job_get, methods=["GET"], description=gen_job_get.__doc__,

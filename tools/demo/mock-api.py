@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -786,6 +787,7 @@ def mkjob(
     tags: list[str] | None = None,
     autotag: bool = False,
     autotag_done: list[str] | None = None,
+    sweep: dict | None = None,
 ) -> dict:
     global SEQ
     SEQ += 1
@@ -832,6 +834,8 @@ def mkjob(
                 else None
             )
         ),
+        # the fan-out this record is one row of (None = queued on its own)
+        "sweep": sweep,
     }
     if edit:
         j["edit"] = put_inputs(jid, edit[0], edit[1], seed=SEQ)
@@ -1937,6 +1941,7 @@ def gen_create(body: dict) -> dict:
             saved=saved,
             tags=tags,
             autotag=autotag,
+            sweep=body.get("sweep"),
         )
         if parsed:
             j["edit" if not cond else "cond"] = mock_media_store(
@@ -1951,6 +1956,45 @@ def gen_create(body: dict) -> dict:
         j["created_at"] = time.time()
         STAGE[j["id"]] = time.time()
         return j
+
+
+def gen_sweep(body: dict) -> dict:
+    """Like the real POST /api/gen/sweep: ONE prompt fanned out over every
+    image model, `shots` samples each. There is no sweep state — each row is a
+    gen_create with the model swapped, so a refusal is a ROW (the real endpoint
+    catches the create door's HTTPException the same way) and a sweep that
+    queued nothing is a 400."""
+    shots = body.get("shots", 2)
+    if not isinstance(shots, int) or isinstance(shots, bool):
+        raise HttpError("shots: must be an integer", 422)
+    if shots < 1:
+        raise ValueError(f"shots: want at least 1 (got {shots} — nothing to sweep)")
+    asked = [m.strip() for m in (body.get("models") or []) if isinstance(m, str) and m.strip()]
+    known = gen_models()
+    models = list(dict.fromkeys(asked)) or sorted(n for n, m in known.items() if m["kind"] == "image")
+    for m in models:
+        if m not in known:
+            raise ValueError(f"models: unknown model {m!r} (known: {', '.join(sorted(known))})")
+        if known[m]["kind"] != "image":
+            raise ValueError(f"models: {m!r} is a video model — a sweep is image models only")
+    if not models:
+        raise ValueError("no image model to sweep (no gen slot hosts one)")
+    sweep_id = uuid.uuid4().hex[:8]
+    results: list[dict] = []
+    idx = 0
+    for m in models:
+        for _ in range(shots):
+            idx += 1
+            block = {"id": sweep_id, "models": models, "shots": shots, "idx": idx, "n": len(models) * shots}
+            try:
+                j = gen_create({**body, "model": m, "sweep": block})
+            except ValueError as e:  # HttpError is one — a row either way
+                results.append({"model": m, "ok": False, "error": str(e)})
+            else:
+                results.append({"model": m, "ok": True, "job": j})
+    if not any(r["ok"] for r in results):
+        raise ValueError("; ".join(f"{r['model']}: {r['error']}" for r in results))
+    return {"sweep": sweep_id, "models": models, "shots": shots, "results": results}
 
 
 def gen_mark(ids: list[str], saved: bool | None, add: list[str], remove: list[str]) -> list[dict]:
@@ -2367,6 +2411,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p == "/api/gen/jobs":
                 self._json(gen_create(body), 201)
+            elif p == "/api/gen/sweep":
+                self._json(gen_sweep(body), 201)
             elif p in ("/api/gen/jobs/save", "/api/gen/jobs/tags"):
                 ids = list(dict.fromkeys(body.get("ids", [])))
                 if not ids:

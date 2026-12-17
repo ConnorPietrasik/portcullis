@@ -7,7 +7,7 @@ design review, or checking a UI change without the server, Docker, or GPUs.
 tools/demo/
 ├── mock-api.py   # mock of panel-api on 127.0.0.1:8010 (stdlib only, no deps)
 ├── shot.mjs      # headless-Chromium screenshots (Node ≥ 22) — a plain tab tour or a scenario
-├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, overview, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video, gen-gallery, gen-autotag, gen-tags)
+├── scenarios/    # scripted walks for `shot.mjs --scenario` (the shipped ones: gen, actions, overview, aspect, gen-edit, gen-fit, gen-mask, gen-exif, gen-negative, gen-video, gen-gallery, gen-autotag, gen-tags, gen-sweep)
 └── screens/      # the captured PNGs
 ```
 
@@ -99,6 +99,9 @@ node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-autotag.json
 #             the server's rule refuses, and the chips back on the card and in
 #             the modal
 node tools/demo/shot.mjs --scenario=tools/demo/scenarios/gen-tags.json
+#    gen-sweep — the IMAGE-MODEL SWEEP: the composer's toggle + the sample count,
+#             the queue button naming the fan-out, the row chip on every card
+#             (3/9) and the click that filters the gallery down to one sweep
 
 # Options: --tabs=Gen,Actions (which tabs, default all six) · --warm=35 (warm-up
 # seconds, 0 = skip) · --pre=file.js (one page script after warm-up, before the

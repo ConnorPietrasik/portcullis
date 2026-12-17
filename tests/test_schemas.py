@@ -189,6 +189,7 @@ DOOR_PAIRS = {
     ("/machine/gen", "get"): ("/api/gen", "GenOverviewMachine"),
     ("/machine/gen/jobs", "get"): ("/api/gen/jobs", "GenPage"),
     ("/machine/gen/jobs", "post"): ("/api/gen/jobs", "GenJob"),
+    ("/machine/gen/sweep", "post"): ("/api/gen/sweep", "GenSweepResults"),
     ("/machine/gen/jobs/{jid}", "get"): ("/api/gen/jobs/{jid}", "GenJob"),
     ("/machine/gen/jobs/{jid}", "delete"): ("/api/gen/jobs/{jid}", "GenRemoved"),
     ("/machine/gen/jobs/{jid}/content", "get"): ("/api/gen/jobs/{jid}/content", None),

@@ -426,13 +426,16 @@ interface Draft {
   variant: string // '' = the settings' "default" prompt set
   autoFit: boolean // size holds the auto-fit — sent with `fit: true`, create verifies it
   saved: boolean // queue it pinned (the gallery's ★ — it outlives the GC)
+  /** fan the prompt out to every image model instead of the one picked */
+  sweep: boolean
+  shots: number // samples per model in a sweep
   /** tags typed at the composer — the record is BORN with them (create takes
    *  the list), so a run of related pictures is tagged once, up front. Like the
    *  pin, it survives a submit: the same tags twice is a thing to want. */
   tags: string[]
 }
 const DRAFT_KEY = 'panel.gen.draft'
-const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, autotag: null, variant: '', autoFit: false, saved: false, tags: [] }
+const BLANK: Draft = { model: '', prompt: '', negative: '', size: '1344x768', seed: '-1', seconds: '5', vmode: 't2v', upscale: false, enhance: null, autotag: null, variant: '', autoFit: false, saved: false, sweep: false, shots: 2, tags: [] }
 
 function loadDraft(): Draft {
   try {
@@ -817,6 +820,10 @@ function Composer({
     .filter(Boolean)
     .join(' and ')
   const editing = kind === 'image' && (refs.length > 0 || purpose === 'edit')
+  // a sweep fans the prompt out to every image model — it is an image job's
+  // dispatch (the server refuses a video model's fields), so a stale draft that
+  // turned it on over a video model queues nothing of the sort
+  const sweep = kind === 'image' && draft.sweep
   // One picture is assumed the moment the edit purpose is chosen with nothing
   // attached yet (submit stays disabled until one is). The model can be bound
   // differently per slot, so two lines matter: what the CHEAPEST seat takes and
@@ -1138,8 +1145,9 @@ function Composer({
     setErr(null)
     say(null)
     try {
-      const id = await onSubmit()
-      say(id ? `queued ${shortId(id)}` : 'queued')
+      const out = await onSubmit()
+      // a job id shortens to #NNN; a sweep answers with its own summary
+      say(out ? (out.startsWith('job-') ? `queued ${shortId(out)}` : out) : 'queued')
       ta.current?.focus()
     } catch (e) {
       if (!(e instanceof Unauthorized)) setErr(String(e instanceof Error ? e.message : e))
@@ -1147,7 +1155,9 @@ function Composer({
   }
 
   const needPic = purpose === 'edit' && refs.length === 0
-  const canSubmit = !!effective && draft.prompt.trim().length > 0 && !running && !needPic && !needMedia
+  // a sweep with no sample count is not queueable (the server's "at least 1")
+  const canSubmit =
+    !!effective && draft.prompt.trim().length > 0 && !running && !needPic && !needMedia && !(sweep && draft.shots < 1)
 
   return (
     <div className="card gen-comp">
@@ -1646,6 +1656,25 @@ function Composer({
           <input type="checkbox" checked={draft.saved} disabled={running} onChange={e => patch({ saved: e.target.checked })} />
           keep
         </label>
+        {kind === 'image' && (
+          <span className="sweeprail" title="the same prompt to EVERY image model, N samples each — one render cannot tell a weak model from an unlucky seed">
+            <label className="keep">
+              <input type="checkbox" checked={draft.sweep} disabled={running} onChange={e => patch({ sweep: e.target.checked })} />
+              sweep
+            </label>
+            {draft.sweep && (
+              <input
+                className="shots"
+                type="number"
+                min={1}
+                step={1}
+                value={draft.shots || ''}
+                disabled={running}
+                onChange={e => patch({ shots: Math.max(0, Math.trunc(Number(e.target.value))) })}
+              />
+            )}
+          </span>
+        )}
         {err && (
           <span className="banner err gen-err" title={err}>
             {err}
@@ -1660,10 +1689,12 @@ function Composer({
               ? 'an edit needs at least one source picture — attach one'
               : needMedia
                 ? `${vmode} needs ${needWhat}`
-                : `queue ${editing ? 'edit' : cond ? vmode : kind} — ⌘/ctrl + ⏎`
+                : sweep
+                  ? `queue the prompt to all ${imageModels.length} image models, ${draft.shots} each — ⌘/ctrl + ⏎`
+                  : `queue ${editing ? 'edit' : cond ? vmode : kind} — ⌘/ctrl + ⏎`
           }
         >
-          {running ? 'queueing…' : `queue ${editing ? 'edit' : cond ? vmode : kind ?? 'job'}`}
+          {running ? 'queueing…' : sweep ? `sweep ${imageModels.length}×${draft.shots}` : `queue ${editing ? 'edit' : cond ? vmode : kind ?? 'job'}`}
         </button>
       </div>
 
@@ -1790,6 +1821,7 @@ function JobCard({
   onRemove,
   onSave,
   onTag,
+  onSweep,
 }: {
   job: GenJob | GenJobCard
   selected: boolean
@@ -1798,6 +1830,8 @@ function JobCard({
   onRemove: () => void
   onSave: (on: boolean) => void
   onTag: (name: string) => void
+  /** filter the gallery down to the rest of the sweep */
+  onSweep: (id: string) => void
 }) {
   const st = STATE[job.state]
   const inf = IN_FLIGHT.has(job.state)
@@ -1860,6 +1894,15 @@ function JobCard({
           {job.user === 'machine' && (
             <span className="badge dim" title="queued via the machine surface (servitor)">
               machine
+            </span>
+          )}
+          {job.sweep && (
+            <span
+              className="badge dim"
+              title={`sweep ${job.sweep.id} — row ${job.sweep.idx} of ${job.sweep.n} (${job.sweep.shots}× every image model)`}
+              onClick={e => { e.stopPropagation(); onSweep(job.sweep!.id) }}
+            >
+              {job.sweep.idx}/{job.sweep.n}
             </span>
           )}
           <span className={st.cls}>{st.label}</span>
@@ -3016,7 +3059,7 @@ function SettingsModal({ o, busy, onSaved, onClose }: { o: GenOverview; busy: bo
 /** The qualifiers a term can carry (gen_jobs.QUERY_QUALIFIERS — the box's
  *  completion offers them; the parser is the server's, and the only thing here
  *  that repeats the list is what it suggests). */
-const QUALIFIERS = ['model', 'state', 'user']
+const QUALIFIERS = ['model', 'state', 'user', 'sweep']
 
 /** A typed tag name → the stored form (gen_jobs.norm_tag's twin): the server
  *  normalizes what it is sent anyway, but a chip that lit up as `Golden Hour`
@@ -3108,7 +3151,7 @@ function QueryBox({ value, onChange, vocab, placeholder }: {
         title={
           'the whole history, not just this page. A BARE WORD IS A TAG: fox, fox city, -night. ' +
           'QUOTES reach the text instead — "lighthouse" finds a prompt, "a red fox" is a phrase in one. ' +
-          'model: / state: / user: scope to one field. Terms AND, | ORs, ( ) group'
+          'model: / state: / user: / sweep: scope to one field. Terms AND, | ORs, ( ) group'
         }
         onChange={e => {
           onChange(e.target.value)
@@ -3424,6 +3467,9 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
       autoFit: false,
       // curation, like the pin: the tags are THIS record's, not the remix's
       saved: false,
+      // a remix re-renders ONE model: the fan-out is not copied with it
+      sweep: false,
+      shots: BLANK.shots,
       tags: [],
     })
     // the job's media remixes too, all stored under /gen/*. A file that is
@@ -3569,9 +3615,19 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
           onSubmit={async () => {
             setBusy('new')
             try {
-              const r = await api<{ id: string }>('/gen/jobs', { method: 'POST', body: JSON.stringify(draftPayload(draft, o, srcs)) })
+              // a sweep is the same ask fanned out server-side: one record per
+              // (model, shot), so the flash names the fan-out, not one job
+              const r = draft.sweep && resolveModel(o, draft.model).kind === 'image'
+                ? await api<{ sweep: string; results: { ok: boolean }[] }>('/gen/sweep', {
+                    method: 'POST',
+                    body: JSON.stringify(sweepPayload(draft, o, srcs)),
+                  })
+                : await api<{ id: string }>('/gen/jobs', {
+                    method: 'POST',
+                    body: JSON.stringify(draftPayload(draft, o, srcs)),
+                  })
               poll.refresh()
-              return r.id
+              return 'id' in r ? r.id : `sweep ${r.results.filter(x => x.ok).length}/${r.results.length} · ${r.sweep}`
             } finally {
               setBusy(null)
             }
@@ -3736,6 +3792,7 @@ export default function Gen({ intervalMs, onTab }: { intervalMs: number; onTab?:
                 onRemove={() => setAsk({ ids: [j.id] })}
                 onSave={on => setSaved([j.id], on)}
                 onTag={name => searchFor(name)}
+                onSweep={id => searchFor(`sweep:${id}`)}
               />
             ))}
             {jobs.length === 0 && (
@@ -3863,6 +3920,15 @@ function draftPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
   // empty list is the absence — the field is the server's default)
   if (draft.tags.length) body.tags = draft.tags
   return body
+}
+
+/** A sweep's body: the one job's ask (the frame, the pictures, the curation)
+ *  with the model taken out — the server's own list of image models decides.
+ *  The draft's model still prices the frame, which is the point: the sweep
+ *  compares models at ONE frame. */
+function sweepPayload(draft: Draft, o: GenOverview, srcs: Source[]) {
+  const { model: _m, mode: _mode, clips: _clips, ...rest } = draftPayload(draft, o, srcs) as Record<string, unknown>
+  return { ...rest, models: [] as string[], shots: draft.shots }
 }
 
 /** Purpose key → the class it names. "edit" is an IMAGE model read through the
