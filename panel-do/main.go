@@ -6,9 +6,9 @@
 //   - Unknown action => exit 64. No passthrough, ever.
 //   - Args validated centrally (arity + patterns) BEFORE Run is called.
 //   - No shell anywhere; exec only via runCmd with absolute paths.
-//   - Short-lived process: no listeners, no goroutines, no network — one
-//     documented exception: the bounded servitor healthz probe
-//     (probeServitorHealth).
+//   - Short-lived process: no listeners, no goroutines, no network — two
+//     documented exceptions: the bounded servitor and armarium healthz
+//     probes (probeServitorHealth, probeArmariumHealth).
 package main
 
 import (
@@ -215,8 +215,9 @@ func main() {
 //      direct exec.Command, never string-built command lines.
 //   2. Args arrive pre-validated as OPAQUE TOKENS (no '/', no '-', no '..').
 //      Never treat an arg as a file path.
-//   3. No os.Getenv, no network (one documented exception: the bounded
-//      servitor healthz probe — probeServitorHealth), no goroutines, no
+//   3. No os.Getenv, no network (two documented exceptions: the bounded
+//      servitor and armarium healthz probes — probeServitorHealth,
+//      probeArmariumHealth), no goroutines, no
 //      os.Exit, no panic. Return errors.
 //   4. Separators like "--" belong hardcoded inside runCmd calls, never as args.
 //   5. An EXPECTED decline (dirty clone, an update already running) returns
@@ -828,9 +829,9 @@ func firstLine(p string) (string, error) {
 // check would pass on the stand-in — so the WHOLE chain is checked, not
 // just the leaf.
 //
-// Callers: the auto-update clone scripts and the servitor deploy scripts —
-// in both, a swapped script is root code execution. The check, not the
-// ownership, is the control.
+// Callers: the auto-update clone scripts and the servitor/armarium deploy
+// scripts — in all of them, a swapped script is root code execution. The
+// check, not the ownership, is the control.
 func checkManagedScript(root, rel string) (string, error) {
 	script := filepath.Join(root, rel)
 	panelUID, panelErr := panelUserID()
@@ -1457,6 +1458,176 @@ func servitorDoctor(ctx context.Context, args []string, logf func(string, ...any
 	return servitorScriptTail("doctor", script, out, err, logf)
 }
 
+// ── armarium (translation agent VM) ────────────────────────────────────────
+//
+// Armarium is a separate project (its own repo, checked out on the host at
+// /opt/armarium-repo) that portcullis hosts on the `edge` network: three
+// compose services (ui/submit/worker) plus a libvirt scraper VM
+// (armarium-guest). Only armarium-ui is routed (traefik/dynamic/armarium.yml
+// — the submit listener is never routed). The app authenticates no user: the
+// edge auth chain gates the human, and the armarium-edge middleware's
+// credential (X-Armarium-Edge-Key) is what the app re-verifies on every
+// route — a neighbour container on the edge network could otherwise drive
+// the app directly by service name.
+//
+// The five actions below are thin wrappers over virsh + the armarium repo's
+// host-side deploy scripts. The scripts exec as ROOT out of an
+// admin-editable checkout, so they pass the SAME anti-swap standard as the
+// servitor ones (checkManagedScript). No action deletes an object, moves a
+// translation pointer, or edits an adapter file; the purge is not wired to
+// the panel at all. Rollback is `deploy/update.sh --ref <previous sha>` — an
+// ssh act, deliberately not an action (an argument would be one the
+// whitelist would have to pattern-match).
+
+const (
+	armariumRepoPath = "/opt/armarium-repo"
+	armariumVMName   = "armarium-guest"
+)
+
+var armariumPortRe = regexp.MustCompile(`^\d{1,5}$`)
+
+// armariumEnvKV reads ONE key from the armarium checkout's .env. It never
+// sources the file and returns only the one value: the rest of it holds
+// secrets no action needs.
+func armariumEnvKV(key string) (string, error) {
+	data, err := os.ReadFile(armariumRepoPath + "/.env")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, key+"=") {
+			continue
+		}
+		v := strings.TrimSpace(strings.TrimPrefix(line, key+"="))
+		return strings.Trim(v, "\"'"), nil
+	}
+	return "", fmt.Errorf("%s not set in %s/.env", key, armariumRepoPath)
+}
+
+// probeArmariumHealth — best-effort liveness probe from the host at the UI
+// service's loopback publish (ARMARIUM_PROBE_HOST/ARMARIUM_PORT from the
+// checkout's .env, defaults 127.0.0.1:8790 — the compose defaults). No
+// credential: /healthz is the one route the edge gate exempts, and it
+// reports worker_age_s. A deliberate exception to the "no network" rule,
+// bounded like the servitor probe: a 5 s one-shot curl to a fixed,
+// validated target no caller input can influence. Every probe failure
+// degrades to a string, never an error: status is a viewer, not a gate.
+func probeArmariumHealth(ctx context.Context) string {
+	host, err1 := armariumEnvKV("ARMARIUM_PROBE_HOST")
+	port, err2 := armariumEnvKV("ARMARIUM_PORT")
+	if err1 != nil {
+		host = "127.0.0.1"
+	}
+	if err2 != nil {
+		port = "8790"
+	}
+	if host != "localhost" {
+		if m := servitorIPRe.FindStringSubmatch(host); m == nil {
+			return "(no probe: ARMARIUM_PROBE_HOST is not a plain IPv4 or localhost)"
+		} else {
+			for _, oct := range m[1:5] {
+				if n, _ := strconv.Atoi(oct); n > 255 {
+					return "(no probe: ARMARIUM_PROBE_HOST is not a plain IPv4 or localhost)"
+				}
+			}
+		}
+	}
+	if !armariumPortRe.MatchString(port) {
+		return "(no probe: ARMARIUM_PORT is not a number)"
+	}
+	if n, _ := strconv.Atoi(port); n < 1 || n > 65535 {
+		return "(no probe: ARMARIUM_PORT out of range)"
+	}
+	out, err := runCmd(ctx, "/usr/bin/curl", "-s", "-m", "5", "http://"+host+":"+port+"/healthz")
+	if err != nil {
+		if t := strings.TrimSpace(out); t != "" {
+			return "(unreachable: " + t + ")"
+		}
+		return "(unreachable)"
+	}
+	return strings.TrimSpace(out)
+}
+
+// armariumStatus — VM domain state + the best-effort /healthz probe. No
+// args; read-only.
+func armariumStatus(ctx context.Context, args []string, logf func(string, ...any)) error {
+	state, err := runCmd(ctx, "/usr/bin/virsh", "domstate", armariumVMName)
+	if err != nil {
+		return fmt.Errorf("virsh domstate %s: %v: %s", armariumVMName, err, strings.TrimSpace(state))
+	}
+	state = strings.TrimSpace(state)
+	health := probeArmariumHealth(ctx)
+	logf("armarium status: vm=%s healthz=%s", state, health)
+	fmt.Printf("vm: %s\nhealthz: %s\n", state, health)
+	return nil
+}
+
+// armariumVMRestart — planned reboot. The guest has nothing persistent to
+// lose (its state dir is tmpfs) and the app re-pushes whatever a reboot
+// costs it. virsh reboot (ACPI), never destroy.
+func armariumVMRestart(ctx context.Context, args []string, logf func(string, ...any)) error {
+	out, err := runCmd(ctx, "/usr/bin/virsh", "reboot", armariumVMName)
+	if err != nil {
+		return fmt.Errorf("virsh reboot %s: %v: %s", armariumVMName, err, strings.TrimSpace(out))
+	}
+	logf("armarium VM reboot requested")
+	return nil
+}
+
+// armariumScriptTail — the shared exec tail for sync/doctor/update, mirroring
+// servitorScriptTail: on success the script's stdout IS the result (print
+// its last 4 KB); on failure the same output rides the error.
+func armariumScriptTail(what, script, out string, err error, logf func(string, ...any)) error {
+	out = tailStr(out, 4096)
+	if err != nil {
+		logf("armarium-%s failed (%v):\n%s", what, err, out)
+		return fmt.Errorf("armarium-%s: %v\n%s", what, err, out)
+	}
+	logf("armarium-%s ok:\n%s", what, out)
+	fmt.Println(out)
+	return nil
+}
+
+// armariumSync — push active adapters (by digest) to the guest, only what
+// differs. The script refuses when the guest doesn't answer.
+func armariumSync(ctx context.Context, args []string, logf func(string, ...any)) error {
+	script, err := checkManagedScript(armariumRepoPath, filepath.Join("deploy", "sync.sh"))
+	if err != nil {
+		return err
+	}
+	out, err := runCmd(ctx, script)
+	return armariumScriptTail("sync", script, out, err, logf)
+}
+
+// armariumDoctor — the armarium deploy gate (app + host checks: containers,
+// libvirt domain/network, firewall, published bindings, state ownership).
+// Read-only, so no confirm. 600 s: the host half runs the guest's own checks
+// too, and panel-api clamps the action's subprocess to timeout_sec + 10,
+// capped at 660 s (same budget as the servitor script actions).
+func armariumDoctor(ctx context.Context, args []string, logf func(string, ...any)) error {
+	script, err := checkManagedScript(armariumRepoPath, filepath.Join("deploy", "doctor.sh"))
+	if err != nil {
+		return err
+	}
+	out, err := runCmd(ctx, script, "--host")
+	return armariumScriptTail("doctor", script, out, err, logf)
+}
+
+// armariumUpdate — rebuild the image, recreate the containers, wait for a
+// fresh worker heartbeat, doctor. Refuses while an agent run is in flight
+// (exit 1: nothing touched) or when the precondition doctor FAILs (exit 6).
+// 600 s keeps it inside the panel-api's 660 s HTTP cap with headroom — the
+// same budget as the servitor script actions (timeout_sec + 10, cap 660).
+func armariumUpdate(ctx context.Context, args []string, logf func(string, ...any)) error {
+	script, err := checkManagedScript(armariumRepoPath, filepath.Join("deploy", "update.sh"))
+	if err != nil {
+		return err
+	}
+	out, err := runCmd(ctx, script)
+	return armariumScriptTail("update", script, out, err, logf)
+}
+
 var registry = map[string]Action{
 	"restart-service": {
 		Summary: "Restart a systemd service",
@@ -1651,5 +1822,52 @@ var registry = map[string]Action{
 		Timeout: 600 * time.Second,
 		Confirm: false,
 		Run:     servitorDoctor,
+	},
+	"armarium-status": {
+		Summary: "Armarium VM state + app /healthz probe (read-only)",
+		Group:   "armarium",
+		Args:    nil,
+		Timeout: 30 * time.Second,
+		Confirm: false,
+		Run:     armariumStatus,
+	},
+	"armarium-vm-restart": {
+		Summary: "Reboot the armarium VM (planned; the guest has nothing persistent to lose)",
+		Group:   "armarium",
+		Args:    nil,
+		Timeout: 60 * time.Second,
+		Confirm: true,
+		Run:     armariumVMRestart,
+	},
+	"armarium-sync": {
+		Summary: "Push active adapters (by digest, only what differs) to the armarium guest",
+		Group:   "armarium",
+		Args:    nil,
+		// 10 min: same panel-api clamp as the servitor script actions
+		// (timeout_sec + 10, cap 660 s) — the guest round-trip is the
+		// slow part, not the push itself.
+		Timeout: 600 * time.Second,
+		Confirm: true,
+		Run:     armariumSync,
+	},
+	"armarium-doctor": {
+		Summary: "Run the armarium deploy doctor (app + host checks, --host)",
+		Group:   "armarium",
+		Args:    nil,
+		// 10 min: the host half probes containers, libvirt and the guest.
+		// Same panel-api clamp as armarium-sync (timeout_sec + 10, cap 660 s).
+		Timeout: 600 * time.Second,
+		Confirm: false,
+		Run:     armariumDoctor,
+	},
+	"armarium-update": {
+		Summary: "Rebuild the armarium image, recreate its containers, verify worker heartbeat + doctor",
+		Group:   "armarium",
+		Args:    nil,
+		// 10 min: image build + recreate + heartbeat wait. Same panel-api
+		// clamp as armarium-sync (timeout_sec + 10, cap 660 s).
+		Timeout: 600 * time.Second,
+		Confirm: true,
+		Run:     armariumUpdate,
 	},
 }

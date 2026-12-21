@@ -179,16 +179,34 @@ stack_sync_configs() { # <target-dir>
     fi
   done <<<"$target_list"
   info "Writing secrets into deployed configs (repo copies keep placeholders)"
-  local v_acme_email v_acme_ca v_panel_token v_searxng_secret
+  local v_acme_email v_acme_ca v_panel_token v_searxng_secret v_armarium_edge_key armarium_edge_key
   v_acme_email="$(sed_escape_replacement "$ACME_EMAIL")"
   v_acme_ca="$(sed_escape_replacement "${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}")"
   v_panel_token="$(sed_escape_replacement "$PANEL_TOKEN")"
   v_servitor_edge_key="$(sed_escape_replacement "$SERVITOR_EDGE_KEY")"
+  # armarium: read it guarded, then refuse to ship an empty or unfilled one.
+  # `common.sh` is `set -euo pipefail`, so a bare "$ARMARIUM_EDGE_KEY" here
+  # dies half-way through the sync; sed answers an unset variable by writing
+  # nothing, so an empty substitution passes the leftover grep and ships an
+  # empty header, which the app refuses exactly like a wrong one. `REPLACE_ME`
+  # is the third shape (01-secrets.sh writes it when the app's checkout is
+  # not on this box). Guarded on the middleware block being merged, because
+  # Armarium is not always installed. Escaped with sed_escape_replacement
+  # because a secret may contain `&`, which sed reads as "the text just
+  # matched" — and this is the only place the substituted bytes exist.
+  armarium_edge_key="${ARMARIUM_EDGE_KEY:-}"
+  if grep -q '__ARMARIUM_EDGE_KEY__' "$REPO_ROOT/compose/traefik/dynamic/middlewares.yml" \
+     && { [ -z "$armarium_edge_key" ] || [ "$armarium_edge_key" = '__ARMARIUM_EDGE_KEY__' ] \
+          || [ "$armarium_edge_key" = 'REPLACE_ME' ]; }; then
+    die "ARMARIUM_EDGE_KEY is empty or still a placeholder in \$REPO_ROOT/.env and compose/traefik/dynamic/middlewares.yml defines armarium-edge: copy the value out of /opt/armarium-repo/.env (sudo grep '^ARMARIUM_EDGE_KEY=' /opt/armarium-repo/.env). An empty or placeholder value ships as a header the app refuses, and every armarium request 403s."
+  fi
+  v_armarium_edge_key="$(sed_escape_replacement "$armarium_edge_key")"
   sudo sed -i \
     -e "s|__ACME_EMAIL__|${v_acme_email}|g" \
     -e "s|__ACME_CA_SERVER__|${v_acme_ca}|g" \
     -e "s|__PANEL_TOKEN__|${v_panel_token}|g" \
     -e "s|__SERVITOR_EDGE_KEY__|${v_servitor_edge_key}|g" \
+    -e "s|__ARMARIUM_EDGE_KEY__|${v_armarium_edge_key}|g" \
     "$target/traefik/traefik.yml" \
     "$target/traefik/dynamic/middlewares.yml"
   # The SearXNG instance secret. The container env carries no SEARXNG_SECRET
@@ -203,14 +221,14 @@ stack_sync_configs() { # <target-dir>
     v_searxng_secret="$(sed_escape_replacement "$SEARXNG_SECRET")"
     sudo sed -i -e "s|__SEARXNG_SECRET__|${v_searxng_secret}|g" "$target/searxng/settings.yml"
   fi
-  if sudo grep -RqE '__ACME_EMAIL__|__ACME_CA_SERVER__|__PANEL_TOKEN__|__SERVITOR_EDGE_KEY__|__SEARXNG_SECRET__' "$target/traefik" "$target/searxng" "$target/docker-compose.yml" 2>/dev/null; then
+  if sudo grep -RqE '__ACME_EMAIL__|__ACME_CA_SERVER__|__PANEL_TOKEN__|__SERVITOR_EDGE_KEY__|__ARMARIUM_EDGE_KEY__|__SEARXNG_SECRET__' "$target/traefik" "$target/searxng" "$target/docker-compose.yml" 2>/dev/null; then
     die "secret substitution failed — placeholders remain under $target"
   fi
   sudo install -m 600 "$REPO_ROOT/.env" "$target/.env"
   # Re-derive the panel-uid reduced env files so an .env edit stays one-shot.
   sync_panel_api_env "$target"
   sync_ddns_env "$target"
-  sudo chmod 600 "$target/traefik/dynamic/middlewares.yml"   # contains PANEL_TOKEN + the servitor edge key
+  sudo chmod 600 "$target/traefik/dynamic/middlewares.yml"   # contains PANEL_TOKEN + the servitor/armarium edge keys
   # The deployed settings.yml carries the instance secret — tar restores the
   # repo's root:root 0644 on every sync, so BOTH lines run every sync: the
   # chown because the app reads it as uid 977 at import (root:root 0600
@@ -587,10 +605,12 @@ managed_script_check() { # <script> — the bash mirror of panel-do's checkManag
   # file or the checkout dir itself — so the WHOLE chain is checked, not just
   # the leaf. panel-do applies the identical check in Go to every script IT
   # execs (the clone's setup/08|09-*.sh, the servitor's
-  # deploy/sync|doctor.sh); this mirror covers what THIS tree root-execs
-  # outside panel-do: the 08-update.sh servitor tail's
-  # /opt/servitor-repo/deploy/{update,sync,doctor}.sh +
-  # deploy/guest/build.sh (the tail's executed python,
+  # deploy/sync|doctor.sh, the armarium's deploy/sync|doctor|update.sh);
+  # this mirror covers what THIS tree root-execs outside panel-do: the
+  # 08-update.sh servitor tail's /opt/servitor-repo/deploy/{update,sync,doctor}.sh
+  # + deploy/guest/build.sh and the armarium tail's
+  # /opt/armarium-repo/deploy/{update,sync,doctor}.sh + deploy/guest/build.sh
+  # (the servitor tail's executed python,
   # deploy/resolve_target.py, runs under an interpreter — its file-level
   # writability is managed_data_check's; its replaceability rides this
   # chain). A swapped script is root code execution — the check, not the

@@ -175,7 +175,8 @@ dig +short pietrasik.top @ns1.dnsowl.com  # what namesilo thinks is true
 frontend) **and** floats everything within its declared *line*. It requires a green `make doctor`, snapshots everything before
 touching anything, and auto-rolls-back on any failure — updates are routine and safe by construction. After the gates pass it
 also updates the servitor agent VM (when installed) as a **best-effort tail**: a servitor failure never rolls back the host
-stack (the servitor world rolls back on its own) — `SERVITOR_UPDATE=0` skips it.
+stack (the servitor world rolls back on its own) — `SERVITOR_UPDATE=0` skips it. After that it runs Armarium (when
+installed) as a second best-effort tail on the same terms — `ARMARIUM_UPDATE=0` skips it.
 
 ```bash
 make update      # preflight (repo compose must render with repo .env) + doctor precondition —
@@ -188,6 +189,9 @@ make update      # preflight (repo compose must render with repo .env) + doctor 
                  # → servitor (agent VM) update — best-effort tail after the gates: floats pi/extension +
                  #   rebuilds/swaps the guest image when its userland is stale (skips a shut-off VM — the
                  #   tick never wakes it; never gates, never rolls back the host)
+                 # → armarium update — best-effort tail after the gates: rebuilds + recreates its own
+                 #   compose project and waits for a fresh worker heartbeat (never gates, never rolls
+                 #   back the host)
                  # → on any failure of the GATES above: automatic rollback of all of it, re-gated
 make rollback              # on demand: undo the last `make update` (same machinery)
 make rollback WHAT=radiance  # or: images ONLY of the services WHAT matches — a name (gpu-tp2), a
@@ -303,6 +307,7 @@ panel-do update-run  →  setup/08-update.sh --detach   (the same make update �
 
 - **It keeps** everything in the **lines** table above fresh — floating container images (patch+minor security releases of the internet-facing stack + the full `latest` movement of radiance and searxng), panel-web's build bases, npm/pip deps within their declared ranges + any change committed to the server clone but not applied
 - **Servitor update** (when installed): the tick's `make update` includes a best-effort update of the servitor agent VM AFTER the host's gates passed (can add ~40min (image rebuild when the guest userland outgrew the freshness floor) + VM downtime during the swap; a shut-off VM stays shut (planned downtime — the tick never starts it) and the float lands on the next tick after it's back (or a manual `sudo make update` in the host checkout); failure never fails the host tick — `SERVITOR_UPDATE=0` skips it)
+- **Armarium update** (when installed): the tick's `make update` includes a best-effort update of Armarium AFTER the host's gates passed (rebuilds its image, recreates its containers, waits for a fresh worker heartbeat, then runs its doctor; refuses while an agent run is in flight; rollback is Armarium's own — `deploy/update.sh --ref <previous sha>` — not the host snapshot); failure never fails the host tick — `ARMARIUM_UPDATE=0` skips it
 - **It doesn't** git pull (the clone moves only when you edit it — if you're at the computer, you can run a manual update), apply major versions (they're deliberate edits and the panel flags them in red when they land — e.g. authelia 4 → 5, node base image 22 → 24) or touch host OS packages. `panel-do` / `panel-ddns` still update only via a repo edit + their make target — and panel-api consumes panel-do's `gpu-fleet` output (instance → the radiance config its block mounts), so when you change that contract, `make panel-do` runs BEFORE the `make update` that relies on the new output (the old binary just omits the field and panel-api falls back to the service-name file — fine while no config file has been renamed or deleted)
 - **Registration**: every `make update` writes the `repo_root` (+ `repo_head` when the checkout is a git repo) into the state file (`/opt/panel/.update-state`). The auto-update runs from the last clone from which you ran `make update` (moved the clone? Run a manual update from the new location to re-register it)
 - **Dirty clone = skip** (uncommitted changes in the clone make the tick skip — the panel shows you why; a skipped tick (or one that fires when an update is already running) exits 75 which is a success from the timer's point of view) — a git checkout that can't be read (a corrupt index — e.g. power loss or an interrupted git write) makes the tick fail rather than skip (fail closed: the panel's Overview banner shows “clone git status unreadable”) (a leftover `.git/index.lock` is handled by the skip path above). The panel's *run anyway* button (and a manual `make update`) applies the working tree as-is (that's the deliberate path for in-progress edits)
@@ -774,6 +779,56 @@ make update                          # gated: sync + recreate + doctor gate
 | rotate keys | host `.env` → servitor `deploy/sync.sh` (re-injects the key slice into the guest's 0600 env file) + restart. The portcullis stack's copy of the key floats with its own `make update` as usual. The edge key (`SERVITOR_EDGE_KEY`) rotates on BOTH sides: this repo's .env (the middleware's source) + `/opt/servitor-repo/.env` (the guest's copy), then `make update` here + a servitor-sync (the doctor's key probe catches a half-rotation) |
 
 Note that the four actions execute `virsh` and the checkout's `deploy/sync.sh` / `deploy/doctor.sh` as root, and portcullis's `make update` servitor tail (`setup/08-update.sh`) root-execs `deploy/update.sh` (which in turn root-execs `deploy/guest/build.sh`/`sync.sh`/`doctor.sh` and runs the executed python `deploy/resolve_target.py` under python3) — those scripts (and their directory, every ancestor up to `/`) must not be group/other-writable and must not be owned by `panel` (`checkManagedScript` for the actions; `managed_script_check` (bash mirror) for the tail (runs outside of panel-do) + file-level `managed_data_check` for `resolve_target.py` (shebang is never the exec path) — same anti-swap checks as the auto update clone). Relocating the checkout = move it under a non-writable tree (a group/other-writable directory anywhere in the chain = a replaceable root script)
+
+## Armarium (translation agent VM)
+
+The [armarium](https://github.com/ConnorPietrasik/armarium) project (a translation agent: a UI/API app that dispatches scraping jobs to a libvirt VM, `armarium-guest`, which fetches web content and posts results back — adapters execute only inside the guest, never in the app) is hosted on this server. The app is its own docker compose project (`compose.yaml` at the repo root: `armarium-ui` / `armarium-submit` / `armarium-worker`), deliberately not part of the panel's compose file, so one bad Armarium healthcheck can't roll back Traefik, Authelia and the GPU fleet. Only `armarium-ui` joins the external `edge` network: the file provider serves it by service name (`armarium-ui:8790`) as the upstream of a single traefik route that carries the auth chain (the user gate, admins only) + a middleware that injects an edge credential the app re-verifies on every route (the app authenticates no user — that credential is what stops a neighbor container from driving it by service name). The submit listener (default port 8791, machine token in both directions, published to the virbr0 address only) is never routed. If `ARMARIUM_PORT` changes in the app's `.env`, the route's URL must change with it (the app's doctor checks `traefik_routes`).
+
+Day-2 control: five `panel-do` actions (`armarium-status`, `armarium-vm-restart`, `armarium-sync`, `armarium-doctor`, `armarium-update`) running `virsh` and scripts from the armarium repo's host-side checkout at `/opt/armarium-repo` (a separate repo — keep that path). The route, the Authelia rule, the middleware, the panel-do actions and the doctor section are already in this repo — the merge procedure that produced them is the armarium repo's `deploy/portcullis/fragments.md`.
+
+`make doctor` has a section for it (route absent = skip; edge-key drift or a stale panel-do binary = fail; the app's own doctor is printed but never `bad` — warn-only, since it fails for app-side reasons like the VM being off or the guest not rebuilt after a key rotation). The section root-execs `deploy/doctor.sh --host` only after its local managed-script check passes.
+
+### One-time install (short version)
+
+Detail lives in the armarium repo (README, `deploy/setup.sh`); this is the panel-side shape:
+
+```bash
+# 1. Armarium repo checkout (root/admin-owned, non-writable chain — see the managed-scripts note below)
+sudo git clone git@github.com:ConnorPietrasik/armarium.git /opt/armarium-repo
+cd /opt/armarium-repo
+sudo cp .env.example .env && sudo chmod 600 .env   # set the paths/secrets per the repo's README
+
+# 2. One-time prep (packages, state dirs, container uid, secrets incl. ARMARIUM_EDGE_KEY, libvirt network + firewall, guest image)
+sudo deploy/setup.sh --dry-run   # review first
+sudo deploy/setup.sh             # --no-image skips the guest image
+sudo make doctor                 # green before starting the stack
+sudo make up                     # build image, docker compose up -d
+sudo make guest                  # build the guest image and define/start the domain
+make sync                        # push adapters to the guest
+
+# 3. Edge key into THIS repo's .env — the middleware's source. Fresh panel .env: setup/01-secrets.sh copies it automatically. Existing server: make secrets leaves .env alone, so copy it by hand first:
+sudo grep '^ARMARIUM_EDGE_KEY=' /opt/armarium-repo/.env   # add ARMARIUM_EDGE_KEY=<value> to this checkout's .env (never generate a second one — a mismatch 403s every request; make doctor cross-checks both files)
+
+# 4. Panel side
+sudo -u "$SUDO_USER" make panel-do   # only if this clone predates the armarium actions
+make update                          # gated: sync + recreate + doctor gate
+# 5. Verify: https://armarium.pietrasik.top (2FA → UI), panel → armarium-status (vm running + healthz ok), armarium-doctor (GREEN). Client machines: tools/panel-hosts.sh picks the new name up automatically (it reads the routes)
+```
+
+### Day-2
+
+| task | how |
+|---|---|
+| VM state / app liveness | panel → `armarium-status` (virsh state + loopback `/healthz` probe, `worker_age_s` included; probe failures degrade to a string) |
+| planned reboot | panel → `armarium-vm-restart` (ACPI reboot; the guest's state dir is tmpfs and the app re-pushes what a reboot costs it — restart, never destroy) |
+| push adapters to the guest | edit adapters in `/opt/armarium-repo`, panel → `armarium-sync` (`deploy/sync.sh`: active adapters by digest, only what differs; refuses when the guest doesn't answer) |
+| deploy gate | panel → `armarium-doctor` (`deploy/doctor.sh --host`: app + host checks — containers, libvirt domain/network, firewall, published bindings, state ownership) |
+| update the app | it runs itself as the best-effort tail of portcullis's own `make update` (host gates pass first; failure never rolls back the host stack — `ARMARIUM_UPDATE=0` skips it) or panel → `armarium-update` (rebuild image, recreate containers, wait for a fresh worker heartbeat, doctor; refuses while an agent run is in flight). Deliberately NOT a panel action: rollback — `deploy/update.sh --ref <previous sha>` over ssh (it checks out, rebuilds and recreates), or set `ARMARIUM_IMAGE_TAG` back to the previous sha in the app's `.env` and `docker compose up -d` (the old image is still on the box, no build) |
+| rotate the edge key | generate the new value once, set it in BOTH `/opt/armarium-repo/.env` and this repo's `.env`, then `make update` here (the middleware); the doctor's key check catches a half-rotation |
+
+No purge/delete/translation-pointer/adapter-edit action is wired to the panel at all — the purge (`app/purge.py`) is the one act that destroys stored bytes and doesn't want a button.
+
+Note that the five actions execute `virsh` and the checkout's `deploy/sync.sh` / `deploy/doctor.sh` / `deploy/update.sh` as root, `make doctor` root-execs `deploy/doctor.sh --host`, and portcullis's `make update` armarium tail (`setup/08-update.sh`) root-execs `deploy/update.sh` (which in turn runs `deploy/doctor.sh`) — those scripts (and their directory, every ancestor up to `/`) must not be group/other-writable and must not be owned by `panel` (`checkManagedScript` for the actions; `managed_script_check` (bash mirror) for the tail; `check_armarium_managed_script` (local mirror in `setup/07-doctor.sh`) for the doctor — same anti-swap checks as the auto update clone). Relocating the checkout = move it under a non-writable tree (a group/other-writable directory anywhere in the chain = a replaceable root script)
 
 ## Add a privileged action
 

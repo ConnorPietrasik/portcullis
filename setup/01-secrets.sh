@@ -28,6 +28,14 @@ sed -i \
   -e "s|__SERVITOR_EDGE_KEY__|${servitor_edge_key}|g" \
   "$REPO_ROOT/.env"
 
+# armarium: the edge credential Traefik injects and the app re-checks on
+# every route. The value is Armarium's, in /opt/armarium-repo/.env —
+# generating a second one here 403s every request. Leave the REPLACE_ME
+# sentinel when the app's checkout is not on this box (the common.sh
+# substitution guard and the doctor both know it).
+armarium_edge_seed="$(sudo grep -m1 -E '^[[:space:]]*ARMARIUM_EDGE_KEY[[:space:]]*=' /opt/armarium-repo/.env 2>/dev/null | cut -d= -f2- || true)"
+sed -i -e "s|__ARMARIUM_EDGE_KEY__|$(sed_escape_replacement "${armarium_edge_seed:-REPLACE_ME}")|g" "$REPO_ROOT/.env"
+
 # Placeholder-survival assert: the fill list above is hardcoded, so a
 # placeholder added to .env.example WITHOUT a sed line here survives verbatim
 # into a fresh .env and every other check passes on it (the value is a public

@@ -1,0 +1,26 @@
+# Armarium (separate compose project, /opt/armarium-repo): only armarium-ui
+# joins the external `edge` network, so the upstream is its service name,
+# resolved by docker DNS — not an address (the container's IP changes on
+# recreate). Port is ARMARIUM_PORT. The submit listener (machine token,
+# virbr0 only) is never routed. Two gates: auth-chain (Authelia) then
+# armarium-edge (the credential the app re-checks on every route).
+http:
+  routers:
+    armarium:
+      rule: "Host(`armarium.pietrasik.top`)"
+      entryPoints:
+        - websecure
+      service: armarium
+      middlewares:
+        - auth-chain@file
+        - armarium-edge@file
+  services:
+    armarium:
+      loadBalancer:
+        servers:
+          - url: "http://armarium-ui:8790"
+        responseForwarding:
+          # The UI watches the queue over SSE; a buffered proxy turns a live
+          # queue into a page that refreshes when it feels like it.
+          flushInterval: 100ms
+        passHostHeader: true

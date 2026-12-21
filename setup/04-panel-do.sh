@@ -75,6 +75,13 @@ expect_exit 65 gpu-stop notaninstance             # not a gpu-* service name
 # arguments — a stray token would only ever reach validation, never exec):
 expect_exit 65 servitor-sync extraarg             # arity
 expect_exit 65 servitor-doctor extraarg           # arity
+# armarium actions likewise (rollback is `deploy/update.sh --ref`, an ssh
+# act — never an argument):
+expect_exit 65 armarium-status extraarg           # arity
+expect_exit 65 armarium-doctor extraarg           # arity
+expect_exit 65 armarium-sync extraarg             # arity
+expect_exit 65 armarium-update extraarg           # arity
+expect_exit 65 armarium-vm-restart extraarg       # arity
 
 if sudo -u panel sudo -n /usr/local/libexec/panel-do list-services | python3 -c 'import json,sys
 d = json.load(sys.stdin)

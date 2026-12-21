@@ -34,6 +34,12 @@ access_control:
     - domain: servitor.pietrasik.top
       policy: deny
 
+    - domain: armarium.pietrasik.top
+      policy: two_factor
+      subject: ['group:admins']
+    - domain: armarium.pietrasik.top
+      policy: deny # without this catch-all, non-admins fall to the wildcard below and are admitted after 2FA
+
     # Example rules — uncomment (kept ABOVE the wildcard) when you add these apps:
     # - domain: jellyfin.pietrasik.top # friends-only app
     #   policy: two_factor

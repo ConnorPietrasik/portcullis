@@ -1,6 +1,7 @@
-# Shared middlewares. The __PANEL_TOKEN__ / __SERVITOR_EDGE_KEY__ values are
-# placeholders — stack_sync_configs (setup/common.sh) substitutes them in the
-# deployed files (which then hold secrets — chmod 600 on the server).
+# Shared middlewares. The __PANEL_TOKEN__ / __SERVITOR_EDGE_KEY__ /
+# __ARMARIUM_EDGE_KEY__ values are placeholders — stack_sync_configs
+# (setup/common.sh) substitutes them in the deployed files (which then hold
+# secrets — chmod 600 on the server).
 
 http:
   middlewares:
@@ -40,3 +41,8 @@ http:
       headers:
         customRequestHeaders:
           X-Servitor-Edge-Key: __SERVITOR_EDGE_KEY__
+
+    armarium-edge:
+      headers:
+        customRequestHeaders:
+          X-Armarium-Edge-Key: __ARMARIUM_EDGE_KEY__

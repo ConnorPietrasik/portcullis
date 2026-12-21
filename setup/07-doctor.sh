@@ -1448,6 +1448,170 @@ else
   fi
 fi
 
+# ── armarium (translation agent VM) ──────────────────────────────────────────
+# Armarium is a separate project (its own repo, checked out at
+# /opt/armarium-repo, three compose services on the `edge` network plus a
+# libvirt scraper VM): one file-provider route to the armarium-ui service.
+# Gated on the route like servitor: absent = SKIP. `bad` is reserved for
+# what this section can check itself (the panel's files: the edge key and
+# the panel-do registry); Armarium's own doctor is printed but never `bad`
+# — it fails for reasons that have nothing to do with this panel's config
+# (VM off, dispatch route not applied, guest not rebuilt after a key
+# rotation), and a `bad` here rolls the fleet back on every update.
+# armarium_key_norm / check_armarium_edge_key live HERE, not in common.sh:
+# this file sources only envload.sh, so a helper in common.sh would be
+# "command not found" and 127 would fall through to `bad`.
+armarium_key_norm() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  # Strip one pair of matching surrounding quotes (a lone/unterminated one
+  # is left alone — it drifts against the bare value, as it would at deploy).
+  if (( ${#v} >= 2 )) && { [[ "${v:0:1}" == '"' && "${v: -1}" == '"' ]] \
+      || [[ "${v:0:1}" == "'" && "${v: -1}" == "'" ]]; }; then
+    v="${v:1:${#v}-2}"
+  fi
+  printf '%s' "$v"
+}
+# 0 agree, 1 unusable/empty/placeholder, 2 mismatch — the caller decides how loud.
+check_armarium_edge_key() {
+  local a b
+  # Read both files with `sudo grep`: they are root-owned 0600 and this runs
+  # as the operator, so a plain read comes back empty and reports "not
+  # filled in" about a key that is sitting there. Trim, then strip one pair
+  # of matching quotes, so a value quoted on one side and bare on the other
+  # is the SAME key. Neither branch ever prints a value. Never `source`:
+  # the secret is allowed to contain $(...).
+  a="$(sudo grep -m1 -E '^[[:space:]]*ARMARIUM_EDGE_KEY[[:space:]]*=' "$REPO_ROOT/.env" 2>/dev/null | cut -d= -f2- || true)"
+  b="$(sudo grep -m1 -E '^[[:space:]]*ARMARIUM_EDGE_KEY[[:space:]]*=' /opt/armarium-repo/.env 2>/dev/null | cut -d= -f2- || true)"
+  a="$(armarium_key_norm "$a")"; b="$(armarium_key_norm "$b")"
+  [ -n "$a" ] || { echo "armarium: ARMARIUM_EDGE_KEY is not filled in $REPO_ROOT/.env"; return 1; }
+  # A placeholder is 1 and not 2: "the panel has not been given Armarium's
+  # key yet" is routed-but-not-installed, which is a warn, not drift.
+  [ "$a" = 'REPLACE_ME' ] && { echo "armarium: $REPO_ROOT/.env still holds the REPLACE_ME placeholder — copy the value out of /opt/armarium-repo/.env"; return 1; }
+  [ -n "$b" ] || { echo "armarium: no ARMARIUM_EDGE_KEY in /opt/armarium-repo/.env"; return 1; }
+  [ "$a" != "$b" ] || return 0
+  echo "armarium: the panel's ARMARIUM_EDGE_KEY and /opt/armarium-repo/.env disagree — every request 403s"
+  return 2
+}
+# 0 ok, 1 not a managed script. Local mirror of common.sh's managed_script_check
+# (and panel-do's checkManagedScript): this file sources only envload.sh, so
+# the common.sh helper would be "command not found" here. The doctor below
+# root-execs deploy/doctor.sh, so it gets the same anti-swap standard as
+# every other root exec of a checkout script: regular executable file with a
+# bash shebang, and the file, its directory, and every ancestor up to /
+# neither group/other-writable nor owned by the panel user.
+check_armarium_managed_script() { # <script>
+  local script="$1" d mode uid first panel_uid
+  panel_uid="$(id -u panel 2>/dev/null || true)" # absent user → owner checks skipped (Go: same)
+  d="$(dirname -- "$script")"
+  while :; do
+    mode="$(stat -c '%a' -- "$d" 2>/dev/null || true)"
+    if [[ -z "$mode" || ! -d "$d" ]]; then
+      echo "managed-script: $d: cannot stat (missing, not a directory, or unreadable) — the checkout chain must be verifiable" >&2
+      return 1
+    fi
+    if (( (8#$mode) & 8#022 )); then
+      echo "managed-script: $d is group/other-writable (mode $mode) — the checkout must live somewhere only you (and root) can write" >&2
+      return 1
+    fi
+    uid="$(stat -c '%u' -- "$d" 2>/dev/null || true)"
+    if [[ -n "$panel_uid" && "$uid" == "$panel_uid" ]]; then
+      echo "managed-script: $d is owned by the panel user" >&2
+      return 1
+    fi
+    [[ "$d" == "/" ]] && break
+    d="$(dirname -- "$d")"
+  done
+  if [[ -d "$script" ]]; then
+    echo "managed-script: $script is a directory" >&2
+    return 1
+  elif [[ ! -f "$script" ]]; then
+    echo "managed-script: $script is missing (or not a regular file)" >&2
+    return 1
+  fi
+  mode="$(stat -c '%a' -- "$script" 2>/dev/null || true)"
+  if [[ -z "$mode" ]]; then
+    echo "managed-script: $script: cannot stat" >&2
+    return 1
+  fi
+  if (( (8#$mode & 8#0111) == 0 )); then
+    echo "managed-script: $script is not executable (mode $mode) — re-pull the repo (the exec bit is committed)" >&2
+    return 1
+  fi
+  if (( (8#$mode) & 8#022 )); then
+    echo "managed-script: $script is group/other-writable (mode $mode)" >&2
+    return 1
+  fi
+  uid="$(stat -c '%u' -- "$script" 2>/dev/null || true)"
+  if [[ -n "$panel_uid" && "$uid" == "$panel_uid" ]]; then
+    echo "managed-script: $script is owned by the panel user" >&2
+    return 1
+  fi
+  IFS= read -r first < "$script" || true
+  first="${first%$'\r'}"
+  if [[ "${first:-}" != "#!/usr/bin/env bash" ]]; then
+    echo "managed-script: $script has no bash shebang (first line '${first:-}') — not a managed bash script" >&2
+    return 1
+  fi
+  return 0
+}
+section "armarium (translation agent VM)"
+armarium_route="$(grep -l 'armarium\.pietrasik\.top' \
+    "$REPO_ROOT"/compose/traefik/dynamic/*.yml /opt/panel/traefik/dynamic/*.yml 2>/dev/null | sed -n '1p' || true)"
+if [ -z "$armarium_route" ]; then
+  skip "no armarium route in this stack (not installed here)"
+else
+  # Panel-owned facts first: allowed to be bad, because the fix lives in
+  # this repo's files. One call yields both the sentence and the verdict
+  # (do not call it twice, and do not pipe it into `head` — under
+  # `pipefail` the writer dies of SIGPIPE and the substitution comes back
+  # empty).
+  armarium_key_msg="$(check_armarium_edge_key 2>&1)"
+  armarium_key_rc=$?
+  case "$armarium_key_rc" in
+    0) ok "ARMARIUM_EDGE_KEY agrees between the panel and /opt/armarium-repo" ;;
+    1) warn "armarium edge key unusable — $armarium_key_msg"
+       hint "copy the value from /opt/armarium-repo/.env into this checkout's own .env (sudo grep '^ARMARIUM_EDGE_KEY=' /opt/armarium-repo/.env); it is Armarium's key — never generate one here" ;;
+    *) bad "ARMARIUM_EDGE_KEY drift between the panel and the app — every armarium request 403s"
+       hint "make the two .env files hold the SAME value, then make update" ;;
+  esac
+  # A panel-do binary older than the merge makes the panel's armarium
+  # buttons 500 forever, and the only way to see that from the host is to
+  # ask the binary. Capture the list once and test the string: do not write
+  # `… --list | grep -q …`, because `grep -q` exits at the match, the
+  # writer is still writing, and `pipefail` makes that 141 — so a registry
+  # that HAS the action reads as NO MATCH, and here a `bad` rolls the fleet
+  # back.
+  armarium_panel_do="$(sudo -u panel sudo -n /usr/local/libexec/panel-do --list 2>/dev/null || true)"
+  if [[ "$armarium_panel_do" == *'"name":"armarium-status"'* ]]; then
+    ok "armarium-* actions present in the panel-do registry"
+  else
+    bad "panel-do registry missing armarium-status — the panel's armarium actions are dead"
+    hint "make panel-do (the installed /usr/local/libexec/panel-do predates the armarium entries)"
+  fi
+  # Armarium's own facts: printed, never bad. `--host` because this runs on
+  # the server with sudo: without the host half the containers, the libvirt
+  # domain, the guest's rules, the published bindings and the state-
+  # directory ownership are never asked.
+  if [ ! -x /opt/armarium-repo/deploy/doctor.sh ]; then
+    warn "armarium is routed here but /opt/armarium-repo/deploy/doctor.sh is not installed (run deploy/setup.sh)"
+  elif ! check_armarium_managed_script /opt/armarium-repo/deploy/doctor.sh; then
+    # Never root-exec an unvetted checkout script: a writable path in the
+    # chain makes it replaceable. Warn, don't bad — the app doctor is
+    # warn-only here by design, and the gate is the same one panel-do and
+    # the update tail apply before their own execs.
+    warn "armarium doctor.sh failed the managed-script check — not running it as root (chmod go-w the offending path, never chown panel)"
+  else
+    status=0
+    ( cd /opt/armarium-repo && sudo -E ./deploy/doctor.sh --host ) || status=$?
+    case "$status" in
+      0) ok "armarium doctor" ;;
+      1) warn "armarium doctor warned — see its lines above" ;;
+      *) warn "armarium doctor FAILED — see its lines above (not a stack fault: re-run it, or panel → armarium-doctor)" ;;
+    esac
+  fi
+fi
+
 # ── panel-ddns ───────────────────────────────────────────────────────────────
 section "panel-ddns (dynamic IP)"
 if systemctl is-active --quiet panel-ddns.timer 2>/dev/null; then
