@@ -15,6 +15,11 @@ models:
     model: /models/video/minimax-h3-i8.rad
     tp: 2
     vision-tower-placement: ram
+    # radiance 2.13.0 regression: rank 1 is charged its 18.01 GiB of unshareable
+    # tower units but the host pool budget no longer carries them — startup OOMs
+    # without this. All ranks together (config_parse divides by tp); measured with
+    # tools/gpu-mlen-test.sh. Drop once upstream fixes the budget/share split.
+    host-pool-mib: 37888
     park: {ram: never}
   NoctQ-V4:
     model: /models/image/noctq-v4-uncensored-iq8r.rad
