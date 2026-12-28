@@ -160,6 +160,23 @@ services:
       - panel.manage=LLM TP4
       - panel.category=LLM
       - gpu.cards=4
+  # Fork seat: a Radiance fork built on the server (~/Forks/RadianceTP4-Lab —
+  # RUNBOOK → GPU fleet → "Fork instances"). One fork at a time: swapping forks
+  # is a new image tag (+ seat config), not a new instance.
+  gpu-fork:
+    <<: *gpu-base
+    image: radiance:f49bf1ffc9ff
+    environment:
+      ROCR_VISIBLE_DEVICES: "0,1,2,3"
+      RADIANCE_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY in .env}
+      RADIANCE_LOG: "warn"
+    volumes:
+      - /models/llm:/models/llm:ro
+      - ./gpu-configs/gpu-fork.yaml:/etc/radiance/radiance.yaml:ro
+    labels:
+      - panel.manage=Fork TP4
+      - panel.category=LLM
+      - gpu.cards=4
   gpu-writer:
     <<: *gpu-base
     environment:

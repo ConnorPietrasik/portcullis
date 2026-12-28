@@ -1,0 +1,69 @@
+# Fork seat — a port of RadianceTP4-Lab's configs/tp4-ds41-256gib.yaml
+# (DeepSeek-V4.1-Flash-1214 V2, 236.1 GiB IQR-V4 trunk + MXFP4 DSpark), adapted
+# to the fleet: the server block + api-key gate, model paths under
+# /models/llm/deepseek/ (weights + jinja + expert profile + dspark conf live
+# there — a subdirectory, so the flat /models/llm stays uncluttered), a `default` pool
+# id like every other LLM seat, and the n-gram table on DISK (the fork ships it
+# on RAM — 103 GiB off the host pin budget). Everything else is the fork's
+# verified tuning for 4x R9700 — don't reconcile it with the house seats; re-diff
+# it against the fork repo after each image rebuild. Zero manual env vars needed
+# (the fork's PREFETCH/CHAIN/ENGRAM knobs are default-ON).
+server:
+  host: 0.0.0.0
+  port: 8000
+  api-key-env: RADIANCE_API_KEY
+  kernels: libr4d,spechub,libavx,libgeneric,libref
+memory:
+  gpu-memory-mib: 32256
+  host-mib: 233472          # pin budget; lower this (not host-pool-mib) on smaller RAM hosts
+models:
+  # Virtual id (same name on every llm seat): routes to whichever member is resident.
+  default:
+    pool: [deepseek-v4.1-flash]
+  deepseek-v4.1-flash:
+    aliases: [deepseek41, deepseek-v4.1-flash-1214]
+    preload: true
+    model: /models/llm/deepseek/deepseek-v4.1-flash-1214-tp4-phaseb-b5-mxfp4.rad
+    override-chat-template: /models/llm/deepseek/deepseek41-1214-minja.jinja
+    tp: 4
+    tp-wire: exact
+    placement: expert_tiered
+    place-shadow-slots: 4
+    place-turnover-floor: 8
+    expert-fast-adapt: true
+    expert-early-promote: true
+    draft-expert-placement: auto
+    embedding-placement: ram
+    vision-tower-placement: ram     # read once per image; saves 926 MiB VRAM/card
+    ngram-placement: disk           # the fork's verified config ships this on RAM
+    host-pool-mib: 51200   # non-VRAM routed experts across all ranks
+    weights-disk-tier: false        # refuses boot instead of silently spilling experts onto NVMe
+    expert-profile: /models/llm/deepseek/ds41-1214-live-expert-profile-43l.json
+    expert-pin-top: 0.0245
+    max-model-len: 524288
+    max-num-seqs: 16
+    max-num-batched-tokens: 8192
+    busy-prefill-chunk: 8192
+    checkpoint-interval: 65536
+    checkpoint-policy: tip-only
+    checkpoint-draft-window: true
+    prefill-span: 4
+    prefill-staging: "off"
+    prefill-span-min: 0
+    prefill-span-first: on
+    prefill-span-pass: step
+    prefix-cache-mib: 40960
+    prefix-cache-ttl: 0
+    prefix-resume: nearest
+    kv-cache-dtype: fp8
+    num-speculative-tokens: 5
+    draft-coupling: on
+    draft-verify: traversal
+    draft-hybrid: "off"
+    draft-suffix: "on"
+    draft-confidence: /models/llm/deepseek/dspark-conf.bin
+    draft-max-lanes: 6
+    temp: 1.0
+    top-p: 0.95
+    top-k: 20
+    reasoning-effort-map: "minimal=20,low=35,medium=55,high=75,xhigh=100,max=100"

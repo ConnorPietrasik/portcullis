@@ -17,7 +17,7 @@ tools/demo/
 # 1. mock API — serves the /api read shapes (metrics, containers, gpus, gen,
 #    settings/llm, update, …) as bounded random walks around a snapshot of the
 #    live box: Threadripper, 7× AI PRO R9700 (four saturated chat cards, two
-#    idle gen slots, one reserved x8 card), 13 containers, the real action
+#    idle gen slots, one reserved x8 card), 14 containers, the real action
 #    registry, the gen slot layout. The gen section is a real (tiny) job
 #    store: queued jobs walk the state machine on the poll clock, finished
 #    ones own generated artifacts under /gen/, and create/delete/archive

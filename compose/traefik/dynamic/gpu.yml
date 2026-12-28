@@ -20,13 +20,18 @@ http:
       middlewares: [sec-headers@file]
       service: gpu-tp4
 
+    gpu-fork:
+      rule: "Host(`fork.pietrasik.top`)"
+      middlewares: [sec-headers@file]
+      service: gpu-fork
+
     gpu-writer:
       rule: "Host(`writer.pietrasik.top`)"
       middlewares: [sec-headers@file]
       service: gpu-writer
 
     fleet-open:
-      rule: "(Host(`tp2.pietrasik.top`) || Host(`tp2-1.pietrasik.top`) || Host(`tp2-2.pietrasik.top`) || Host(`tp4.pietrasik.top`) || Host(`writer.pietrasik.top`)) && PathPrefix(`/open`)"
+      rule: "(Host(`tp2.pietrasik.top`) || Host(`tp2-1.pietrasik.top`) || Host(`tp2-2.pietrasik.top`) || Host(`tp4.pietrasik.top`) || Host(`fork.pietrasik.top`) || Host(`writer.pietrasik.top`)) && PathPrefix(`/open`)"
       middlewares: [auth-chain@file]
       service: panel-api
 
@@ -50,6 +55,11 @@ http:
       loadBalancer:
         servers:
           - url: "http://gpu-tp4:8000"
+
+    gpu-fork:
+      loadBalancer:
+        servers:
+          - url: "http://gpu-fork:8000"
 
     gpu-writer:
       loadBalancer:

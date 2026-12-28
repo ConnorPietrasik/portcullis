@@ -162,9 +162,36 @@ while IFS= read -r svc; do
     continue
   fi
   # Local-only images (built on the server rather than pulled) 404 on the
-  # registry — skip those, but a real registry/network failure stops the run.
+  # registry — reuse them, but only if the image is actually present locally:
+  # a missing build must abort here, not pass silently (the service is
+  # restart: "no", so nothing would start to expose it). Any other pull
+  # failure stops the run outright. Note: a not-found-class failure with a
+  # stale local copy of the tag still reuses that copy — this check proves
+  # presence, not freshness.
   if grep -qiE 'not found|manifest unknown|pull access denied|denied: requested access' <<<"$pull_err"; then
-    warn "  $svc: not on a public registry (local image?) — reusing the local image"
+    # stderr to a file, not into cfg_out: a successful render's stderr noise
+    # must not corrupt the JSON parse below (and a parse failure must not
+    # read as "names no image").
+    cfg_err="$(mktemp)"
+    if ! cfg_out="$(stack_compose config --format json 2>"$cfg_err")"; then
+      warn "$(cat "$cfg_err")"
+      rm -f "$cfg_err"
+      die "cannot read the deployed compose config to resolve $svc's image — fix the render error above and re-run"
+    fi
+    [[ -s $cfg_err ]] && warn "$(cat "$cfg_err")"
+    rm -f "$cfg_err"
+    if ! img="$(python3 -c 'import json,sys; print((json.load(sys.stdin).get("services") or {}).get(sys.argv[1], {}).get("image", ""))' "$svc" <<<"$cfg_out")"; then
+      die "cannot parse the deployed compose config to resolve $svc's image — fix the render error above and re-run"
+    fi
+    if [[ -z $img ]]; then
+      die "deployed compose names no image for $svc — cannot verify a local copy; fix the compose block and re-run"
+    fi
+    if sudo docker image inspect "$img" >/dev/null 2>&1; then
+      warn "  $svc: not on a public registry (local image?) — reusing the local image $img"
+    else
+      warn "$pull_err"
+      die "pull of $svc failed and no local image $img exists — if $svc is a local-only image, build it first (e.g. the fork seat's radiance:<sha>); otherwise fix the registry reference and re-run"
+    fi
   else
     warn "$pull_err"
     die "pull of $svc failed — the running stack is untouched; fix the registry/network issue and re-run"

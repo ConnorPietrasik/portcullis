@@ -52,6 +52,7 @@ CORES = 48
 UPTIME_BASE = 12 * 3600 + 33 * 60  # 12h 33m at server start
 
 RADIANCE = "stilldeadcode/radiance:latest"
+RADIANCE_LAB = "radiance:f49bf1ffc9ff"  # the fork seat's locally built image (sha tag)
 
 # (display, service, image, state, status, category, private)
 CONTAINERS = [
@@ -59,6 +60,7 @@ CONTAINERS = [
     ("LLM TP2 1", "gpu-tp2-1", RADIANCE, "running", "Up 2 hours (healthy)", "LLM", False),
     ("LLM TP2", "gpu-tp2", RADIANCE, "running", "Up 13 hours (healthy)", "LLM", False),
     ("LLM TP4", "gpu-tp4", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
+    ("Fork TP4", "gpu-fork", RADIANCE_LAB, "exited", "Exited (0) About an hour ago", "LLM", False),
     ("LLM TP2 2", "gpu-tp2-2", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
     ("panel-panel-web-1", "panel-panel-web", "panel-panel-web:local", "running", "Up 6 minutes (healthy)", "Panel", False),
     ("edge router", "traefik", "traefik:v3.3.12", "running", "Up 3 hours (healthy)", "Panel", False),
@@ -73,6 +75,7 @@ CONTAINERS = [
 CONTAINER_IDS = {
     "gpu-writer": "9f3c1a7d2e0b", "gpu-tp2-1": "4b8e2f9a6c1d", "gpu-tp2": "7d2a4c8e1f3b",
     "gpu-tp4": "c5e9f1a3b7d0", "gpu-tp2-2": "1a6b3d9e5c2f", "panel-panel-web": "8e4f2a6c1d9b",
+    "gpu-fork": "b8f3c2a7d9e1",
     "traefik": "3c7d1e5f9a2b", "authelia": "6f2a8c4e1d7b", "portfolio": "a1d5e9f3c7b0",
     "gpu-gentp1b": "5b9c3e7f2a4d", "gpu-gentp1a": "e7a1f5c9d3b6", "gpu-gentp2": "2c6e0b4a8f1d",
     "searxng": "f4b8d2e6a0c3",
@@ -95,6 +98,7 @@ INSTANCES = [
     ("gpu-tp2-1", "LLM TP2 1", 2, [2, 3], [2, 3], "running", True),
     ("gpu-tp2-2", "LLM TP2 2", 2, [5, 6], None, "exited", False),
     ("gpu-tp4", "LLM TP4", 4, [2, 3, 5, 6], None, "exited", False),
+    ("gpu-fork", "Fork TP4", 4, None, None, "exited", False),
     ("gpu-gentp1a", "Gen TP1-A", 1, [5], [5], "running", False),
     ("gpu-gentp1b", "Gen TP1-B", 1, [6], [6], "running", False),
     ("gpu-gentp2", "Gen TP2", 2, [5, 6], None, "exited", False),
@@ -422,8 +426,8 @@ def gpus() -> dict:
 
 def llm_settings() -> dict:
     return {
-        "order": ["gpu-tp2", "gpu-tp2-1", "gpu-tp2-2", "gpu-tp4"],
-        "status": {"gpu-tp2": "up", "gpu-tp2-1": "up", "gpu-tp2-2": "down", "gpu-tp4": "down"},
+        "order": ["gpu-tp2", "gpu-tp2-1", "gpu-tp2-2", "gpu-tp4", "gpu-fork"],
+        "status": {"gpu-tp2": "up", "gpu-tp2-1": "up", "gpu-tp2-2": "down", "gpu-tp4": "down", "gpu-fork": "down"},
         "active": "gpu-tp2",
         "fleet": [
             {"name": n, "display": d, "state": st}
@@ -2238,6 +2242,7 @@ def update_report() -> dict:
         ("portfolio", "nginx:stable-alpine", "nginx:stable-alpine", "running", "unchanged"),
         ("searxng", "searxng/searxng:latest", "searxng/searxng:latest", "running", "moved"),
         ("traefik", "traefik:v3.3.11", "traefik:v3.3.12", "running", "minor"),
+        ("gpu-fork", RADIANCE_LAB, RADIANCE_LAB, "exited", "unchanged"),
     )
     return {
         "state": {
@@ -2258,9 +2263,9 @@ def update_report() -> dict:
         "log_tail": (
             "==> update: clone clean (head " + REPO_HEAD[:7] + ") — applying\n"
             "==> update: docker compose up -d (no-pull for pinned lines)\n"
-            "==> health: 13/13 containers healthy (96 s)\n"
+            "==> health: 14/14 containers healthy (96 s)\n"
             "==> doctor: PASS (37 checks, 0 warn)\n"
-            "==> update: done — 2 changed, 3 unchanged, 0 failed\n"
+            "==> update: done — 4 changed, 2 unchanged, 0 failed\n"
         ),
     }
 
