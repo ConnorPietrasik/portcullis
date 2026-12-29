@@ -41,7 +41,7 @@ models:
     expert-profile: /models/llm/deepseek/ds41-1214-live-expert-profile-43l.json
     expert-pin-top: 0.0245
     max-model-len: 524288
-    max-num-seqs: 16
+    max-num-seqs: 4
     max-num-batched-tokens: 8192
     busy-prefill-chunk: 8192
     checkpoint-interval: 65536
