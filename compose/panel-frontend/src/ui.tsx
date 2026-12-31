@@ -318,20 +318,20 @@ export function CopyBtn({ text, title = 'copy' }: { text: string; title?: string
  * Link to a fleet instance's radiance dashboard (the /open bounce on its
  * public host). Renders nothing while the instance is down (the bounce would
  * land on a 502), for gpu.private=true instances (no host at all), and for
- * non-fleet services — the gpu-<name> prefix IS the routing contract.
+ * non-fleet services — host is gpu.host or the service name minus gpu-.
  */
 export function DashboardLink({
-  service,
+  host,
   running,
   isPrivate = false,
 }: {
-  service?: string
+  host?: string
   running: boolean
   isPrivate?: boolean
 }) {
-  if (!running || isPrivate || !service?.startsWith('gpu-')) return null
+  if (!running || isPrivate || !host) return null
   return (
-    <a href={`https://${service.slice(4)}.pietrasik.top/open`} target="_blank" rel="noreferrer" title="radiance dashboard">
+    <a href={`https://${host}.pietrasik.top/open`} target="_blank" rel="noreferrer" title="radiance dashboard">
       dashboard ↗
     </a>
   )

@@ -74,6 +74,9 @@ need python3
 load_env
 
 sudo -v
+# Host tuning before the doctor precondition: the doctor checks the live +
+# persisted value (RUNBOOK → Hardening).
+apply_gpu_host_tuning
 update_acquire_lock
 # Record the attempt BEFORE any gate (under the lock): from here on the panel
 # shows "update in progress" + the run-log tail, and a run that dies at a

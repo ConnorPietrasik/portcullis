@@ -59,6 +59,7 @@ LLM_SETTINGS_PATH = Path(
 MANAGE_LABEL = "panel.manage"
 CATEGORY_LABEL = "panel.category"  # Services view group (collapsible); absent → "Other"
 PRIVATE_LABEL = "gpu.private"  # fleet instance with NO public host (value "true")
+HOST_LABEL = "gpu.host"  # public subdomain label override (shared hosts, e.g. fork)
 CONTAINER_VERBS = frozenset({"start", "stop", "restart"})
 CID_RE = re.compile(r"^[0-9a-f]{12}$")  # mirrors panel-do's containerIDRe
 ARG_RE = re.compile(r"^[ -~]{1,128}$")  # mirrors panel-do's base arg validation
@@ -685,15 +686,22 @@ def _container_view(x: dict[str, Any]) -> dict[str, Any]:
     raw_names = x.get("Names") or ""
     name = ((raw_names[0] if isinstance(raw_names, list) else raw_names) or "").lstrip("/")
     display = _cli_label_get(x.get("Labels") or "", MANAGE_LABEL)
+    service = _cli_label_get(x.get("Labels") or "", "com.docker.compose.service")
+    private = _cli_label_get(x.get("Labels") or "", PRIVATE_LABEL) == "true"
+    host = ""
+    if not private and service and GPU_NAME_RE.match(service):
+        host = _cli_label_get(x.get("Labels") or "", HOST_LABEL) or service[4:]
     return {
         "id": cid,
         "name": display if display and display != "true" else (name or cid),
         # compose service name — the UI joins this against /api/stack-services
-        "service": _cli_label_get(x.get("Labels") or "", "com.docker.compose.service"),
+        "service": service,
         # Services view group; None/"" render as "Other"
         "category": _cli_label_get(x.get("Labels") or "", CATEGORY_LABEL),
+        # public subdomain label; "" for non-fleet/private containers
+        "host": host,
         # gpu.private=true — no public host, so no dashboard link
-        "private": _cli_label_get(x.get("Labels") or "", PRIVATE_LABEL) == "true",
+        "private": private,
         "image": x.get("Image", ""),
         "state": x.get("State", "unknown"),
         "status": x.get("Status", ""),
@@ -1891,17 +1899,24 @@ def _gpu_pool_view(
             continue
         st = state_by_service.get(name, "absent")
         assigned = ledger["allocations"].get(name)
+        private = bool(d.get("private"))
+        host = d.get("host")
+        if not isinstance(host, str) or not host:
+            host = "" if private else name[4:]
+        if private:
+            host = ""
         instances.append(
             {
                 "name": name,
                 "display": d.get("display") or name,
+                "host": host,
                 "cards_needed": int(d.get("cards") or 1),
                 "assigned": sorted(assigned) if assigned else None,
                 "holding": gpu_pool.holding_of(live, name) or None,
                 "state": st,
                 "running": st in gpu_pool.HOLDING_STATES,
                 "autostart": name in ledger["autostart"],
-                "private": bool(d.get("private")),
+                "private": private,
             }
         )
     by_name = {i["name"]: i for i in instances}
@@ -2550,13 +2565,23 @@ def _fleet_defs_dev() -> list[dict[str, Any]]:
         cards = _re.search(r"gpu\.cards=(\d+)", block)
         manage = _re.search(r"panel\.manage=([^\n#]+)", block)
         cfg = _re.search(r"\./gpu-configs/([a-z0-9._-]+\.yaml)", block)
+        private = "gpu.private=true" in block
+        host = ""
+        hm = _re.search(r"gpu\.host=([^\s#]+)", block)
+        if hm and _re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", hm.group(1)):
+            host = hm.group(1)
+        if private:
+            host = ""
+        elif not host:
+            host = name[4:]
         out.append(
             {
                 "name": name,
                 "cards": int(cards.group(1)) if cards else 1,
                 "display": manage.group(1).strip() if manage else name,
                 "config": cfg.group(1) if cfg else "",
-                "private": "gpu.private=true" in block,
+                "private": private,
+                "host": host,
             }
         )
     return out

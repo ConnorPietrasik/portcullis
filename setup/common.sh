@@ -104,6 +104,30 @@ ensure_panel_user() {
   fi
 }
 
+# GPU fleet host tuning: compaction must not migrate the locked/ROCr host pages
+# radiance pins — a move evicts the KFD queues and gfx1201 MES times out
+# REMOVE_QUEUE, leaving the card wedged at 100% until a full reset (RUNBOOK →
+# Hardening; ROCm/TheRock #10783). Persist + apply live; idempotent.
+apply_gpu_host_tuning() {
+  local f=/etc/sysctl.d/99-radiance-pin.conf
+  local line='vm.compact_unevictable_allowed = 0'
+  if ! sudo grep -qE '^[[:space:]]*vm\.compact_unevictable_allowed[[:space:]]*=[[:space:]]*0[[:space:]]*$' "$f" 2>/dev/null; then
+    if sudo grep -qE '^[[:space:]]*vm\.compact_unevictable_allowed[[:space:]]*=' "$f" 2>/dev/null; then
+      sudo sed -i -E 's|^[[:space:]]*vm\.compact_unevictable_allowed[[:space:]]*=.*|vm.compact_unevictable_allowed = 0|' "$f"
+    else
+      printf '%s\n' "$line" | sudo tee -a "$f" >/dev/null
+    fi
+    sudo chown root:root "$f"
+    sudo chmod 644 "$f"
+    info "installed $line in $f"
+  fi
+  if [[ -e /proc/sys/vm/compact_unevictable_allowed ]] \
+     && [[ "$(cat /proc/sys/vm/compact_unevictable_allowed 2>/dev/null || true)" != "0" ]]; then
+    printf '0\n' | sudo tee /proc/sys/vm/compact_unevictable_allowed >/dev/null
+    info "applied vm.compact_unevictable_allowed=0 (live)"
+  fi
+}
+
 # ── Repo → deployed stack sync (make deploy / make update) ────────────────────
 # The ONE place the repo's compose tree reaches /opt/panel and secrets are
 # written into the deployed configs — first boot (02) and Day-2 updates (08)

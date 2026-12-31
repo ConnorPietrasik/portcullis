@@ -58,8 +58,15 @@ http:
 
     gpu-fork:
       loadBalancer:
+        # gpu-fork and gpu-fork-tp6 share fork.pietrasik.top (gpu.host=fork);
+        # only one holds cards at once, active health checks pick the live one.
+        healthCheck:
+          path: /health
+          interval: 5s
+          timeout: 3s
         servers:
           - url: "http://gpu-fork:8000"
+          - url: "http://gpu-fork-tp6:8000"
 
     gpu-writer:
       loadBalancer:

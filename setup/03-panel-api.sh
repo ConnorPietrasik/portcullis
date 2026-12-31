@@ -50,6 +50,9 @@ info "UFW active with the edge-scoped 8010 rule — safe to bind 172.17.0.1:8010
 
 ensure_panel_user
 
+# GPU fleet host tuning (also applied by make deploy / make update).
+apply_gpu_host_tuning
+
 info "Installing panel-api to /opt/panel-api"
 sudo mkdir -p /opt/panel-api
 # gpu_pool.py: the GPU pool's ledger/override/allocation logic (shared with

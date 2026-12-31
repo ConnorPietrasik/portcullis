@@ -1,0 +1,57 @@
+# Fork TP6 seat — gpu-fork.yaml at tp: 6 with a smaller host pool (six cards
+# hold more experts in VRAM). Shares fork.pietrasik.top via gpu.host=fork.
+server:
+  host: 0.0.0.0
+  port: 8000
+  api-key-env: RADIANCE_API_KEY
+  kernels: libr4d,spechub,libavx,libgeneric,libref
+memory:
+  gpu-memory-mib: 32256
+models:
+  # Virtual id (same name on every llm seat): routes to whichever member is resident.
+  default:
+    pool: [deepseek-v4.1-flash]
+  deepseek-v4.1-flash:
+    preload: true
+    model: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.rad
+    override-chat-template: /models/llm/deepseek/deepseek41-1214-minja.jinja
+    tp: 6
+    tp-wire: exact
+    placement: expert_tiered
+    place-shadow-slots: 4
+    place-turnover-floor: 8
+    expert-fast-adapt: true
+    expert-early-promote: true
+    draft-expert-placement: auto
+    embedding-placement: ram
+    vision-tower-placement: ram     # read once per image; saves 926 MiB VRAM/card
+    ngram-placement: disk           # the fork's verified config ships this on RAM
+    host-pool-mib: 131072   # non-VRAM routed experts across all ranks (tp6: 128 GiB)
+    weights-disk-tier: false        # refuses boot instead of silently spilling experts onto NVMe
+    expert-profile: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.profile.json
+    expert-pin-top: 0.0245
+    max-model-len: 524288
+    max-num-seqs: 4
+    max-num-batched-tokens: 8192
+    busy-prefill-chunk: 8192
+    checkpoint-interval: 65536
+    checkpoint-policy: tip-only
+    checkpoint-draft-window: true
+    prefill-staging: "off"
+    prefill-span-min: 0
+    prefill-span-first: on
+    prefill-span-pass: step
+    prefix-cache-mib: 16384
+    prefix-cache-ttl: 0
+    prefix-resume: nearest
+    kv-cache-dtype: fp8
+    num-speculative-tokens: 5
+    draft-coupling: on
+    draft-verify: traversal
+    draft-hybrid: "off"
+    draft-suffix: "on"
+    draft-confidence: /models/llm/deepseek/dspark-conf.bin
+    temp: 1.0
+    top-p: 0.95
+    top-k: 20
+    reasoning-effort-map: "minimal=20,low=35,medium=55,high=75,xhigh=100,max=100"

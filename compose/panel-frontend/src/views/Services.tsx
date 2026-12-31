@@ -180,7 +180,7 @@ export default function Services({ intervalMs }: { intervalMs: number }) {
                       </td>
                       <td className="muted">{c.status}</td>
                       <td className="btns">
-                        <DashboardLink service={c.service} running={c.state === 'running'} isPrivate={c.private} />
+                        <DashboardLink host={c.host} running={c.state === 'running'} isPrivate={c.private} />
                         <button onClick={() => act(c, 'start')}>start</button>
                         <button className="warn" onClick={() => act(c, 'restart')}>
                           restart

@@ -214,8 +214,8 @@ fi
 # (panel-api talks to it by container IP, like the LLM router). The flag
 # asserts no-host BOTH ways: a router on a private service is drift.
 fleet_routes() { # <compose.yml> <gpu.yml> <label>
-  local comp="$1" routes="$2" label="$3" svc sub orph cards cfg tps widest over t priv block
-  local -a svcs=() priv_svs=()
+  local comp="$1" routes="$2" label="$3" svc sub host hlabel hraw hset svcblock orph cards cfg tps widest over t priv block
+  local -a svcs=() pub_hosts=() priv_hosts_arr=()
   mapfile -t svcs < <(grep -oE '^  gpu-[a-z0-9][a-z0-9-]*:' "$comp" | sed 's/^  //; s/:$//' | sort -u)
   for svc in "${svcs[@]}"; do
     sub="${svc#gpu-}"
@@ -229,26 +229,63 @@ fleet_routes() { # <compose.yml> <gpu.yml> <label>
     priv=""
     if grep -qE '^[[:space:]]*- gpu\.private=true([[:space:]]|$)' <<<"$block"; then
       priv=1
-      priv_svs+=("$svc")
+      priv_hosts_arr+=("${sub}.pietrasik.top")
     fi
+    hset=""
+    if printf '%s\n' "$block" | grep -qE '^[[:space:]]*- gpu\.host='; then
+      hset=1
+    fi
+    hraw="$(printf '%s\n' "$block" | sed -nE 's/^[[:space:]]*- gpu\.host=([^[:space:]]+).*/\1/p' | head -n1)"
+    hlabel=""
+    if [[ -n $hraw && $hraw =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+      hlabel="$hraw"
+    fi
+    host="${hlabel:-$sub}"
     if [[ -n $priv ]]; then
+      if [[ -n $hset ]]; then
+        bad "$label: $svc is gpu.private but also sets gpu.host=${hraw:-?} (private instances have no public host)"
+      fi
       if grep -q "^    ${svc}:" "$routes"; then
         bad "$label: $svc is gpu.private but has a router entry in gpu.yml"
         hint "private instances have no public host — remove the router + service pair (one block each)"
       else
         ok "$label: $svc is private (no router, no fleet-open host — by design)"
       fi
-    elif ! grep -q "^    ${svc}:" "$routes"; then
-      bad "$label: $svc (compose) has no router entry in gpu.yml"
-      hint "the container would run but ${sub}.pietrasik.top would 404 — add the router + service pair (one block each)"
-    elif ! grep -qF "Host(\`${sub}.pietrasik.top\`)" "$routes"; then
-      bad "$label: $svc — Host(\`${sub}.pietrasik.top\`) not found in gpu.yml"
-      hint "the subdomain would not reach this instance — fix the router's rule"
-    elif ! grep -qF "http://${svc}:8000" "$routes"; then
-      bad "$label: $svc — no service url http://${svc}:8000 in gpu.yml"
-      hint "the subdomain would 503 — add the service block (loadBalancer → servers → url)"
     else
-      ok "$label: $svc ↔ ${sub}.pietrasik.top (router + Host + url)"
+      if [[ -n $hset && -z $hlabel ]]; then
+        bad "$label: $svc has a malformed gpu.host label (want gpu.host=<lowercase-subdomain>)"
+      fi
+      pub_hosts+=("${host}.pietrasik.top")
+      # The gpu-<host> service block's servers: the URL must live under THIS
+      # load balancer (not just anywhere in gpu.yml), and a shared host needs
+      # an active HTTP /health check so the stopped seat is never sent traffic.
+      svcblock="$(awk '$0 == "  services:" {f=1; next} f && /^  [a-z]/ {f=0} f' "$routes" \
+        | awk -v start="    gpu-${host}:" 'index($0, start) == 1 {f=1; next} f && /^    [a-z]/ {f=0} f')"
+      if ! grep -q "^    gpu-${host}:" "$routes"; then
+        bad "$label: $svc (compose) has no router entry in gpu.yml (gpu-${host})"
+        hint "the container would run but ${host}.pietrasik.top would 404 — add the router + service pair (one block each), or fix gpu.host"
+      elif ! grep -qF "Host(\`${host}.pietrasik.top\`)" "$routes"; then
+        bad "$label: $svc — Host(\`${host}.pietrasik.top\`) not found in gpu.yml"
+        hint "the subdomain would not reach this instance — fix the router's rule"
+      elif ! grep -qF "http://${svc}:8000" <<<"$svcblock"; then
+        bad "$label: $svc — no service url http://${svc}:8000 in the gpu-${host} loadBalancer in gpu.yml"
+        hint "the subdomain would 503 — add the server url under services → gpu-${host} → loadBalancer → servers"
+      elif [[ -n $hlabel && $host != "$sub" ]]; then
+        if ! grep -qE '^[[:space:]]*healthCheck:[[:space:]]*(#.*)?$' <<<"$svcblock"; then
+          bad "$label: $svc shares ${host}.pietrasik.top via gpu.host=$host but gpu-${host} has no healthCheck — the stopped seat would still receive traffic"
+          hint "add healthCheck: {path: /health, interval: 5s, timeout: 3s} to the gpu-${host} loadBalancer in gpu.yml (the active check takes the down seat out of rotation)"
+        elif ! grep -qE '^[[:space:]]*path:[[:space:]]*"?/health"?([[:space:]]|$)' <<<"$svcblock"; then
+          bad "$label: $svc shares ${host}.pietrasik.top via gpu.host=$host but gpu-${host}'s healthCheck path is not /health"
+          hint "set healthCheck.path: /health on the gpu-${host} loadBalancer (radiance's unauthenticated health endpoint)"
+        elif grep -qE '^[[:space:]]*mode:' <<<"$svcblock" && ! grep -qE '^[[:space:]]*mode:[[:space:]]*"?http"?([[:space:]]|$)' <<<"$svcblock"; then
+          bad "$label: $svc shares ${host}.pietrasik.top via gpu.host=$host but gpu-${host}'s healthCheck mode is not http"
+          hint "use an HTTP health check (mode: http, path: /health) on the gpu-${host} loadBalancer"
+        else
+          ok "$label: $svc ↔ ${host}.pietrasik.top (shared host via gpu.host=$host, health-checked LB)"
+        fi
+      else
+        ok "$label: $svc ↔ ${host}.pietrasik.top (router + Host + url)"
+      fi
     fi
     # gpu.cards — the pool's card-need source (panel-do gpu-fleet errors
     # without it, taking the whole GPUs view red with it).
@@ -320,15 +357,11 @@ fleet_routes() { # <compose.yml> <gpu.yml> <label>
     open_hosts="$(awk '/^  routers:/{f=1;next} f && /^  [a-z]/{f=0} f && /^    fleet-open:$/{g=1;next} f && g && /^    [a-z]/{g=0;next} f && g{print}' "$routes" \
       | sed 's/#.*$//' \
       | { grep -oE 'Host\([^)]*\)' || true; } | { grep -oE '`[^`]+`' || true; } | tr -d '`' | LC_ALL=C sort -u)"
-    # Private instances have no host: exempt them from the fleet-open set.
-    local all_hosts priv_hosts
-    all_hosts="$(for svc in "${svcs[@]}"; do printf '%s\n' "${svc#gpu-}.pietrasik.top"; done | LC_ALL=C sort -u)"
-    if (( ${#priv_svs[@]} )); then
-      priv_hosts="$(for svc in "${priv_svs[@]}"; do printf '%s\n' "${svc#gpu-}.pietrasik.top"; done | LC_ALL=C sort -u)"
-      inst_hosts="$(LC_ALL=C comm -23 <(printf '%s\n' "$all_hosts") <(printf '%s\n' "$priv_hosts"))"
-    else
-      inst_hosts="$all_hosts"
-    fi
+    # Public hosts come from gpu.host or the service name minus gpu-; private
+    # instances have no host. Dedupe: shared hosts (gpu.host=fork) are one host.
+    local priv_hosts
+    inst_hosts="$(printf '%s\n' "${pub_hosts[@]+"${pub_hosts[@]}"}" | grep -v '^$' | LC_ALL=C sort -u || true)"
+    priv_hosts="$(printf '%s\n' "${priv_hosts_arr[@]+"${priv_hosts_arr[@]}"}" | grep -v '^$' | LC_ALL=C sort -u || true)"
     if [[ -z $inst_hosts ]]; then
       # Fleet is all private: the fleet-open list must be empty.
       if [[ -n $open_hosts ]]; then
@@ -379,20 +412,68 @@ else
   skip "deployed fleet routes (no /opt/panel — make deploy, RUNBOOK Phase 2)"
 fi
 
-# ── fork seat image ────────────────────────────────────────────────────────────
-# gpu-fork runs a server-built fork as radiance:latest (RUNBOOK → Fork
-# instances): no registry, so `make update` reuses whatever latest resolves
-# to. Presence is what the pull step aborts on.
-if [[ -f /opt/panel/docker-compose.yml ]] && grep -q '^  gpu-fork:' /opt/panel/docker-compose.yml; then
-  fork_block="$(awk -v start='  gpu-fork:' 'index($0, start) == 1 {f=1; next} f && /^  [a-z0-9]/ {f=0} f' /opt/panel/docker-compose.yml)"
-  fork_img="$(printf '%s\n' "$fork_block" | sed -nE 's/^[[:space:]]*image:[[:space:]]*([^[:space:]]+).*/\1/p' | head -n1)"
-  if [[ -z "${fork_img:-}" || "$fork_img" == */* ]]; then
-    skip "fork seat image (gpu-fork names no local-only radiance:* image: ${fork_img:-none})"
-  elif sudo docker image inspect "$fork_img" >/dev/null 2>&1; then
-    ok "fork seat image $fork_img present"
+# ── local-only fleet images ────────────────────────────────────────────────────
+# Fork seats (gpu-fork, gpu-fork-tp6) run a server-built fork as radiance:latest
+# (RUNBOOK → Fork instances): no registry, so `make update` reuses whatever
+# latest resolves to. Presence is what the pull step aborts on.
+if [[ -f /opt/panel/docker-compose.yml ]]; then
+  local_pairs=()
+  while IFS= read -r svc; do
+    [[ -n $svc ]] || continue
+    block="$(awk -v start="  ${svc}:" 'index($0, start) == 1 {f=1; next} f && /^  [a-z0-9]/ {f=0} f' /opt/panel/docker-compose.yml)"
+    img="$(printf '%s\n' "$block" | sed -nE 's/^[[:space:]]*image:[[:space:]]*([^[:space:]]+).*/\1/p' | head -n1)"
+    if [[ -n $img && "$img" != */* ]]; then
+      local_pairs+=("${svc}:${img}")
+    fi
+  done < <(grep -oE '^  gpu-[a-z0-9][a-z0-9-]*:' /opt/panel/docker-compose.yml | sed 's/^  //; s/:$//')
+  if (( ${#local_pairs[@]} == 0 )); then
+    skip "local-only fleet images (no gpu-* block names one)"
   else
-    bad "fork seat image $fork_img missing locally — make update aborts at the pull step"
-    hint "build it in the fork checkout (docker/build.sh -t gfx1201 — a full build tags radiance:latest)"
+    seen_imgs=()
+    for pair in ${local_pairs[@]+"${local_pairs[@]}"}; do
+      img="${pair#*:}"
+      dup=0
+      for seen in ${seen_imgs[@]+"${seen_imgs[@]}"}; do
+        [[ $seen == "$img" ]] && dup=1 && break
+      done
+      (( dup )) && continue
+      seen_imgs+=("$img")
+      if sudo docker image inspect "$img" >/dev/null 2>&1; then
+        ok "local-only fleet image $img present"
+      else
+        bad "local-only fleet image $img missing locally — make update aborts at the pull step"
+        hint "build it in the fork checkout (docker/build.sh -t gfx1201 — a full build tags radiance:latest)"
+      fi
+    done
+  fi
+fi
+
+# ── GPU fleet host tuning ──────────────────────────────────────────────────────
+# radiance pins tens of GiB of host RAM (expert pools, ROCm/ROCr mappings).
+# vm.compact_unevictable_allowed=1 lets the compactor migrate locked pages; the
+# MMU notifier then evicts the process's KFD queues, gfx1201 MES times out
+# REMOVE_QUEUE, and the card stays wedged at 100% until a full reset
+# (ROCm/TheRock #10783). make deploy/api/update persist + apply 0.
+section "GPU fleet host tuning"
+pin_file=/etc/sysctl.d/99-radiance-pin.conf
+pin_live="$(cat /proc/sys/vm/compact_unevictable_allowed 2>/dev/null || true)"
+if [[ "$pin_live" == "0" ]] \
+   && grep -qE '^[[:space:]]*vm\.compact_unevictable_allowed[[:space:]]*=[[:space:]]*0[[:space:]]*$' "$pin_file" 2>/dev/null; then
+  ok "vm.compact_unevictable_allowed=0 (live + persisted in $pin_file)"
+elif [[ "$pin_live" == "0" ]]; then
+  warn "vm.compact_unevictable_allowed=0 live but not persisted in $pin_file — lost on reboot"
+  hint "make api / make update writes the sysctl drop-in"
+else
+  warn "vm.compact_unevictable_allowed=${pin_live:-?} — compaction can migrate the fleet's pinned host pages (KFD queue eviction → gfx1201 MES wedge, card stuck at 100%)"
+  hint "make api / make update applies + persists 0; manual: echo 'vm.compact_unevictable_allowed = 0' | sudo tee $pin_file && echo 0 | sudo tee /proc/sys/vm/compact_unevictable_allowed"
+fi
+if [[ -r /sys/module/amdgpu/parameters/cwsr_enable ]]; then
+  cwsr="$(cat /sys/module/amdgpu/parameters/cwsr_enable 2>/dev/null || true)"
+  if [[ "$cwsr" == "1" ]]; then
+    ok "amdgpu cwsr_enable=1 (queue preemption available)"
+  else
+    warn "amdgpu cwsr_enable=${cwsr:-?} — MES cannot preempt a running queue; queue eviction hangs MES (TheRock #9861)"
+    hint "remove amdgpu.cwsr_enable=0 from the kernel cmdline (or set =1), rebuild the initramfs, reboot"
   fi
 fi
 

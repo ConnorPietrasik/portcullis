@@ -160,12 +160,12 @@ services:
       - panel.manage=LLM TP4
       - panel.category=LLM
       - gpu.cards=4
-  # Fork seat: a Radiance fork built on the server (~/Forks/RadianceTP4-Lab —
-  # RUNBOOK → GPU fleet → "Fork instances"). Local-only radiance:latest:
-  # docker/build.sh tags it on every full build — build, then `make update`
-  # (distinct from stilldeadcode/radiance:latest, the registry fleet image).
-  # One fork at a time: swapping forks is a rebuild (+ seat config), not a
-  # new instance.
+  # Fork seats: a Radiance fork built on the server (~/Forks/RadianceTP4-Lab —
+  # RUNBOOK → GPU fleet → "Fork instances"). Both run the local-only
+  # radiance:latest: docker/build.sh tags it on every full build — build, then
+  # `make update` (distinct from stilldeadcode/radiance:latest, the registry
+  # fleet image). gpu-fork-tp6 shares fork.pietrasik.top with gpu-fork via
+  # gpu.host=fork (only one fits the pool at a time; traefik health-checks both).
   gpu-fork:
     <<: *gpu-base
     image: radiance:latest
@@ -180,6 +180,21 @@ services:
       - panel.manage=Fork TP4
       - panel.category=LLM
       - gpu.cards=4
+  gpu-fork-tp6:
+    <<: *gpu-base
+    image: radiance:latest
+    environment:
+      ROCR_VISIBLE_DEVICES: "0,1,2,3,4,5"
+      RADIANCE_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY in .env}
+      RADIANCE_LOG: "warn"
+    volumes:
+      - /models/llm:/models/llm:ro
+      - ./gpu-configs/gpu-fork-tp6.yaml:/etc/radiance/radiance.yaml:ro
+    labels:
+      - panel.manage=Fork TP6
+      - panel.category=LLM
+      - gpu.cards=6
+      - gpu.host=fork
   gpu-writer:
     <<: *gpu-base
     environment:

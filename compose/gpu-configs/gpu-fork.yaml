@@ -4,7 +4,7 @@ server:
   api-key-env: RADIANCE_API_KEY
   kernels: libr4d,spechub,libavx,libgeneric,libref
 memory:
-  gpu-headroom-mib: 96
+  gpu-memory-mib: 32256
 models:
   # Virtual id (same name on every llm seat): routes to whichever member is resident.
   default:
@@ -35,7 +35,6 @@ models:
     checkpoint-interval: 65536
     checkpoint-policy: tip-only
     checkpoint-draft-window: true
-    prefill-span: 4
     prefill-staging: "off"
     prefill-span-min: 0
     prefill-span-first: on
@@ -50,7 +49,6 @@ models:
     draft-hybrid: "off"
     draft-suffix: "on"
     draft-confidence: /models/llm/deepseek/dspark-conf.bin
-    draft-max-lanes: 6
     temp: 1.0
     top-p: 0.95
     top-k: 20

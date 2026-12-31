@@ -61,6 +61,7 @@ CONTAINERS = [
     ("LLM TP2", "gpu-tp2", RADIANCE, "running", "Up 13 hours (healthy)", "LLM", False),
     ("LLM TP4", "gpu-tp4", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
     ("Fork TP4", "gpu-fork", RADIANCE_LAB, "exited", "Exited (0) About an hour ago", "LLM", False),
+    ("Fork TP6", "gpu-fork-tp6", RADIANCE_LAB, "exited", "Exited (0) About an hour ago", "LLM", False),
     ("LLM TP2 2", "gpu-tp2-2", RADIANCE, "exited", "Exited (0) 2 hours ago", "LLM", False),
     ("panel-panel-web-1", "panel-panel-web", "panel-panel-web:local", "running", "Up 6 minutes (healthy)", "Panel", False),
     ("edge router", "traefik", "traefik:v3.3.12", "running", "Up 3 hours (healthy)", "Panel", False),
@@ -76,6 +77,7 @@ CONTAINER_IDS = {
     "gpu-writer": "9f3c1a7d2e0b", "gpu-tp2-1": "4b8e2f9a6c1d", "gpu-tp2": "7d2a4c8e1f3b",
     "gpu-tp4": "c5e9f1a3b7d0", "gpu-tp2-2": "1a6b3d9e5c2f", "panel-panel-web": "8e4f2a6c1d9b",
     "gpu-fork": "b8f3c2a7d9e1",
+    "gpu-fork-tp6": "c2d4e6f8a1b3",
     "traefik": "3c7d1e5f9a2b", "authelia": "6f2a8c4e1d7b", "portfolio": "a1d5e9f3c7b0",
     "gpu-gentp1b": "5b9c3e7f2a4d", "gpu-gentp1a": "e7a1f5c9d3b6", "gpu-gentp2": "2c6e0b4a8f1d",
     "searxng": "f4b8d2e6a0c3",
@@ -99,6 +101,7 @@ INSTANCES = [
     ("gpu-tp2-2", "LLM TP2 2", 2, [5, 6], None, "exited", False),
     ("gpu-tp4", "LLM TP4", 4, [2, 3, 5, 6], None, "exited", False),
     ("gpu-fork", "Fork TP4", 4, None, None, "exited", False),
+    ("gpu-fork-tp6", "Fork TP6", 6, None, None, "exited", False),
     ("gpu-gentp1a", "Gen TP1-A", 1, [5], [5], "running", False),
     ("gpu-gentp1b", "Gen TP1-B", 1, [6], [6], "running", False),
     ("gpu-gentp2", "Gen TP2", 2, [5, 6], None, "exited", False),
@@ -107,6 +110,12 @@ INSTANCES = [
 # gpu.private=true instances (no public host → no dashboard link), same set
 # as the CONTAINERS private flag
 PRIVATE_INSTANCES = {n for _d, n, _i, _s, _st, _c, priv in CONTAINERS if n.startswith("gpu-") and priv}
+HOST_ALIAS = {"gpu-fork-tp6": "fork"}
+
+def host_of(service: str, private: bool = False) -> str:
+    if private or not service.startswith("gpu-"):
+        return ""
+    return HOST_ALIAS.get(service, service[4:])
 
 # The action registry, verbatim from panel-do/main.go (sorted, like --list).
 ACTIONS = [
@@ -315,6 +324,7 @@ def containers() -> dict:
             "name": display,
             "service": service,
             "category": category,
+            "host": host_of(service, private),
             "private": private,
             "image": image,
             "state": state,
@@ -413,7 +423,8 @@ def gpus() -> dict:
         ],
         "instances": [
             {
-                "name": n, "display": d, "cards_needed": cn, "assigned": a, "holding": hld,
+                "name": n, "display": d, "host": host_of(n, n in PRIVATE_INSTANCES),
+                "cards_needed": cn, "assigned": a, "holding": hld,
                 "state": st, "running": st == "running", "autostart": auto,
                 "private": n in PRIVATE_INSTANCES,
             }

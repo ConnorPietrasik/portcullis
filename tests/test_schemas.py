@@ -518,8 +518,8 @@ models:
 """
 
 DEFS = [
-    {"name": "gpu-gentp1a", "display": "Gen TP1 A", "cards": 1, "config": "seat.yaml", "private": True},
-    {"name": "gpu-writer", "display": "Writer", "cards": 1, "config": "writer.yaml", "private": True},
+    {"name": "gpu-gentp1a", "display": "Gen TP1 A", "cards": 1, "config": "seat.yaml", "private": True, "host": ""},
+    {"name": "gpu-writer", "display": "Writer", "cards": 1, "config": "writer.yaml", "private": True, "host": ""},
 ]
 LIVE = [{"service": "gpu-gentp1a", "container": "panel-gpu-gentp1a", "state": "running", "gpus": [0]}]
 IPS = {"panel-gpu-gentp1a": "172.17.0.9"}
@@ -638,6 +638,7 @@ def test_gpu_pool_view_is_the_modeled_view():
     assert (got.cards, [i.name for i in got.instances]) == (1, ["gpu-gentp1a", "gpu-writer"])
     assert got.pool[0].holder == "gpu-gentp1a"
     assert (got.instances[0].autostart, got.instances[0].private) == (True, True)  # a gen slot, in the boot list
+    assert (got.instances[0].host, got.instances[1].host) == ("", "")
     assert got.instances[1].assigned is None and got.instances[1].state == "absent"
 
 
@@ -659,6 +660,12 @@ def test_metric_blocks_are_the_modeled_blocks():
     row = main._container_view({"ID": "a" * 64, "Names": ["/panel-web"], "Image": "img:1", "State": "running", "Status": "Up"})
     assert schemas.Container.model_validate(row).name == "panel-web"
     assert schemas.Containers.model_validate({"containers": [row]}).containers[0].private is False
+    row = main._container_view({
+        "ID": "b" * 64, "Names": ["/panel-gpu-fork-tp6-1"], "Image": "radiance:latest",
+        "Labels": "com.docker.compose.service=gpu-fork-tp6,gpu.host=fork",
+        "State": "running", "Status": "Up",
+    })
+    assert schemas.Container.model_validate(row).host == "fork"
 
 
 # ── the small envelopes ─────────────────────────────────────────────────────

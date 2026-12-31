@@ -241,6 +241,7 @@ var serviceNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 // Mirrors panel-api's GPU_NAME_RE, so the two sides can never disagree about
 // what a fleet instance is called.
 var gpuServiceRe = regexp.MustCompile(`^gpu-[a-z0-9][a-z0-9-]{0,62}$`)
+var gpuHostRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`) // gpu.host subdomain label
 
 // gpuFleet lists the deployed stack's fleet instances (services named gpu-*)
 // and the number of cards each one needs — the GPU pool's static half.
@@ -273,6 +274,7 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 		Cards   int    `json:"cards"`
 		Config  string `json:"config"`  // the radiance config the block mounts (basename)
 		Private bool   `json:"private"` // gpu.private=true — no public host, so the panel renders no dashboard link
+		Host    string `json:"host"`    // public subdomain label (gpu.host, else name minus gpu-); "" for private
 	}
 	res := []inst{}
 	for name, s := range cfg.Services {
@@ -300,7 +302,17 @@ func gpuFleet(ctx context.Context, args []string, logf func(string, ...any)) err
 				break
 			}
 		}
-		res = append(res, inst{name, display, cards, config, composeLabel(s.Labels, "gpu.private") == "true"})
+		private := composeLabel(s.Labels, "gpu.private") == "true"
+		host := ""
+		if !private {
+			host = composeLabel(s.Labels, "gpu.host")
+			if host == "" {
+				host = strings.TrimPrefix(name, "gpu-")
+			} else if !gpuHostRe.MatchString(host) {
+				return fmt.Errorf("gpu-fleet: %s has invalid gpu.host label %q — want a lowercase subdomain label", name, host)
+			}
+		}
+		res = append(res, inst{name, display, cards, config, private, host})
 	}
 	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 	enc, err := json.Marshal(res)

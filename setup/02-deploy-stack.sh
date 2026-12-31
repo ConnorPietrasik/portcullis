@@ -40,6 +40,10 @@ if [[ ! -f /opt/panel-api/gpu-pool-override.yml ]]; then
 fi
 sudo chmod 644 /opt/panel-api/gpu-pool-override.yml
 
+# GPU fleet host tuning before any radiance container starts (also applied by
+# make api / make update).
+apply_gpu_host_tuning
+
 info "Building + starting stack (first run pulls images and compiles the frontend)"
 # Deliberately NO `pull` here: the edge images float on the major line, so a
 # pull is an *upgrade* of the public edge — that happens in `make update`

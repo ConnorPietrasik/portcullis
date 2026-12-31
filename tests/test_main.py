@@ -486,6 +486,11 @@ def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
         "  gpu-b:\n"
         "    labels:\n"
         "      - gpu.cards=2\n"
+        "      - gpu.host=shared\n"
+        "  gpu-c:\n"
+        "    labels:\n"
+        "      - gpu.cards=1\n"
+        "      - gpu.host=shared_bad\n"
     )
     monkeypatch.chdir(tmp_path)
     defs = {d["name"]: d for d in main._fleet_defs_dev()}
@@ -493,6 +498,7 @@ def test_fleet_defs_dev_reports_mounted_config(tmp_path, monkeypatch):
     assert defs["gpu-b"]["config"] == ""  # no mount → the fallback upstream
     assert (defs["gpu-a"]["display"], defs["gpu-b"]["cards"]) == ("A", 2)
     assert (defs["gpu-a"]["private"], defs["gpu-b"]["private"]) == (True, False)
+    assert (defs["gpu-a"]["host"], defs["gpu-b"]["host"], defs["gpu-c"]["host"]) == ("", "shared", "c")
 
 
 # ── the negative prompt → radiance's request ─────────────────────────────────

@@ -234,6 +234,7 @@ class Container(Contract):
     name: str
     service: Optional[str] = None  # compose service — joins /api/stack-services
     category: Optional[str] = None  # panel.category (None/"" render as "Other")
+    host: str  # public subdomain label; "" for non-fleet/private
     private: bool  # gpu.private=true — no public host, so no dashboard link
     image: str
     state: str
@@ -418,6 +419,7 @@ class GpuPoolCard(Contract):
 class GpuInstance(Contract):
     name: str
     display: str
+    host: str  # public subdomain label (shared hosts point at the same origin)
     cards_needed: int
     assigned: Optional[list[int]] = None  # the ledger's intent (never assigned → null)
     holding: Optional[list[int]] = None  # what its up-container actually pins

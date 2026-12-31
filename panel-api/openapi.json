@@ -5971,6 +5971,10 @@
             ],
             "title": "Category"
           },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
           "private": {
             "type": "boolean",
             "title": "Private"
@@ -5993,6 +5997,7 @@
         "required": [
           "id",
           "name",
+          "host",
           "private",
           "image",
           "state",
@@ -8966,6 +8971,10 @@
             "type": "string",
             "title": "Display"
           },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
           "cards_needed": {
             "type": "integer",
             "title": "Cards Needed"
@@ -9020,6 +9029,7 @@
         "required": [
           "name",
           "display",
+          "host",
           "cards_needed",
           "state",
           "running",

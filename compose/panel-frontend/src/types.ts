@@ -125,6 +125,8 @@ export interface ContainerInfo {
   service?: string
   /** panel.category compose label — the Services view's group (null/"" → Other) */
   category?: string | null
+  /** public subdomain label (gpu.host or service minus gpu-); "" for non-fleet/private */
+  host: string
   /** gpu.private=true — a fleet instance with no public host: no dashboard link */
   private?: boolean
   image: string
@@ -182,6 +184,8 @@ export interface GpuPoolCard {
 export interface LlmGpuInstance {
   name: string
   display: string
+  /** public subdomain label (gpu.host or service minus gpu-); shared hosts point at the same origin */
+  host: string
   /** cards this instance needs (its gpu.cards label — the only source; radiance 2.x has no --tp) */
   cards_needed: number
   /** the ledger's assignment (intent) — null when never assigned */

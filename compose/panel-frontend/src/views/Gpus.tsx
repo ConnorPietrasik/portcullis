@@ -446,7 +446,7 @@ export default function Gpus({ intervalMs }: { intervalMs: number }) {
                       />
                     </td>
                     <td className="btns">
-                      <DashboardLink service={inst.name} running={inst.running} isPrivate={inst.private} />
+                      <DashboardLink host={inst.host} running={inst.running} isPrivate={inst.private} />
                       {inst.running ? (
                         <button
                           className="danger"
