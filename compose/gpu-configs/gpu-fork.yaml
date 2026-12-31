@@ -4,8 +4,7 @@ server:
   api-key-env: RADIANCE_API_KEY
   kernels: libr4d,spechub,libavx,libgeneric,libref
 memory:
-  gpu-memory-mib: 32256
-  host-mib: 233472          # pin budget; lower this (not host-pool-mib) on smaller RAM hosts
+  gpu-headroom-mib: 96
 models:
   # Virtual id (same name on every llm seat): routes to whichever member is resident.
   default:
@@ -25,7 +24,7 @@ models:
     embedding-placement: ram
     vision-tower-placement: ram     # read once per image; saves 926 MiB VRAM/card
     ngram-placement: disk           # the fork's verified config ships this on RAM
-    host-pool-mib: 163840   # non-VRAM routed experts across all ranks
+    host-pool-mib: 145408   # non-VRAM routed experts across all ranks
     weights-disk-tier: false        # refuses boot instead of silently spilling experts onto NVMe
     expert-profile: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.profile.json
     expert-pin-top: 0.0245
@@ -41,7 +40,7 @@ models:
     prefill-span-min: 0
     prefill-span-first: on
     prefill-span-pass: step
-    prefix-cache-mib: 40960
+    prefix-cache-mib: 16384
     prefix-cache-ttl: 0
     prefix-resume: nearest
     kv-cache-dtype: fp8
