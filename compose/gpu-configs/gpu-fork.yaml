@@ -1,13 +1,3 @@
-# Fork seat — a port of RadianceTP4-Lab's configs/tp4-ds41-256gib.yaml
-# (DeepSeek-V4.1-Flash-1214 V2, 236.1 GiB IQR-V4 trunk + MXFP4 DSpark), adapted
-# to the fleet: the server block + api-key gate, model paths under
-# /models/llm/deepseek/ (weights + jinja + expert profile + dspark conf live
-# there — a subdirectory, so the flat /models/llm stays uncluttered), a `default` pool
-# id like every other LLM seat, and the n-gram table on DISK (the fork ships it
-# on RAM — 103 GiB off the host pin budget). Everything else is the fork's
-# verified tuning for 4x R9700 — don't reconcile it with the house seats; re-diff
-# it against the fork repo after each image rebuild. Zero manual env vars needed
-# (the fork's PREFETCH/CHAIN/ENGRAM knobs are default-ON).
 server:
   host: 0.0.0.0
   port: 8000
@@ -21,9 +11,8 @@ models:
   default:
     pool: [deepseek-v4.1-flash]
   deepseek-v4.1-flash:
-    aliases: [deepseek41, deepseek-v4.1-flash-1214]
     preload: true
-    model: /models/llm/deepseek/deepseek-v4.1-flash-1214-tp4-phaseb-b5-mxfp4.rad
+    model: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.rad
     override-chat-template: /models/llm/deepseek/deepseek41-1214-minja.jinja
     tp: 4
     tp-wire: exact
@@ -36,9 +25,9 @@ models:
     embedding-placement: ram
     vision-tower-placement: ram     # read once per image; saves 926 MiB VRAM/card
     ngram-placement: disk           # the fork's verified config ships this on RAM
-    host-pool-mib: 51200   # non-VRAM routed experts across all ranks
+    host-pool-mib: 163840   # non-VRAM routed experts across all ranks
     weights-disk-tier: false        # refuses boot instead of silently spilling experts onto NVMe
-    expert-profile: /models/llm/deepseek/ds41-1214-live-expert-profile-43l.json
+    expert-profile: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.profile.json
     expert-pin-top: 0.0245
     max-model-len: 524288
     max-num-seqs: 4

@@ -190,7 +190,7 @@ while IFS= read -r svc; do
       warn "  $svc: not on a public registry (local image?) — reusing the local image $img"
     else
       warn "$pull_err"
-      die "pull of $svc failed and no local image $img exists — if $svc is a local-only image, build it first (e.g. the fork seat's radiance:<sha>); otherwise fix the registry reference and re-run"
+      die "pull of $svc failed and no local image $img exists — if $svc is a local-only image, build it first (e.g. the fork seat's docker/build.sh tags radiance:latest on every full build); otherwise fix the registry reference and re-run"
     fi
   else
     warn "$pull_err"

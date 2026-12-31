@@ -52,7 +52,7 @@ CORES = 48
 UPTIME_BASE = 12 * 3600 + 33 * 60  # 12h 33m at server start
 
 RADIANCE = "stilldeadcode/radiance:latest"
-RADIANCE_LAB = "radiance:f49bf1ffc9ff"  # the fork seat's locally built image (sha tag)
+RADIANCE_LAB = "radiance:latest"  # the fork seat's locally built image (docker/build.sh tags it on every build)
 
 # (display, service, image, state, status, category, private)
 CONTAINERS = [

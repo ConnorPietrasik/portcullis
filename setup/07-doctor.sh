@@ -379,6 +379,23 @@ else
   skip "deployed fleet routes (no /opt/panel — make deploy, RUNBOOK Phase 2)"
 fi
 
+# ── fork seat image ────────────────────────────────────────────────────────────
+# gpu-fork runs a server-built fork as radiance:latest (RUNBOOK → Fork
+# instances): no registry, so `make update` reuses whatever latest resolves
+# to. Presence is what the pull step aborts on.
+if [[ -f /opt/panel/docker-compose.yml ]] && grep -q '^  gpu-fork:' /opt/panel/docker-compose.yml; then
+  fork_block="$(awk -v start='  gpu-fork:' 'index($0, start) == 1 {f=1; next} f && /^  [a-z0-9]/ {f=0} f' /opt/panel/docker-compose.yml)"
+  fork_img="$(printf '%s\n' "$fork_block" | sed -nE 's/^[[:space:]]*image:[[:space:]]*([^[:space:]]+).*/\1/p' | head -n1)"
+  if [[ -z "${fork_img:-}" || "$fork_img" == */* ]]; then
+    skip "fork seat image (gpu-fork names no local-only radiance:* image: ${fork_img:-none})"
+  elif sudo docker image inspect "$fork_img" >/dev/null 2>&1; then
+    ok "fork seat image $fork_img present"
+  else
+    bad "fork seat image $fork_img missing locally — make update aborts at the pull step"
+    hint "build it in the fork checkout (docker/build.sh -t gfx1201 — a full build tags radiance:latest)"
+  fi
+fi
+
 # ── machine surface ────────────────────────────────────────────────────────────
 # /machine/gen/* (the servitor's gen API) lives ONLY on the 172.17.0.1:8010
 # bind, gated by the fleet key — the edge segment is its only door (the
