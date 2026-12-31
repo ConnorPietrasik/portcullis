@@ -59,10 +59,13 @@ http:
     gpu-fork:
       loadBalancer:
         # gpu-fork and gpu-fork-tp6 share fork.pietrasik.top (gpu.host=fork);
-        # only one holds cards at once, active health checks pick the live one.
+        # the seats are mutually exclusive (never up together — not a failover
+        # pair), so probe both slowly: 60s is plenty to notice a started seat
+        # and keeps the stopped seat from spamming "Health check failed" WRNs.
         healthCheck:
           path: /health
-          interval: 5s
+          interval: 60s
+          unhealthyInterval: 60s
           timeout: 3s
         servers:
           - url: "http://gpu-fork:8000"

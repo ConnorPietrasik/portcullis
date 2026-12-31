@@ -273,7 +273,7 @@ fleet_routes() { # <compose.yml> <gpu.yml> <label>
       elif [[ -n $hlabel && $host != "$sub" ]]; then
         if ! grep -qE '^[[:space:]]*healthCheck:[[:space:]]*(#.*)?$' <<<"$svcblock"; then
           bad "$label: $svc shares ${host}.pietrasik.top via gpu.host=$host but gpu-${host} has no healthCheck — the stopped seat would still receive traffic"
-          hint "add healthCheck: {path: /health, interval: 5s, timeout: 3s} to the gpu-${host} loadBalancer in gpu.yml (the active check takes the down seat out of rotation)"
+          hint "add healthCheck: {path: /health, interval: 60s, unhealthyInterval: 60s, timeout: 3s} to the gpu-${host} loadBalancer in gpu.yml (the active check takes the down seat out of rotation; 60s probes keep a stopped seat from spamming WRNs — the seats are mutually exclusive, not a failover pair)"
         elif ! grep -qE '^[[:space:]]*path:[[:space:]]*"?/health"?([[:space:]]|$)' <<<"$svcblock"; then
           bad "$label: $svc shares ${host}.pietrasik.top via gpu.host=$host but gpu-${host}'s healthCheck path is not /health"
           hint "set healthCheck.path: /health on the gpu-${host} loadBalancer (radiance's unauthenticated health endpoint)"
@@ -282,6 +282,25 @@ fleet_routes() { # <compose.yml> <gpu.yml> <label>
           hint "use an HTTP health check (mode: http, path: /health) on the gpu-${host} loadBalancer"
         else
           ok "$label: $svc ↔ ${host}.pietrasik.top (shared host via gpu.host=$host, health-checked LB)"
+        fi
+        # Effective down-seat probe cadence: unhealthyInterval if set, else
+        # interval (Traefik default 30s). Warn when it is <60s — a stopped seat
+        # spams 'Health check failed' WRNs; 60s is fine, seats are mutually exclusive.
+        if grep -qE '^[[:space:]]*healthCheck:' <<<"$svcblock"; then
+          if grep -qE '^[[:space:]]*unhealthyInterval:' <<<"$svcblock"; then
+            eff="$(grep -oE '^[[:space:]]*unhealthyInterval:[[:space:]]*[0-9]+[sm]' <<<"$svcblock" | grep -oE '[0-9]+[sm]' | head -n1)"
+          else
+            eff="$(grep -oE '^[[:space:]]*interval:[[:space:]]*[0-9]+[sm]' <<<"$svcblock" | grep -oE '[0-9]+[sm]' | head -n1)"
+          fi
+          case "$eff" in
+            *m) eff_s=$(( ${eff%m} * 60 )) ;;
+            *s) eff_s=${eff%s} ;;
+            *)  eff_s=30 ;;
+          esac
+          if (( eff_s < 60 )); then
+            warn "$label: gpu-${host} healthCheck probes a down seat every ${eff:-30s} — 'Health check failed' WRN spam"
+            hint "set interval: 60s and unhealthyInterval: 60s on the gpu-${host} healthCheck"
+          fi
         fi
       else
         ok "$label: $svc ↔ ${host}.pietrasik.top (router + Host + url)"
