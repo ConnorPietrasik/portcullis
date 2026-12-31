@@ -23,7 +23,7 @@ models:
     draft-expert-placement: auto
     embedding-placement: ram
     vision-tower-placement: ram     # read once per image; saves 926 MiB VRAM/card
-    ngram-placement: disk           # the fork's verified config ships this on RAM
+    ngram-placement: disk
     host-pool-mib: 145408   # non-VRAM routed experts across all ranks
     weights-disk-tier: false        # refuses boot instead of silently spilling experts onto NVMe
     expert-profile: /models/llm/deepseek/deepseek-v4.1-flash-1214-iq3r-4r-3.19bpw-fp8engram-v3.profile.json
